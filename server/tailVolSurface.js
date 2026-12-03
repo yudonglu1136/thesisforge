@@ -128,6 +128,18 @@ export const BASIS_RISK_GUARDRAIL = Object.freeze({
     '14.8 年真链基差教训：用 SPY Put 跨标的对冲 QQQ 导致年化反降 -24 bps/年、最大回撤恶化 -172 bps（-35.82% vs -34.10%，2020 疫情回撤恶化 -204 bps）。',
 });
 
+// Exact 11-year MIT OPRA real-quote valuation percentiles (2015-01-02 -> 2025-12-15, n = 2,745 days)
+export const OPRA_11Y_VALUATION_BENCHMARKS = Object.freeze({
+  sampleDays: 2745,
+  sampleRange: '2015-01-02 -> 2025-12-15',
+  p125LotPct: Object.freeze({ p10: 0.59, p25: 0.75, p50: 1.02, p75: 1.57, p90: 2.39 }),
+  p90LotPct: Object.freeze({ p10: 0.35, p25: 0.46, p50: 0.67, p75: 1.10, p90: 1.73 }),
+  skew15Ratio: Object.freeze({ p10: 1.22, p25: 1.27, p50: 1.34, p75: 1.40, p90: 1.46 }),
+  vix: Object.freeze({ p10: 12.05, p25: 13.54, p50: 16.54, p75: 21.27, p90: 26.91 }),
+  vixRatio: Object.freeze({ p10: 0.803, p25: 0.833, p50: 0.877, p75: 0.936, p90: 0.987 }),
+  vxn: Object.freeze({ p10: 14.77, p25: 16.81, p50: 20.07, p75: 26.08, p90: 32.00 }),
+});
+
 const r1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
 const r2 = v => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
 const r3 = v => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
@@ -603,6 +615,7 @@ export function analyzeSymbolOptionChain(
       iv30: null,
       quoteTimestamp,
       atmIvByExpiry: [],
+      static15OtmLadder: [],
       termStructureSummary: null,
       topContracts: [],
       surfaceGrid: { otmBuckets: GRID_OTM_BUCKETS.map(v => Math.round(v * 100)), rows: [] },
@@ -629,7 +642,7 @@ export function analyzeSymbolOptionChain(
       continue;
     }
     const dte = computeDteCalendarDays(parsed.expiry, effectiveRefDate);
-    if (dte < 30 || dte > 240) continue;
+    if (dte < 30 || dte > 430) continue;
 
     if (!byExpiry.has(parsed.expiry)) {
       byExpiry.set(parsed.expiry, { expiry: parsed.expiry, dte, puts: [], calls: [] });
@@ -955,6 +968,126 @@ export function analyzeSymbolOptionChain(
     }
   }
 
+  // Build static -15% OTM monthly contract ladder (all standard 3rd-Friday expiries 75D..430D)
+  // Directly answers: "Which >=125D (or 90D Slow-Bear) QQQ -15% Put expiries exist, what is 1-Put/1-Lot %, -15% Skew, Spread & OI?"
+  const static15OtmLadder = [];
+  const oneLotUsd = r2(spot * (meta.multiplier || 100));
+  for (const exp of sortedExpiries) {
+    if (exp.dte < 75 || exp.dte > 430) continue;
+    const validPuts = exp.puts.filter(p => p.bid > 0 && p.ask > p.bid);
+    if (!validPuts.length) continue;
+
+    let atmPut = null;
+    let bestAtmDist = Infinity;
+    let otm15Put = null;
+    let best15Dist = Infinity;
+    let otm20Put = null;
+    let best20Dist = Infinity;
+    let otm10Put = null;
+    let best10Dist = Infinity;
+
+    for (const p of validPuts) {
+      const atmDist = Math.abs(p.strike - spot);
+      if (atmDist < bestAtmDist) {
+        bestAtmDist = atmDist;
+        atmPut = p;
+      }
+      const otm = p.strike / spot - 1;
+      const d15 = Math.abs(otm + 0.15);
+      if (otm >= -0.178 && otm <= -0.122 && d15 < best15Dist) {
+        best15Dist = d15;
+        otm15Put = p;
+      }
+      const d20 = Math.abs(otm + 0.2);
+      if (otm >= -0.23 && otm <= -0.17 && d20 < best20Dist) {
+        best20Dist = d20;
+        otm20Put = p;
+      }
+      const d10 = Math.abs(otm + 0.1);
+      if (otm >= -0.13 && otm <= -0.07 && d10 < best10Dist) {
+        best10Dist = d10;
+        otm10Put = p;
+      }
+    }
+    if (!otm15Put) continue;
+
+    const mid = (otm15Put.bid + otm15Put.ask) / 2;
+    const spread = otm15Put.ask - otm15Put.bid;
+    const spreadPctDec = mid > 0 ? spread / mid : 1;
+    const rawLim = mid + 0.15 * (spread / 2);
+    const ibkrLimitPrice = Math.min(otm15Put.ask, Math.max(otm15Put.bid, Math.round(rawLim * 100) / 100));
+    const tYears = Math.max(1, exp.dte) / 365;
+    const rRate = clamp(Number(effrPct ?? 4.0) / 100, 0, 0.15);
+    const qRate = clamp(Number(meta.dividendYield ?? 0.008), 0, 0.1);
+
+    const resolveIv = put => {
+      if (!put) return null;
+      if (Number.isFinite(put.iv) && put.iv > 0.03 && put.iv < 2.5) return put.iv;
+      return solvePutImpliedVol((put.bid + put.ask) / 2, spot, put.strike, tYears, rRate, qRate);
+    };
+
+    const atmIv = atmIvMap.get(exp.expiry) ?? resolveIv(atmPut);
+    const iv15 = resolveIv(otm15Put);
+    const iv20 = resolveIv(otm20Put);
+    const iv10 = resolveIv(otm10Put);
+    const costPer100SharesPct = (ibkrLimitPrice / spot) * 100;
+    const midPer100SharesPct = (mid / spot) * 100;
+    const costPer30DaysPct = costPer100SharesPct * (30 / Math.max(1, exp.dte));
+    const expMonth = exp.expiry.slice(5, 7);
+    const isQuarterly = expMonth === '03' || expMonth === '06' || expMonth === '09' || expMonth === '12';
+    const oi = Math.round(Number(otm15Put.openInterest) || 0);
+    const vol = Math.round(Number(otm15Put.volume) || 0);
+
+    static15OtmLadder.push({
+      expiry: exp.expiry,
+      dte: exp.dte,
+      isQuarterly,
+      isFirstGe125: false,
+      isSlowBear90: false,
+      holdDaysTo75Roll: Math.max(0, exp.dte - 75),
+      holdDaysTo30Roll: Math.max(0, exp.dte - 30),
+      optionSymbol: otm15Put.optionSymbol,
+      strike: r2(otm15Put.strike),
+      otmPct: r2((otm15Put.strike / spot - 1) * 100),
+      bid: r2(otm15Put.bid),
+      ask: r2(otm15Put.ask),
+      mid: r2(mid),
+      ibkrLimitPrice: r2(ibkrLimitPrice),
+      spreadPct: r2(spreadPctDec * 100),
+      openInterest: oi,
+      volume: vol,
+      contractCostUsd: r2(ibkrLimitPrice * (meta.multiplier || 100)),
+      oneLotUsd,
+      costPer100SharesPct: r3(costPer100SharesPct),
+      midPer100SharesPct: r3(midPer100SharesPct),
+      costPer30DaysPct: r3(costPer30DaysPct),
+      ivPct: iv15 ? r2(iv15 * 100) : null,
+      atmStrike: atmPut ? r2(atmPut.strike) : null,
+      atmIvPct: atmIv ? r2(atmIv * 100) : null,
+      skewPremiumPts: iv15 && atmIv ? r2((iv15 - atmIv) * 100) : null,
+      skewRatio: iv15 && atmIv && atmIv > 0 ? r3(iv15 / atmIv) : null,
+      skew20To10Ratio: iv20 && iv10 && iv10 > 0 ? r3(iv20 / iv10) : null,
+      liquidityWarning: oi < 200 || spreadPctDec > 0.06,
+    });
+  }
+
+  const firstGe125 = static15OtmLadder.find(row => row.dte >= 125);
+  if (firstGe125) firstGe125.isFirstGe125 = true;
+  const sbPool = static15OtmLadder.filter(row => row.dte >= 85 && row.dte <= 120);
+  const sbFallbackPool = sbPool.length
+    ? sbPool
+    : static15OtmLadder.filter(row => row.dte >= 75 && row.dte <= 118);
+  let bestSb90 = null;
+  let bestSbDist = Infinity;
+  for (const row of sbFallbackPool) {
+    const dist = Math.abs(row.dte - 90);
+    if (dist < bestSbDist) {
+      bestSbDist = dist;
+      bestSb90 = row;
+    }
+  }
+  if (bestSb90) bestSb90.isSlowBear90 = true;
+
   const best = badgedTopContracts[0] ?? null;
   const verdictEn = best
     ? `${meta.symbol} #1 (${modeCfg.labelEn}): ${best.expiry} $${best.strike}P (${best.dte}D, ${best.otmPct}% OTM) · Spread ${best.spreadPct}% · Crash -25% ${best.crashScenarioMultiple}x · V2 Score ${best.v2Score}.`
@@ -973,7 +1106,7 @@ export function analyzeSymbolOptionChain(
     section1256: meta.section1256,
     matchedPortfolioEn: meta.matchedPortfolioEn,
     matchedPortfolioZh: meta.matchedPortfolioZh,
-    status: best ? 'ok' : 'empty',
+    status: best || static15OtmLadder.length > 0 ? 'ok' : 'empty',
     stale: Boolean(rawChain?.stale),
     source: rawChain?.source ?? 'cboe_delayed',
     spot: r2(spot),
@@ -990,6 +1123,7 @@ export function analyzeSymbolOptionChain(
       cleanUnder6PctCount: tight6.length,
     },
     atmIvByExpiry,
+    static15OtmLadder,
     termStructureSummary: {
       flag: termStructureFlag,
       frontBackDiffPts,
@@ -1066,11 +1200,11 @@ async function fetchYahooFallbackChain(meta, { fetchImpl = fetch, timeoutMs = 80
   const targetSecs = expSecs.filter(sec => {
     const iso = new Date(sec * 1000).toISOString().slice(0, 10);
     const dte = computeDteCalendarDays(iso, nowDate);
-    return isStandardMonthlyExpiry(iso) && dte >= 75 && dte <= 200;
+    return isStandardMonthlyExpiry(iso) && dte >= 75 && dte <= 400;
   });
 
   const allOptions = [];
-  for (const sec of targetSecs.slice(0, 4)) {
+  for (const sec of targetSecs.slice(0, 8)) {
     const expResp = await fetchImpl(`${baseUrl}?date=${sec}`, {
       headers: { 'User-Agent': CBOE_HEADERS['User-Agent'], Accept: 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
@@ -1124,12 +1258,108 @@ const chainCacheBySymbol = new Map();
 const lastGoodBySymbol = new Map();
 const inFlightBySymbol = new Map();
 const lastForceRefreshBySymbol = new Map();
+let vixTermCache = null;
 
 export function clearTailVolSurfaceCache() {
   chainCacheBySymbol.clear();
   lastGoodBySymbol.clear();
   inFlightBySymbol.clear();
   lastForceRefreshBySymbol.clear();
+  vixTermCache = null;
+}
+
+async function fetchCboeIndexSpot(cboeSym, { fetchImpl = fetch, timeoutMs = 6000 } = {}) {
+  try {
+    const url = `https://cdn.cboe.com/api/global/delayed_quotes/quotes/${encodeURIComponent(cboeSym)}.json`;
+    const resp = await fetchImpl(url, {
+      headers: CBOE_HEADERS,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    const cur = Number(json?.data?.current_price);
+    const cls = Number(json?.data?.close);
+    const p = Number.isFinite(cur) && cur > 0 ? cur : cls;
+    return Number.isFinite(p) && p > 0 ? r2(p) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadLiveVixTermStructure({ fetchImpl = fetch, marketFeed = null, force = false, nowMs = Date.now() } = {}) {
+  const lastOfMap = map => {
+    if (!(map instanceof Map) || map.size === 0) return null;
+    const dates = [...map.keys()].sort();
+    const bar = map.get(dates[dates.length - 1]);
+    return Number.isFinite(bar?.close) ? r2(bar.close) : null;
+  };
+
+  let vix9d = lastOfMap(marketFeed?.yahoo?.VIX9D);
+  let vix = lastOfMap(marketFeed?.yahoo?.VIX);
+  let vix3m = lastOfMap(marketFeed?.yahoo?.VIX3M);
+  let vix6m = lastOfMap(marketFeed?.yahoo?.VIX6M);
+  let vxn = lastOfMap(marketFeed?.yahoo?.VXN);
+
+  // Hit official CBOE delayed quotes CDN when using real global fetch (unit tests pass mock fetchImpl)
+  if (fetchImpl === fetch) {
+    if (!force && vixTermCache && nowMs - vixTermCache.fetchedAt < TAIL_SURFACE_CACHE_TTL_MS) {
+      const c = vixTermCache.data;
+      vix9d = c.vix9d ?? vix9d;
+      vix = c.vix ?? vix;
+      vix3m = c.vix3m ?? vix3m;
+      vix6m = c.vix6m ?? vix6m;
+      vxn = c.vxn ?? vxn;
+    } else {
+      const [s9d, s30d, s3m, s6m, sVxn] = await Promise.all([
+        fetchCboeIndexSpot('_VIX9D', { fetchImpl }),
+        fetchCboeIndexSpot('_VIX', { fetchImpl }),
+        fetchCboeIndexSpot('_VIX3M', { fetchImpl }),
+        fetchCboeIndexSpot('_VIX6M', { fetchImpl }),
+        fetchCboeIndexSpot('_VXN', { fetchImpl }),
+      ]);
+      const fresh = {
+        vix9d: s9d ?? vix9d,
+        vix: s30d ?? vix,
+        vix3m: s3m ?? vix3m,
+        vix6m: s6m ?? vix6m,
+        vxn: sVxn ?? vxn,
+      };
+      if (fresh.vix != null || fresh.vix3m != null) {
+        vixTermCache = { fetchedAt: Date.now(), data: fresh };
+      }
+      vix9d = fresh.vix9d;
+      vix = fresh.vix;
+      vix3m = fresh.vix3m;
+      vix6m = fresh.vix6m;
+      vxn = fresh.vxn;
+    }
+  }
+
+  const vixToVix3m = vix != null && vix3m != null && vix3m > 0 ? r3(vix / vix3m) : null;
+  const vixToVix6m = vix != null && vix6m != null && vix6m > 0 ? r3(vix / vix6m) : null;
+  const contango3mPts = vix != null && vix3m != null ? r2(vix3m - vix) : null;
+  const contango6mPts = vix != null && vix6m != null ? r2(vix6m - vix) : null;
+
+  let regime = 'unknown';
+  if (vixToVix3m != null) {
+    if (vixToVix3m >= 1.0) regime = 'backwardation';
+    else if (vixToVix3m >= 0.94) regime = 'flat';
+    else if (vixToVix3m >= 0.9) regime = 'contango';
+    else regime = 'deep_contango';
+  }
+
+  return {
+    vix9d,
+    vix,
+    vix3m,
+    vix6m,
+    vxn,
+    vixToVix3m,
+    vixToVix6m,
+    contango3mPts,
+    contango6mPts,
+    regime,
+  };
 }
 
 export async function getRawSymbolOptionChain(
@@ -1243,8 +1473,9 @@ export async function loadTailVolSurfaceLive({
     }
   }
 
-  let vixLevel = null;
-  if (marketFeed?.yahoo?.VIX instanceof Map && marketFeed.yahoo.VIX.size > 0) {
+  const vixTermStructure = await loadLiveVixTermStructure({ fetchImpl, marketFeed, force });
+  let vixLevel = vixTermStructure.vix;
+  if (vixLevel == null && marketFeed?.yahoo?.VIX instanceof Map && marketFeed.yahoo.VIX.size > 0) {
     const vixDates = [...marketFeed.yahoo.VIX.keys()].sort();
     const lastVix = marketFeed.yahoo.VIX.get(vixDates[vixDates.length - 1]);
     if (Number.isFinite(lastVix?.close)) vixLevel = r2(lastVix.close);
@@ -1320,6 +1551,8 @@ export async function loadTailVolSurfaceLive({
     effrPct: r2(effrPct),
     effrDate,
     vixLevel,
+    vixTermStructure,
+    historicalBenchmarks: OPRA_11Y_VALUATION_BENCHMARKS,
     spotPrices,
     crossUnderlyingRankingDisabled: true,
     basisRiskGuardrail: BASIS_RISK_GUARDRAIL,

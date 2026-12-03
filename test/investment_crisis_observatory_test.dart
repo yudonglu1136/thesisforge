@@ -33,7 +33,7 @@ import {
 function mkRaw(symbol, root, spot, atmIv, spr, oi) {
   const options = [];
   const ref = '2026-12-03';
-  for (const exp of ['2027-03-19', '2027-04-16', '2027-05-21']) {
+  for (const exp of ['2027-03-19', '2027-04-16', '2027-05-21', '2027-06-17', '2027-09-17', '2027-12-17']) {
     const yy = exp.slice(2,4), mm = exp.slice(5,7), dd = exp.slice(8,10);
     const dte = computeDteCalendarDays(exp, ref);
     const t = dte / 365;
@@ -53,7 +53,7 @@ function mkRaw(symbol, root, spot, atmIv, spr, oi) {
         gamma: Math.round(g.gamma*10000)/10000,
         vega: Math.round(g.vega*10000)/10000,
         theta: Math.round(g.theta*10000)/10000,
-        open_interest: oi,
+        open_interest: exp === '2027-04-16' ? 59 : oi,
         volume: 85,
       });
     }
@@ -64,7 +64,7 @@ function mkRaw(symbol, root, spot, atmIv, spr, oi) {
   };
 }
 const payloads = {
-  QQQ: mkRaw('QQQ', 'QQQ', 663.09, 0.23, 0.025, 1400),
+  QQQ: mkRaw('QQQ', 'QQQ', 672.0, 0.24, 0.025, 1800),
   SPY: mkRaw('SPY', 'SPY', 736.23, 0.165, 0.016, 3200),
   _XSP: mkRaw('XSP', 'XSP', 740.13, 0.164, 0.034, 2037),
 };
@@ -73,8 +73,18 @@ const fetchImpl = async url => {
   return { ok: true, status: 200, async json() { return payloads[sym]; } };
 };
 const res = await loadTailVolSurfaceLive({
+  symbols: ['QQQ'],
   fetchImpl,
-  marketFeedLoader: async () => ({ effr: { '2026-12-03': 4.0 }, yahoo: { VIX: new Map([['2026-12-03', { close: 14.5 }]]) } }),
+  marketFeedLoader: async () => ({
+    effr: { '2026-12-03': 3.88 },
+    yahoo: {
+      VIX9D: new Map([['2026-12-03', { close: 18.25 }]]),
+      VIX: new Map([['2026-12-03', { close: 18.7 }]]),
+      VIX3M: new Map([['2026-12-03', { close: 20.56 }]]),
+      VIX6M: new Map([['2026-12-03', { close: 22.14 }]]),
+      VXN: new Map([['2026-12-03', { close: 26.5 }]]),
+    },
+  }),
   refDateIso: '2026-12-03',
 });
 process.stdout.write(JSON.stringify(res));
@@ -191,7 +201,15 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('tail-surface-top3-grid')),
+        find.byKey(const ValueKey('qqq-put-valuation-grid')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('qqq-val-lot-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qqq-val-skew-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qqq-val-vix-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qqq-val-term-card')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('qqq-125d-contracts-table')),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('crisis-v2-backtest')), findsOneWidget);
@@ -205,8 +223,11 @@ void main() {
         findsOneWidget,
       );
 
-      // Verify heavy reference panels are COLLAPSED by default so daily workflow stays uncluttered
+      // Verify eliminated clutter & default-collapsed drawers stay absent initially
+      expect(find.byKey(const ValueKey('tail-surface-top3-grid')), findsNothing);
       expect(find.byKey(const ValueKey('tail-surface-matrix')), findsNothing);
+      expect(find.byKey(const ValueKey('tail-surface-mode-alwaysOn')), findsNothing);
+      expect(find.byKey(const ValueKey('tail-surface-filter-XSP')), findsNothing);
       expect(
         find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')),
         findsNothing,
@@ -402,58 +423,42 @@ void main() {
       expect(find.textContaining('◆ PUT 止盈兑现'), findsWidgets);
       expect(find.textContaining('4.74x'), findsWidgets);
 
-      // Verify Step 02 CBOE Contract Picker (own-underlying tabs ONLY, 2D matrix expands on demand)
+      // Verify Step 02 QQQ -15% Put Valuation & >=125DTE Monthly Contract Board (zero SPY/XSP/Always-On clutter)
       expect(
         find.byKey(const ValueKey('tail-surface-discipline-footer')),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('tail-surface-filter-ALL')), findsNothing);
-      expect(find.textContaining('挑哪张 Put 合约？'), findsOneWidget);
-      expect(find.textContaining('QQQ V2 最优凸性'), findsOneWidget);
+      expect(find.textContaining('QQQ -15% Put 贵不贵？'), findsOneWidget);
+      expect(find.textContaining('一张占一手 QQQ 比例'), findsOneWidget);
+      expect(find.textContaining('-15% Skew 偏度'), findsWidgets);
+      expect(find.textContaining('VIX 期限结构'), findsOneWidget);
+      expect(find.textContaining('2027-04-16 · 134D'), findsOneWidget);
+      expect(find.textContaining('2027-05-21 · 169D'), findsOneWidget);
+      expect(find.textContaining('2027-06-17 · 196D'), findsOneWidget);
+      expect(find.textContaining('2027-09-17 · 288D'), findsOneWidget);
+      expect(find.textContaining('2027-12-17 · 379D'), findsOneWidget);
+      expect(find.textContaining('OI 59 (偏薄)'), findsOneWidget);
+      // 90D Slow-Bear ref row hidden until toggled when Latch is OFF
+      expect(find.textContaining('2027-03-19 · 106D'), findsNothing);
+      final toggle90d = find.byKey(const ValueKey('qqq-include-90d-toggle'));
+      await tester.ensureVisible(toggle90d);
+      await tester.tap(toggle90d);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2027-03-19 · 106D'), findsOneWidget);
+      expect(find.text('慢熊 90D'), findsOneWidget);
 
-      // Expand collapsed 2D DTE x OTM matrix on demand
-      final matrixToggle = find.byKey(const ValueKey('tail-surface-matrix-toggle'));
-      await tester.ensureVisible(matrixToggle);
-      await tester.tap(matrixToggle);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('tail-surface-matrix')), findsOneWidget);
-      expect(find.text('-12% OTM'), findsOneWidget);
-      expect(find.text('-15% OTM'), findsOneWidget);
-      expect(find.text('-18% OTM'), findsOneWidget);
-
-      // Toggle instantly to Always-On Armor (150D / -18%) with zero extra API round-trip
-      final callsBeforeToggle = api.calls.length;
-      final alwaysOnBtn = find.byKey(const ValueKey('tail-surface-mode-alwaysOn'));
-      await tester.ensureVisible(alwaysOnBtn);
-      await tester.tap(alwaysOnBtn);
-      await tester.pumpAndSettle();
-      expect(api.calls.length, callsBeforeToggle);
-      expect(find.textContaining('QQQ 首选长久期锚'), findsOneWidget);
-
-      // Switch to XSP own-underlying chain and verify Sec. 1256 anchor badge
-      final xspFilter = find.byKey(const ValueKey('tail-surface-filter-XSP'));
-      await tester.ensureVisible(xspFilter);
-      await tester.tap(xspFilter);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('XSP 首选长锚 (1256税优)'), findsOneWidget);
-
-      // Switch back to 3-Pillar mode + QQQ and click Refresh
-      final threePillarBtn = find.byKey(
-        const ValueKey('tail-surface-mode-threePillar'),
-      );
-      await tester.ensureVisible(threePillarBtn);
-      await tester.tap(threePillarBtn);
-      await tester.pumpAndSettle();
-      final qqqFilter = find.byKey(const ValueKey('tail-surface-filter-QQQ'));
-      await tester.ensureVisible(qqqFilter);
-      await tester.tap(qqqFilter);
-      await tester.pumpAndSettle();
+      // Click Refresh -> triggers symbols=QQQ&force=1
       final refreshBtn = find.byKey(const ValueKey('tail-surface-refresh-btn'));
       await tester.ensureVisible(refreshBtn);
       await tester.tap(refreshBtn);
       await tester.pumpAndSettle();
       expect(
-        api.calls.any((p) => p.contains('/api/investment/tail-surface?force=1')),
+        api.calls.any(
+          (p) =>
+              p.contains('/api/investment/tail-surface') &&
+              p.contains('symbols=QQQ') &&
+              p.contains('force=1'),
+        ),
         isTrue,
       );
 
@@ -508,29 +513,26 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.textContaining('Daily Action Cockpit'), findsOneWidget);
-      expect(find.textContaining('Which Put Contract to Buy?'), findsOneWidget);
+      expect(find.textContaining('Is QQQ -15% Put Cheap?'), findsOneWidget);
       expect(find.textContaining('Historical OPRA Replay'), findsOneWidget);
       expect(find.textContaining('Plan D'), findsNothing);
       expect(find.textContaining('PLAN D'), findsNothing);
       expect(find.textContaining('LambdaClass'), findsNothing);
       expect(find.byKey(const ValueKey('crisis-v2-workflow-grid')), findsOneWidget);
-      expect(find.byKey(const ValueKey('tail-surface-mode-alwaysOn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qqq-put-valuation-grid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('qqq-125d-contracts-table')), findsOneWidget);
+      expect(find.textContaining('9D 18.3 -> 30D 18.7 -> 3M 20.6 -> 6M 22.1'), findsOneWidget);
       expect(find.textContaining('\$880,870'), findsWidgets);
       expect(find.textContaining('21.22%'), findsWidgets);
       expect(find.textContaining('Stress 87/100'), findsWidgets);
 
-      // Toggle Always-On mode & expand 2D matrix on mobile EN -> verify zero overflow & zero CJK
-      final enAlwaysOnBtn = find.byKey(const ValueKey('tail-surface-mode-alwaysOn'));
-      await tester.ensureVisible(enAlwaysOnBtn);
-      await tester.tap(enAlwaysOnBtn);
+      // Toggle 90D Slow-Bear reference row on mobile EN -> verify zero overflow & zero CJK
+      final en90dToggle = find.byKey(const ValueKey('qqq-include-90d-toggle'));
+      await tester.ensureVisible(en90dToggle);
+      await tester.tap(en90dToggle);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final enMatrixToggle = find.byKey(const ValueKey('tail-surface-matrix-toggle'));
-      await tester.ensureVisible(enMatrixToggle);
-      await tester.tap(enMatrixToggle);
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.byKey(const ValueKey('tail-surface-matrix')), findsOneWidget);
+      expect(find.textContaining('2027-03-19 · 106D'), findsOneWidget);
 
       // Zoom into 2025 Tariff via range brush preset on mobile EN -> verify hover tooltip zero overflow & zero CJK
       expect(find.byKey(const ValueKey('crisis-v2-range-brush')), findsOneWidget);

@@ -76,17 +76,13 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   String _hoverEventsCacheKey = '';
   Map<String, List<Map<String, dynamic>>> _hoverEventsByDate = const {};
 
-  // Live Volatility Surface V2 state (CBOE delayed chains: QQQ / SPY / XSP)
+  // Live QQQ -15% Put Valuation & >=125DTE Monthly Contract Ladder state (CBOE delayed quotes)
   Map<String, dynamic>? tailSurfaceData;
   bool loadingTailSurface = true;
   bool refreshingTailSurface = false;
   String? tailSurfaceError;
   int tailSurfaceSerial = 0;
-  String selectedTailSymbol = 'QQQ';
-  String selectedTailMode = 'threePillar'; // 'threePillar' | 'alwaysOn'
-  bool showTailSurface = true;
-  bool showTailMatrix = false;
-  Map<String, dynamic>? selectedSurfaceCell;
+  bool showSlowBear90Row = false;
 
   Palette get p => widget.palette;
   String w(String en, String zh) => context.tr(zh, en);
@@ -353,7 +349,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     try {
       final uri = Uri(
         path: '/api/investment/tail-surface',
-        queryParameters: force ? const {'force': '1'} : null,
+        queryParameters: {
+          'symbols': 'QQQ',
+          if (force) 'force': '1',
+        },
       );
       final resp = await widget.api.getJson(uri.toString());
       if (!mounted || serial != tailSurfaceSerial) return;
@@ -363,12 +362,6 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         loadingTailSurface = false;
         refreshingTailSurface = false;
         tailSurfaceError = null;
-        if (selectedTailSymbol != 'QQQ' &&
-            selectedTailSymbol != 'SPY' &&
-            selectedTailSymbol != 'XSP') {
-          selectedTailSymbol = 'QQQ';
-        }
-        selectedSurfaceCell = null;
       });
     } catch (e) {
       if (!mounted || serial != tailSurfaceSerial) return;
@@ -528,8 +521,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               ),
               const SizedBox(height: 14),
 
-              // Step 2: Actionable Option Contract Picker (Top-3 CBOE picks; 2D matrix collapsed by default)
+              // Step 2: QQQ -15% Put Valuation (Cheap vs Expensive) & >=125DTE Monthly Contract Ladder
               _buildSectionTailVolSurface(
+                activeCockpit,
                 isCompact: isCompact,
                 isWide: isWide,
               ),
@@ -1200,64 +1194,327 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   }
 
   // ---------------------------------------------------------------------------
-  // STEP 2: ACTIONABLE PUT CONTRACT PICKER (TOP-3 CBOE PICKS, MATRIX COLLAPSED)
+  // STEP 2: QQQ -15% PUT VALUATION (CHEAP vs EXPENSIVE) & >=125DTE CONTRACTS
   // ---------------------------------------------------------------------------
-  Widget _buildSectionTailVolSurface({
+  Widget _buildSectionTailVolSurface(
+    Map<String, dynamic> cockpit, {
     required bool isCompact,
     required bool isWide,
   }) {
     final surf = tailSurfaceData;
     final status = text(surf?['status']);
     final isStale = surf?['stale'] == true;
-    final spots = asMap(surf?['spotPrices']);
-    final modes = asMap(surf?['modes']);
-    final modeBundle = asMap(
-      modes[selectedTailMode] ??
-          modes['threePillar'] ??
-          const <String, dynamic>{},
-    );
-    final activeByUnderlying = asMap(
-      modeBundle['byUnderlying'] ??
-          surf?['byUnderlying'] ??
-          surf?['perSymbol'],
-    );
-    final generatedAt = text(surf?['generatedAt']);
+    final market = asMap(cockpit['market']);
+    final dualCta = asMap(cockpit['dual_cta_radar']);
+    final latchArmed = asMap(dualCta['slow_bear_latch'])['armed'] == true;
+    final tpMicro = asMap(cockpit['tp_and_microstructure']);
+    final optPricing = asMap(tpMicro['option_pricing']);
+    final isPit = cockpit['is_pit_replay'] == true;
 
-    final activeSym =
-        activeByUnderlying.containsKey(selectedTailSymbol)
-            ? selectedTailSymbol
-            : (activeByUnderlying.containsKey('QQQ')
-                ? 'QQQ'
-                : (activeByUnderlying.isNotEmpty
-                    ? activeByUnderlying.keys.first
-                    : 'QQQ'));
-    final symBlock = asMap(activeByUnderlying[activeSym]);
-    final symTop = asList(symBlock['topContracts']);
-    final visibleCards = <Map<String, dynamic>>[];
-    for (var i = 0; i < symTop.length && i < 3; i++) {
-      final item = Map<String, dynamic>.from(asMap(symTop[i]));
-      item['rank'] = _n(item['rank'])?.toInt() ?? (i + 1);
-      visibleCards.add(item);
+    final byUnderlying = asMap(surf?['byUnderlying'] ?? surf?['perSymbol']);
+    final qqqBlock = asMap(byUnderlying['QQQ']);
+    final rawLadder = asList(qqqBlock['static15OtmLadder'])
+        .map((e) => asMap(e))
+        .where((m) => m.isNotEmpty)
+        .toList();
+
+    final include90 = showSlowBear90Row || latchArmed;
+    final visibleRows = rawLadder.where((row) {
+      final dte = _n(row['dte'])?.toInt() ?? 0;
+      if (dte >= 125) return true;
+      return include90 && row['isSlowBear90'] == true;
+    }).toList();
+
+    Map<String, dynamic>? firstGe125Row;
+    Map<String, dynamic>? slowBear90Row;
+    for (final r in rawLadder) {
+      if (firstGe125Row == null &&
+          (r['isFirstGe125'] == true || ((_n(r['dte'])?.toInt() ?? 0) >= 125))) {
+        firstGe125Row = r;
+      }
+      if (slowBear90Row == null && r['isSlowBear90'] == true) {
+        slowBear90Row = r;
+      }
+    }
+    final anchorRow =
+        (latchArmed && slowBear90Row != null) ? slowBear90Row : firstGe125Row;
+
+    // Live QQQ spot & 1-lot value
+    final qqqSpot =
+        _n(qqqBlock['spot']) ?? _n(market['qqq_close']) ?? 0.0;
+    final oneLotUsd = qqqSpot * 100.0;
+
+    // 11Y MIT OPRA verified historical percentile benchmarks (fallback to verified constants)
+    final bench = asMap(surf?['historicalBenchmarks']);
+    final bLot125 = asMap(bench['p125LotPct']);
+    final bLot90 = asMap(bench['p90LotPct']);
+    final bLot = latchArmed ? bLot90 : bLot125;
+    final lotP25 = (_n(bLot['p25']) ?? (latchArmed ? 0.46 : 0.75)).toDouble();
+    final lotP50 = (_n(bLot['p50']) ?? (latchArmed ? 0.67 : 1.02)).toDouble();
+    final lotP75 = (_n(bLot['p75']) ?? (latchArmed ? 1.10 : 1.57)).toDouble();
+    final lotP90 = (_n(bLot['p90']) ?? (latchArmed ? 1.73 : 2.39)).toDouble();
+
+    final bSkew = asMap(bench['skew15Ratio']);
+    final skP25 = (_n(bSkew['p25']) ?? 1.27).toDouble();
+    final skP50 = (_n(bSkew['p50']) ?? 1.34).toDouble();
+    final skP75 = (_n(bSkew['p75']) ?? 1.40).toDouble();
+
+    // Valuation Scale 1: 1 Put / 1 Lot (100 shares) QQQ %
+    final fallbackPut = asMap(
+      latchArmed ? optPricing['put_90d_15otm'] : optPricing['put_125d_15otm'],
+    );
+    final anchorLotPct =
+        _n(anchorRow?['costPer100SharesPct']) ?? _n(fallbackPut['put_to_lot_pct']);
+    final anchorPutUsd =
+        _n(anchorRow?['contractCostUsd']) ?? _n(fallbackPut['one_put_usd']);
+    final anchorStrike =
+        _n(anchorRow?['strike']) ?? _n(fallbackPut['strike']);
+    final anchorDte =
+        _n(anchorRow?['dte'])?.toInt() ?? _n(fallbackPut['dte'])?.toInt();
+    final anchorExpiry = text(anchorRow?['expiry']);
+
+    // Valuation Scale 2: -15% Skew Ratio & Vol-Point Premium vs ATM
+    final anchorSkewRatio = _n(anchorRow?['skewRatio']) ??
+        _n(asMap(optPricing['skew_ratio'])['opra_iv_15_atm']);
+    final anchorSkewPts = _n(anchorRow?['skewPremiumPts']);
+    final anchorIv15 = _n(anchorRow?['ivPct']) ?? _n(fallbackPut['iv_pct']);
+    final anchorAtmIv = _n(anchorRow?['atmIvPct']);
+
+    // Valuation Scales 3 & 4: VIX, VXN & 4-Point VIX Term Structure (Live CBOE -> Cockpit fallback)
+    final vts = asMap(surf?['vixTermStructure']);
+    final liveVix = (!isPit ? _n(vts['vix']) : null) ?? _n(market['vix']);
+    final liveVix3m = (!isPit ? _n(vts['vix3m']) : null) ?? _n(market['vix3m']);
+    final liveVix9d = !isPit ? _n(vts['vix9d']) : null;
+    final liveVix6m = !isPit ? _n(vts['vix6m']) : null;
+    final liveVxn = (!isPit ? _n(vts['vxn']) : null) ?? _n(market['vxn']);
+    final liveVr =
+        (!isPit ? _n(vts['vixToVix3m']) : null) ??
+        (liveVix != null && liveVix3m != null && liveVix3m > 0
+            ? liveVix / liveVix3m
+            : _n(market['vix_ratio']));
+    final contangoPts =
+        liveVix != null && liveVix3m != null ? liveVix3m - liveVix : null;
+
+    // Grade each of the 4 valuation scales objectively against 11Y MIT OPRA percentiles
+    String lotTagEn = 'Fair';
+    String lotTagZh = '合理';
+    Color lotColor = _sky;
+    int expVotes = 0;
+    int cheapVotes = 0;
+    if (anchorLotPct != null) {
+      if (anchorLotPct <= lotP25) {
+        lotTagEn = 'Cheap (<P25)';
+        lotTagZh = '便宜 (<P25)';
+        lotColor = _mint;
+        cheapVotes += 1;
+      } else if (anchorLotPct <= lotP75) {
+        lotTagEn = 'Fair (P25-P75)';
+        lotTagZh = '合理区间';
+        lotColor = _sky;
+      } else if (anchorLotPct <= lotP90) {
+        lotTagEn = 'Elevated (>P75)';
+        lotTagZh = '偏贵 (>P75)';
+        lotColor = _amber;
+        expVotes += 1;
+      } else {
+        lotTagEn = 'Expensive (>P90)';
+        lotTagZh = '昂贵 (>P90)';
+        lotColor = _coral;
+        expVotes += 2;
+      }
+    }
+
+    String skewTagEn = 'Normal';
+    String skewTagZh = '偏度正常';
+    Color skewColor = _sky;
+    if (anchorSkewRatio != null) {
+      if (anchorSkewRatio <= skP25) {
+        skewTagEn = 'Flat / Cheap';
+        skewTagZh = '偏度便宜';
+        skewColor = _mint;
+        cheapVotes += 1;
+      } else if (anchorSkewRatio <= skP75) {
+        skewTagEn = 'Normal Skew';
+        skewTagZh = '偏度正常';
+        skewColor = _sky;
+      } else {
+        skewTagEn = 'Steep Left-Tail';
+        skewTagZh = '左尾偏陡';
+        skewColor = _amber;
+        expVotes += 1;
+      }
+    }
+
+    String vixTagEn = 'Normal';
+    String vixTagZh = '正常可买';
+    Color vixColor = _sky;
+    if (liveVix != null) {
+      if (liveVix <= 16.5) {
+        vixTagEn = 'Low Vol (Cheap)';
+        vixTagZh = '低波便宜';
+        vixColor = _mint;
+        cheapVotes += 1;
+      } else if (liveVix <= 20.0) {
+        vixTagEn = 'Buyable (<=20)';
+        vixTagZh = '可买 (<=20)';
+        vixColor = _sky;
+      } else if (liveVix <= 27.0) {
+        vixTagEn = 'Elevated (>20)';
+        vixTagZh = '高波偏贵';
+        vixColor = _amber;
+        expVotes += 1;
+      } else {
+        vixTagEn = 'Panic Vol';
+        vixTagZh = '恐慌高波';
+        vixColor = _coral;
+        expVotes += 2;
+      }
+    }
+
+    String vrTagEn = 'Contango';
+    String vrTagZh = '温和升水';
+    Color vrColor = _sky;
+    if (liveVr != null) {
+      if (liveVr < 0.90) {
+        vrTagEn = 'Deep Contango (Cheap)';
+        vrTagZh = '深升水便宜';
+        vrColor = _mint;
+        cheapVotes += 1;
+      } else if (liveVr < 0.94) {
+        vrTagEn = 'Mild Contango';
+        vrTagZh = '温和升水';
+        vrColor = _sky;
+      } else if (liveVr < 1.00) {
+        vrTagEn = 'Flattening';
+        vrTagZh = '趋平警惕';
+        vrColor = _amber;
+        expVotes += 1;
+      } else {
+        vrTagEn = 'Inverted (Expensive)';
+        vrTagZh = '倒挂昂贵';
+        vrColor = _coral;
+        expVotes += 2;
+      }
+    }
+
+    // Overall 4-scale pricing verdict
+    final String overallEn;
+    final String overallZh;
+    final Color overallCol;
+    if (expVotes >= 4) {
+      overallEn = 'PRICING: PANIC PREMIUM (DO NOT CHASE)';
+      overallZh = '整体估值：恐慌高溢价（严禁追买）';
+      overallCol = _coral;
+    } else if (expVotes >= 2) {
+      overallEn = 'PRICING: ELEVATED (WATCH GATES)';
+      overallZh = '整体估值：偏贵（留意门控）';
+      overallCol = _amber;
+    } else if (cheapVotes >= 2 && expVotes == 0) {
+      overallEn = 'PRICING: CHEAP PROTECTION';
+      overallZh = '整体估值：保险便宜';
+      overallCol = _mint;
+    } else {
+      overallEn = 'PRICING: FAIR VALUE';
+      overallZh = '整体估值：合理区间';
+      overallCol = _sky;
     }
 
     String quoteStamp = '';
-    for (final sym in [activeSym, 'QQQ', 'SPY', 'XSP']) {
-      final ts = text(asMap(activeByUnderlying[sym])['quoteTimestamp']);
-      if (ts.isNotEmpty) {
-        quoteStamp = ts.length > 16 ? ts.substring(0, 16) : ts;
-        break;
-      }
-    }
-    if (quoteStamp.isEmpty && generatedAt.length >= 16) {
-      quoteStamp = generatedAt.substring(0, 16).replaceFirst('T', ' ');
+    final qTs = text(qqqBlock['quoteTimestamp']);
+    if (qTs.isNotEmpty) {
+      quoteStamp = qTs.length > 16 ? qTs.substring(0, 16) : qTs;
+    } else {
+      final gen = text(surf?['generatedAt']);
+      if (gen.length >= 16) quoteStamp = gen.substring(0, 16).replaceFirst('T', ' ');
     }
 
-    final isAlwaysOnMode = selectedTailMode == 'alwaysOn';
-    final modeAccent = isAlwaysOnMode ? _lilac : _mint;
+    Widget valuationCard({
+      required Key cardKey,
+      required String label,
+      required String primary,
+      required String badge,
+      required Color accent,
+      required String line1,
+      required String line2,
+    }) {
+      return Container(
+        key: cardKey,
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: _bgInset,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: accent.withValues(alpha: 0.42)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _fgMuted,
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _pillBadge(badge, accent),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              primary,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: accent,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              line1,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: _fgPrimary,
+                fontSize: 10.8,
+                fontWeight: FontWeight.w600,
+                height: 1.32,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              line2,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: _fgMuted,
+                fontSize: 10.1,
+                height: 1.3,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final vixCurvePoints = <String>[
+      if (liveVix9d != null) '9D ${liveVix9d.toStringAsFixed(1)}',
+      if (liveVix != null) '30D ${liveVix.toStringAsFixed(1)}',
+      if (liveVix3m != null) '3M ${liveVix3m.toStringAsFixed(1)}',
+      if (liveVix6m != null) '6M ${liveVix6m.toStringAsFixed(1)}',
+    ];
 
     return Container(
       key: const ValueKey('crisis-tail-surface-section'),
-      padding: EdgeInsets.all(isCompact ? 12 : 14),
+      padding: EdgeInsets.all(isCompact ? 12 : 15),
       decoration: BoxDecoration(
         color: _bgCard,
         borderRadius: BorderRadius.circular(12),
@@ -1268,7 +1525,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Clean Compact Header Bar
+          // Slim Step 02 Header
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -1280,22 +1537,29 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  _pillBadge(w('STEP 02', '第二步'), modeAccent),
+                  _pillBadge(w('STEP 02', '第二步'), _mint),
                   Text(
                     w(
-                      'Which Put Contract to Buy? (CBOE Live Scan)',
-                      '挑哪张 Put 合约？（CBOE 实时盘口排雷）',
+                      'Is QQQ -15% Put Cheap? · >=125 DTE Contracts',
+                      'QQQ -15% Put 贵不贵？· ≥125 DTE 可选合约',
                     ),
                     style: const TextStyle(
                       color: _fgPrimary,
-                      fontSize: 14,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  if (quoteStamp.isNotEmpty)
+                  if (qqqSpot > 0)
                     Text(
-                      w('15m delayed · $quoteStamp', '15m 延迟 · $quoteStamp'),
-                      style: const TextStyle(color: _fgMuted, fontSize: 10.8),
+                      w(
+                        'QQQ \$${qqqSpot.toStringAsFixed(2)} · 1 Lot = ${_fmtUsd(oneLotUsd)}',
+                        'QQQ \$${qqqSpot.toStringAsFixed(2)} · 1手 = ${_fmtUsd(oneLotUsd)}',
+                      ),
+                      style: const TextStyle(
+                        color: _fgMuted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                 ],
               ),
@@ -1304,6 +1568,12 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 runSpacing: 5,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  _pillBadge(w(overallEn, overallZh), overallCol),
+                  if (quoteStamp.isNotEmpty)
+                    Text(
+                      w('CBOE 15m · $quoteStamp', 'CBOE 15m · $quoteStamp'),
+                      style: const TextStyle(color: _fgMuted, fontSize: 10.4),
+                    ),
                   InkWell(
                     key: const ValueKey('tail-surface-refresh-btn'),
                     onTap: refreshingTailSurface
@@ -1347,158 +1617,137 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                       ),
                     ),
                   ),
-                  InkWell(
-                    key: const ValueKey('tail-surface-collapse-btn'),
-                    onTap: () =>
-                        setState(() => showTailSurface = !showTailSurface),
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _bgInset,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _borderLine),
-                      ),
-                      child: Text(
-                        showTailSurface
-                            ? w('Hide', '收起')
-                            : w('Expand', '展开'),
-                        style: const TextStyle(
-                          color: _fgMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ],
           ),
 
-          if (showTailSurface) ...[
-            const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-            if (loadingTailSurface && surf == null) ...[
-              const LinearProgressIndicator(minHeight: 2, color: _mint),
-              const SizedBox(height: 6),
-              Text(
-                w(
-                  'Scanning live CBOE chains for QQQ, SPY, XSP...',
-                  '正在扫描 QQQ / SPY / XSP 实时 CBOE 期权链...',
-                ),
-                style: const TextStyle(color: _fgMuted, fontSize: 11.5),
-              ),
-            ] else if ((tailSurfaceError != null && surf == null) ||
-                (status == 'degraded' && visibleCards.isEmpty)) ...[
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: _bgInset,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _amber.withValues(alpha: 0.45)),
-                ),
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      w(
-                        'Live CBOE chains temporarily unavailable. Core signals above remain active.',
-                        'CBOE 实时期权链暂时不可达，上方核心操作信号不受影响。',
-                      ),
-                      style: const TextStyle(color: _fgMuted, fontSize: 11.5),
-                    ),
-                    _miniBtn(
-                      w('Retry', '重试'),
-                      () => unawaited(_loadTailSurface(force: true)),
-                      accent: _amber,
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              // Single Compact Filter Row: Underlying + Mode + Active Spot
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
+          // 4-Card Live "Cheap vs Expensive?" Valuation Dashboard
+          LayoutBuilder(
+            builder: (_, c) {
+              final cols = c.maxWidth >= 960 ? 4 : (c.maxWidth >= 540 ? 2 : 1);
+              final cardW = (c.maxWidth - (cols - 1) * 10) / cols;
+              return Wrap(
+                key: const ValueKey('qqq-put-valuation-grid'),
+                spacing: 10,
+                runSpacing: 8,
                 children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 5,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      _tailFilterPill('QQQ', 'QQQ'),
-                      _tailFilterPill('SPY', 'SPY'),
-                      _tailFilterPill('XSP', w('XSP (1256)', 'XSP (1256税优)')),
-                      const SizedBox(width: 4),
-                      _tailModePill(
-                        'threePillar',
-                        w('Crisis (125–155D)', '危机/滚仓 (125–155D)'),
-                        _mint,
+                  SizedBox(
+                    width: cardW,
+                    child: valuationCard(
+                      cardKey: const ValueKey('qqq-val-lot-card'),
+                      label: w('1 Put / 1 Lot (100 QQQ)', '一张占一手 QQQ 比例'),
+                      primary: anchorLotPct != null
+                          ? '${anchorLotPct.toStringAsFixed(2)}%'
+                          : '--',
+                      badge: w(lotTagEn, lotTagZh),
+                      accent: lotColor,
+                      line1: anchorPutUsd != null && anchorStrike != null
+                          ? w(
+                              '${_fmtUsd(anchorPutUsd)} / ${_fmtUsd(oneLotUsd)} · ${anchorExpiry.isNotEmpty ? anchorExpiry : '${anchorDte ?? 125}D'} \$${anchorStrike.toStringAsFixed(0)}P',
+                              '1张 ${_fmtUsd(anchorPutUsd)} / 1手 ${_fmtUsd(oneLotUsd)} · ${anchorExpiry.isNotEmpty ? '$anchorExpiry (${anchorDte}D)' : '${anchorDte ?? 125}D'} \$${anchorStrike.toStringAsFixed(0)}P',
+                            )
+                          : w('Loading live QQQ -15% quote...', '读取实时 QQQ -15% 盘口...'),
+                      line2: w(
+                        '11Y OPRA Median ${lotP50.toStringAsFixed(2)}% (P25 ${lotP25.toStringAsFixed(2)}% · P75 ${lotP75.toStringAsFixed(2)}%)',
+                        '11Y 实盘中位 ${lotP50.toStringAsFixed(2)}%（P25 ${lotP25.toStringAsFixed(2)}% · P75 ${lotP75.toStringAsFixed(2)}%）',
                       ),
-                      _tailModePill(
-                        'alwaysOn',
-                        w('Always-On (150D / -18%)', '常态护甲 (150D / -18%)'),
-                        _lilac,
-                      ),
-                    ],
-                  ),
-                  if (_n(spots[activeSym]) != null)
-                    _tailSpotPill(
-                      activeSym,
-                      _n(spots[activeSym])!,
-                      _n(asMap(activeByUnderlying[activeSym])['iv30']),
-                      activeSym == 'XSP',
                     ),
+                  ),
+                  SizedBox(
+                    width: cardW,
+                    child: valuationCard(
+                      cardKey: const ValueKey('qqq-val-skew-card'),
+                      label: w('-15% Put Skew (vs ATM)', '-15% Skew 偏度'),
+                      primary: anchorSkewRatio != null
+                          ? '${anchorSkewRatio.toStringAsFixed(2)}x${anchorSkewPts != null ? ' (+${anchorSkewPts.toStringAsFixed(1)}pt)' : ''}'
+                          : '--',
+                      badge: w(skewTagEn, skewTagZh),
+                      accent: skewColor,
+                      line1: anchorIv15 != null && anchorAtmIv != null
+                          ? w(
+                              '-15% IV ${anchorIv15.toStringAsFixed(1)}% vs ATM IV ${anchorAtmIv.toStringAsFixed(1)}%',
+                              '-15% IV ${anchorIv15.toStringAsFixed(1)}% 对 ATM IV ${anchorAtmIv.toStringAsFixed(1)}%',
+                            )
+                          : w(
+                              'IV(-15% / ATM) ratio measures left-tail fear markup',
+                              '衡量 -15% 左尾相对平值期权的恐慌溢价',
+                            ),
+                      line2: w(
+                        '11Y OPRA Median ${skP50.toStringAsFixed(2)}x (P25 ${skP25.toStringAsFixed(2)}x · P75 ${skP75.toStringAsFixed(2)}x)',
+                        '11Y 实盘中位 ${skP50.toStringAsFixed(2)}x（P25 ${skP25.toStringAsFixed(2)}x · P75 ${skP75.toStringAsFixed(2)}x）',
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: cardW,
+                    child: valuationCard(
+                      cardKey: const ValueKey('qqq-val-vix-card'),
+                      label: w('VIX & VXN Vol Level', 'VIX / VXN 波动率水位'),
+                      primary: liveVix != null
+                          ? 'VIX ${liveVix.toStringAsFixed(1)}${liveVxn != null ? ' · VXN ${liveVxn.toStringAsFixed(1)}' : ''}'
+                          : '--',
+                      badge: w(vixTagEn, vixTagZh),
+                      accent: vixColor,
+                      line1: w(
+                        'Base Floor Gate VIX <= 20 · M7G Crisis Gate VXN <= 27',
+                        '常态底盾门控 VIX <= 20 · 危机单槽门控 VXN <= 27',
+                      ),
+                      line2: w(
+                        '11Y Median VIX 16.5 / VXN 20.1 (P75 21.3 / 26.1)',
+                        '11Y 中位 VIX 16.5 / VXN 20.1（P75 21.3 / 26.1）',
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: cardW,
+                    child: valuationCard(
+                      cardKey: const ValueKey('qqq-val-term-card'),
+                      label: w('VIX Term Structure', 'VIX 期限结构'),
+                      primary: liveVr != null
+                          ? '${liveVr.toStringAsFixed(3)}${contangoPts != null ? ' (${contangoPts >= 0 ? '+' : ''}${contangoPts.toStringAsFixed(1)}pt)' : ''}'
+                          : '--',
+                      badge: w(vrTagEn, vrTagZh),
+                      accent: vrColor,
+                      line1: vixCurvePoints.isNotEmpty
+                          ? vixCurvePoints.join(' -> ')
+                          : w('VIX / VIX3M term slope', 'VIX / VIX3M 期限斜率'),
+                      line2: w(
+                        '11Y Median 0.877 (<0.90 Cheap Contango · >=1.00 Inverted)',
+                        '11Y 中位 0.877（<0.90 深升水便宜 · >=1.00 倒挂昂贵）',
+                      ),
+                    ),
+                  ),
                 ],
+              );
+            },
+          ),
+
+          const SizedBox(height: 12),
+
+          // Live QQQ >=125 DTE Standard Monthly -15% OTM Contracts Table
+          if (loadingTailSurface && surf == null) ...[
+            const LinearProgressIndicator(minHeight: 2, color: _mint),
+            const SizedBox(height: 6),
+            Text(
+              w(
+                'Loading live CBOE QQQ >=125 DTE standard monthly -15% Put contracts...',
+                '正在读取 CBOE 实时 QQQ ≥125 DTE 标准月度 -15% Put 合约...',
               ),
-              const SizedBox(height: 10),
-
-              // Top-3 Recommended Contracts Cards (Clean Actionable View)
-              if (visibleCards.isNotEmpty)
-                Container(
-                  key: const ValueKey('tail-surface-top3-grid'),
-                  child: isWide && visibleCards.length == 3
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (var i = 0; i < visibleCards.length; i++) ...[
-                              if (i > 0) const SizedBox(width: 10),
-                              Expanded(
-                                child: _buildTailTopContractCard(
-                                  visibleCards[i],
-                                  isCompact: false,
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < visibleCards.length; i++) ...[
-                              if (i > 0) const SizedBox(height: 8),
-                              _buildTailTopContractCard(
-                                visibleCards[i],
-                                isCompact: isCompact,
-                              ),
-                            ],
-                          ],
-                        ),
-                ),
-
-              const SizedBox(height: 8),
-
-              // Compact Footer + Optional Full DTE x OTM Matrix Toggle (Collapsed by default!)
-              Wrap(
+              style: const TextStyle(color: _fgMuted, fontSize: 11.2),
+            ),
+          ] else if ((tailSurfaceError != null && surf == null) ||
+              (status == 'degraded' && visibleRows.isEmpty)) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: _bgInset,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _amber.withValues(alpha: 0.45)),
+              ),
+              child: Wrap(
                 spacing: 10,
                 runSpacing: 6,
                 alignment: WrapAlignment.spaceBetween,
@@ -1506,840 +1755,471 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 children: [
                   Text(
                     w(
-                      'Own-underlying match only · 3rd-Fri monthlies · Spread <= 6% · IBKR Adaptive Limit (Mid + 15% half-spread)',
-                      '同标的直配 · 只选第3个周五标准月度合约 · 严控价差 <= 6% · IBKR Adaptive 限价（Mid + 15% 半价差）',
+                      'Live CBOE QQQ chain temporarily unavailable. Core signals and valuation above remain active.',
+                      'CBOE 实时 QQQ 期权链暂时不可达，上方估值与核心信号不受影响。',
                     ),
-                    key: const ValueKey('tail-surface-discipline-footer'),
-                    style: const TextStyle(color: _fgMuted, fontSize: 10.6),
+                    style: const TextStyle(color: _fgMuted, fontSize: 11.2),
                   ),
+                  _miniBtn(
+                    w('Retry', '重试'),
+                    () => unawaited(_loadTailSurface(force: true)),
+                    accent: _amber,
+                  ),
+                ],
+              ),
+            ),
+          ] else if (visibleRows.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  w(
+                    'Available QQQ >=125 DTE Standard Monthly -15% Put Contracts (${visibleRows.length})',
+                    'QQQ ≥125 DTE 可选标准月度 -15% Put 合约清单（${visibleRows.length} 个到期月）',
+                  ),
+                  style: const TextStyle(
+                    color: _fgPrimary,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (slowBear90Row != null && !latchArmed)
                   InkWell(
-                    key: const ValueKey('tail-surface-matrix-toggle'),
+                    key: const ValueKey('qqq-include-90d-toggle'),
                     onTap: () =>
-                        setState(() => showTailMatrix = !showTailMatrix),
+                        setState(() => showSlowBear90Row = !showSlowBear90Row),
                     borderRadius: BorderRadius.circular(6),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
+                        horizontal: 8,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: _bgInset,
+                        color: showSlowBear90Row
+                            ? _lilac.withValues(alpha: 0.16)
+                            : _bgInset,
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: _borderLine),
+                        border: Border.all(
+                          color: showSlowBear90Row ? _lilac : _borderLine,
+                        ),
+                      ),
+                      child: Text(
+                        showSlowBear90Row
+                            ? w('Showing 90D Slow-Bear Ref ✓', '已含 90D 慢熊参考 ✓')
+                            : w('+ Show 90D Slow-Bear Ref', '+ 显示 90D 慢熊参考'),
+                        style: TextStyle(
+                          color: showSlowBear90Row ? _lilac : _fgMuted,
+                          fontSize: 10.6,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _horizontalTable(
+              minWidth: 820,
+              child: Container(
+                key: const ValueKey('qqq-125d-contracts-table'),
+                decoration: BoxDecoration(
+                  color: _bgInset,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: _borderLine),
+                ),
+                child: Column(
+                  children: [
+                    // Table Header
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: const BoxDecoration(
+                        color: _bgObsidian,
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(8),
+                        ),
+                        border: Border(bottom: BorderSide(color: _borderLine)),
                       ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            showTailMatrix
-                                ? w('Hide DTE×OTM Matrix', '收起期限×虚值矩阵')
-                                : w('Full DTE×OTM Matrix', '展开完整期限×虚值矩阵'),
-                            style: const TextStyle(
-                              color: _sky,
-                              fontSize: 10.8,
-                              fontWeight: FontWeight.w700,
+                          Expanded(
+                            flex: 24,
+                            child: Text(
+                              w('Expiry (DTE)', '到期日 / 剩余天数'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            showTailMatrix
-                                ? Icons.keyboard_arrow_up
-                                : Icons.keyboard_arrow_down,
-                            size: 14,
-                            color: _sky,
+                          Expanded(
+                            flex: 13,
+                            child: Text(
+                              w('Strike (OTM)', '行权价 (-15%)'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 16,
+                            child: Text(
+                              w('IBKR Limit / 1 Ct', 'IBKR 限价 / 1张'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 15,
+                            child: Text(
+                              w('1 Put / 1 Lot', '一张占一手 QQQ'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 14,
+                            child: Text(
+                              w('-15% IV / ATM', '-15% IV / ATM'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 14,
+                            child: Text(
+                              w('-15% Skew', '-15% Skew 偏度'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 14,
+                            child: Text(
+                              w('Spread / OI', '买卖价差 / OI'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 16,
+                            child: Text(
+                              w('Qty for NAV', '按 NAV 买几张'),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-
-              if (showTailMatrix) ...[
-                const SizedBox(height: 10),
-                _buildTailSurfaceMatrix(
-                  activeSym,
-                  symBlock,
-                  isCompact: isCompact,
-                  isAlwaysOnMode: isAlwaysOnMode,
+                    // Table Rows
+                    for (var i = 0; i < visibleRows.length; i++)
+                      _buildQqq125ContractRow(
+                        visibleRows[i],
+                        isLast: i == visibleRows.length - 1,
+                        latchArmed: latchArmed,
+                        lotP25: lotP25,
+                        lotP75: lotP75,
+                        skP25: skP25,
+                        skP75: skP75,
+                      ),
+                  ],
                 ),
-              ],
-            ],
+              ),
+            ),
           ],
+
+          const SizedBox(height: 8),
+          Text(
+            w(
+              'Locked Rule: Static QQQ 125D -15% OTM (Hard 75D roll; 90D->30D during Slow-Bear Latch). If the nearest >=125D month has thin OI (<200), step out to the next high-OI monthly/quarterly expiry. Always use IBKR Adaptive Limit (Mid + 15% half-spread).',
+              '实盘铁律：策略锁定静态 QQQ 125D -15% OTM（75D 强滚；慢熊锁存期改 90D->30D）。若首个 ≥125D 月份 OI 偏薄（如 < 200），可直接顺延至下一个高 OI 月度或季月合约；一律挂 IBKR 限价（Mid + 15% 半价差）。',
+            ),
+            key: const ValueKey('tail-surface-discipline-footer'),
+            style: const TextStyle(color: _fgMuted, fontSize: 10.5, height: 1.35),
+          ),
         ],
       ),
     );
   }
 
-  Widget _tailModePill(String modeKey, String label, Color accent) {
-    final active = selectedTailMode == modeKey;
-    return InkWell(
-      key: ValueKey('tail-surface-mode-$modeKey'),
-      onTap: () => setState(() {
-        selectedTailMode = modeKey;
-        selectedSurfaceCell = null;
-      }),
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? accent.withValues(alpha: 0.18) : _bgInset,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: active ? accent : _borderLine,
-            width: active ? 1.2 : 1.0,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? accent : _fgMuted,
-            fontSize: 11.4,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _tailFilterPill(String id, String label) {
-    final active = selectedTailSymbol == id;
-    final col = id == 'XSP' ? _lilac : (id == 'QQQ' ? _mint : _sky);
-    return InkWell(
-      key: ValueKey('tail-surface-filter-$id'),
-      onTap: () => setState(() {
-        selectedTailSymbol = id;
-        selectedSurfaceCell = null;
-      }),
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
-        decoration: BoxDecoration(
-          color: active ? col.withValues(alpha: 0.16) : _bgInset,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: active ? col : _borderLine),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: active ? col : _fgMuted,
-            fontSize: 11.2,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _tailSpotPill(String sym, num spot, num? iv30, bool is1256) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: _bgObsidian,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: _borderLine),
-      ),
-      child: Text(
-        '$sym \$${spot.toStringAsFixed(2)}${iv30 != null ? ' · IV30 ${iv30.toStringAsFixed(1)}%' : ''}${is1256 ? ' · 1256' : ''}',
-        style: const TextStyle(
-          color: _fgMuted,
-          fontSize: 10.6,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTailTopContractCard(
-    Map<String, dynamic> c, {
-    required bool isCompact,
+  Widget _buildQqq125ContractRow(
+    Map<String, dynamic> row, {
+    required bool isLast,
+    required bool latchArmed,
+    required double lotP25,
+    required double lotP75,
+    required double skP25,
+    required double skP75,
   }) {
-    final rank = _n(c['rank'])?.toInt() ?? 1;
-    final sym = text(c['symbol']);
-    final expiry = text(c['expiry']);
-    final strike = _n(c['strike']) ?? 0;
-    final dte = _n(c['dte'])?.toInt() ?? 0;
-    final otmPct = _n(c['otmPct']) ?? 0;
-    final bid = _n(c['bid']) ?? 0;
-    final ask = _n(c['ask']) ?? 0;
-    final spreadPct = _n(c['spreadPct']) ?? 0;
-    final limitPx = _n(c['ibkrLimitPrice']) ?? 0;
-    final contractUsd = _n(c['contractCostUsd']) ?? (limitPx * 100);
-    final ivPct = _n(c['ivPct']) ?? 0;
-    final atmIvPct = _n(c['atmIvPct']) ?? 0;
-    final skewPts = _n(c['skewPremiumPts']) ?? 0;
-    final salvage50 = _n(c['expected50dSalvagePct']) ?? 0;
-    final netCost50 = _n(c['expected50dNetCostPct']) ?? 0;
-    final crashOwn = _n(c['crashScenarioMultiple']) ?? 0;
-    final rawEff = _n(c['ownRawEfficiency']) ?? 0;
-    final score = _n(c['v2Score'] ?? c['convexityScore']) ?? 0;
-    final oi = _n(c['openInterest'])?.toInt() ?? 0;
-    final liqTier = text(c['liquidityTier']);
-    final liqColor = liqTier == 'tight'
-        ? _mint
-        : (liqTier == 'clean'
-            ? _sky
-            : (liqTier == 'limitable' ? _amber : _coral));
-    final accent = _toneColor(text(c['badgeAccent']).isNotEmpty
-        ? text(c['badgeAccent'])
-        : (rank == 1 ? 'mint' : (rank == 2 ? 'sky' : 'amber')));
-    final strikeLabel = strike == strike.roundToDouble()
-        ? strike.toStringAsFixed(0)
-        : strike.toStringAsFixed(1);
+    final exp = text(row['expiry']);
+    final dte = _n(row['dte'])?.toInt() ?? 0;
+    final isFirst125 = row['isFirstGe125'] == true;
+    final isSb90 = row['isSlowBear90'] == true;
+    final isQtr = row['isQuarterly'] == true;
+    final strike = _n(row['strike']) ?? 0;
+    final otmPct = _n(row['otmPct']) ?? -15.0;
+    final lim = _n(row['ibkrLimitPrice']) ?? 0;
+    final bid = _n(row['bid']) ?? 0;
+    final ask = _n(row['ask']) ?? 0;
+    final ctUsd = _n(row['contractCostUsd']) ?? (lim * 100);
+    final lotPct = _n(row['costPer100SharesPct']) ?? 0;
+    final per30dPct = _n(row['costPer30DaysPct']) ?? 0;
+    final iv15 = _n(row['ivPct']);
+    final atmIv = _n(row['atmIvPct']);
+    final skR = _n(row['skewRatio']);
+    final skPts = _n(row['skewPremiumPts']);
+    final spr = _n(row['spreadPct']) ?? 0;
+    final oi = _n(row['openInterest'])?.toInt() ?? 0;
+    final warnLiq = row['liquidityWarning'] == true;
+    final holdDays =
+        isSb90 ? (_n(row['holdDaysTo30Roll'])?.toInt() ?? 0) : (_n(row['holdDaysTo75Roll'])?.toInt() ?? 0);
+
+    final isAnchorHighlight = (latchArmed && isSb90) || (!latchArmed && isFirst125);
+    final lotCol = dte <= 170
+        ? (lotPct <= lotP25 ? _mint : (lotPct <= lotP75 ? _sky : _amber))
+        : _fgPrimary;
+    final skCol = skR == null
+        ? _fgMuted
+        : (skR <= skP25 ? _mint : (skR <= skP75 ? _sky : _amber));
+    final liqCol = spr > 6.0 ? _coral : (warnLiq ? _amber : _mint);
+
+    final crisisCts = ctUsd > 0 ? (accountNav * 0.0125) / ctUsd : 0.0;
+    final baseCts = ctUsd > 0 ? (accountNav * 0.002) / ctUsd : 0.0;
 
     return Container(
-      key: ValueKey('tail-surface-card-$rank-$sym'),
-      padding: EdgeInsets.all(isCompact ? 11 : 13),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: _bgInset,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: rank == 1
-              ? accent.withValues(alpha: 0.72)
-              : accent.withValues(alpha: 0.38),
-          width: rank == 1 ? 1.3 : 1.0,
-        ),
+        color: isAnchorHighlight ? _mint.withValues(alpha: 0.06) : Colors.transparent,
+        border: isLast
+            ? null
+            : const Border(bottom: BorderSide(color: _borderLine, width: 0.7)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Row(
         children: [
-          // Top Header: Rank + Badge + V2 Score
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 24,
-                height: 24,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.18),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: accent, width: 1.2),
+          // Expiry + DTE + Role tag
+          Expanded(
+            flex: 24,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 3,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '$exp · ${dte}D',
+                      style: TextStyle(
+                        color: isAnchorHighlight ? _mint : _fgPrimary,
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (isFirst125)
+                      _pillBadge(w('1st >=125D', '首个≥125D'), _mint),
+                    if (isSb90)
+                      _pillBadge(w('90D Slow-Bear', '慢熊 90D'), _lilac),
+                    if (isQtr && !isFirst125 && !isSb90)
+                      _pillBadge(w('Quarterly', '季月'), _sky),
+                  ],
                 ),
-                child: Text(
-                  '#$rank',
-                  style: TextStyle(
-                    color: accent,
-                    fontSize: 10.5,
+                const SizedBox(height: 2),
+                Text(
+                  isSb90
+                      ? w('Hold ${holdDays}d to 30D salvage', '持 $holdDays 天至 30D 收回')
+                      : w('Hold ${holdDays}d to 75D roll', '持 $holdDays 天至 75D 滚仓'),
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
+            ),
+          ),
+          // Strike & OTM
+          Expanded(
+            flex: 13,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '\$${strike.toStringAsFixed(0)}P',
+                  style: const TextStyle(
+                    color: _fgPrimary,
+                    fontSize: 11.6,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _pillBadge(
-                      w(text(c['badgeEn']), text(c['badgeZh'])),
-                      accent,
-                    ),
-                    _pillBadge(
-                      '● ${w(text(c['liquidityLabelEn']), text(c['liquidityLabelZh']))}',
-                      liqColor,
-                    ),
-                  ],
+                Text(
+                  '${otmPct.toStringAsFixed(1)}%',
+                  style: const TextStyle(color: _fgMuted, fontSize: 10),
                 ),
-              ),
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: _bgObsidian,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: accent.withValues(alpha: 0.55)),
+              ],
+            ),
+          ),
+          // IBKR Limit / 1 Ct
+          Expanded(
+            flex: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '\$${lim.toStringAsFixed(2)} (${_fmtUsd(ctUsd)})',
+                  style: const TextStyle(
+                    color: _fgPrimary,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                child: Text(
-                  'V2 ${score.toStringAsFixed(1)}',
+                Text(
+                  '\$${bid.toStringAsFixed(2)} / \$${ask.toStringAsFixed(2)}',
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
+            ),
+          ),
+          // 1 Put / 1 Lot QQQ %
+          Expanded(
+            flex: 15,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${lotPct.toStringAsFixed(2)}%',
                   style: TextStyle(
-                    color: accent,
+                    color: lotCol,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                Text(
+                  '${per30dPct.toStringAsFixed(2)}% / 30D',
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
+            ),
+          ),
+          // -15% IV / ATM IV
+          Expanded(
+            flex: 14,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  iv15 != null ? '${iv15.toStringAsFixed(1)}%' : '--',
+                  style: const TextStyle(
+                    color: _fgPrimary,
+                    fontSize: 11.2,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  atmIv != null ? 'ATM ${atmIv.toStringAsFixed(1)}%' : '--',
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
+            ),
+          ),
+          // -15% Skew Ratio & Vol Pts
+          Expanded(
+            flex: 14,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  skR != null ? '${skR.toStringAsFixed(2)}x' : '--',
+                  style: TextStyle(
+                    color: skCol,
+                    fontSize: 11.6,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  skPts != null ? '+${skPts.toStringAsFixed(1)} vol pt' : '--',
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
+            ),
+          ),
+          // Spread / OI
+          Expanded(
+            flex: 14,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${spr.toStringAsFixed(1)}%',
+                  style: TextStyle(
+                    color: liqCol,
                     fontSize: 11.2,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          // Contract Headline
-          Text(
-            '$sym $expiry \$$strikeLabel P · ${dte}D · ${otmPct.toStringAsFixed(1)}% OTM',
-            style: const TextStyle(
-              color: _fgPrimary,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '${text(c['optionSymbol'])} · ${w(text(c['settlementEn']), text(c['settlementZh']))}',
-            style: const TextStyle(color: _fgMuted, fontSize: 10.5),
-          ),
-          const SizedBox(height: 9),
-
-          // Highlighted IBKR Limit Price Strip
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(
-              color: _bgObsidian,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _borderLine),
-            ),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      w('IBKR Limit Bid (Mid+15%)', '建议 IBKR 限价 (Mid+15%)'),
-                      style: const TextStyle(color: _fgMuted, fontSize: 10),
-                    ),
-                    Text(
-                      '\$${limitPx.toStringAsFixed(2)}  (${_fmtUsd(contractUsd)}/${w('ct', '张')})',
-                      style: const TextStyle(
-                        color: _mint,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      w('Bid / Ask (<=6% Guard)', '买一 / 卖一（<=6% 护栏）'),
-                      style: const TextStyle(color: _fgMuted, fontSize: 10),
-                    ),
-                    Text(
-                      '\$${bid.toStringAsFixed(2)} / \$${ask.toStringAsFixed(2)} (${spreadPct.toStringAsFixed(2)}%)',
-                      style: TextStyle(
-                        color: liqColor,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 9),
-
-          // 4-Metric Institutional Grid (Pure Own-Underlying Shock + OI on ALL Symbols)
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              _tailCardMetric(
-                w('IV & Wing Skew', 'IV 与左翼 Skew'),
-                '${ivPct.toStringAsFixed(1)}%',
-                w(
-                  'ATM ${atmIvPct.toStringAsFixed(1)}% · +${skewPts.toStringAsFixed(1)} pts',
-                  '平值 ${atmIvPct.toStringAsFixed(1)}% · 溢价 +${skewPts.toStringAsFixed(1)}',
-                ),
-                _sky,
-              ),
-              _tailCardMetric(
-                w('50D Roll Salvage', '50天预计残值率'),
-                '${salvage50.toStringAsFixed(1)}%',
-                w(
-                  '50D Net Cost ${netCost50.toStringAsFixed(1)}%',
-                  '50天净磨损 ${netCost50.toStringAsFixed(1)}%',
-                ),
-                salvage50 >= 48 ? _mint : _amber,
-              ),
-              _tailCardMetric(
-                w('Own Crash (-25%)', '本标的暴跌 -25%'),
-                '${crashOwn.toStringAsFixed(2)}x',
-                w(
-                  'Raw Eff ${rawEff.toStringAsFixed(1)} · IV +25 pts',
-                  '无封顶效率 ${rawEff.toStringAsFixed(1)} · IV +25点',
-                ),
-                _amber,
-              ),
-              _tailCardMetric(
-                w('Open Interest', '未平仓量 OI'),
-                '$oi',
-                w(
-                  '1 Put / 100 Sh: ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
-                  '1张/100股成本 ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
-                ),
-                _fgPrimary,
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          // V2 Score Progress Bar
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: (score / 100.0).clamp(0.0, 1.0),
-              minHeight: 4.5,
-              backgroundColor: _bgObsidian,
-              valueColor: AlwaysStoppedAnimation<Color>(accent),
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // One-line IBKR Execution Guidance
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6.5),
-            decoration: BoxDecoration(
-              color: _bgObsidian,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: _borderLine.withValues(alpha: 0.85)),
-            ),
-            child: Text(
-              w(text(c['ibkrExecutionTipEn']), text(c['ibkrExecutionTipZh'])),
-              style: const TextStyle(
-                color: _fgMuted,
-                fontSize: 10.6,
-                height: 1.38,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tailCardMetric(String label, String value, String sub, Color color) {
-    return SizedBox(
-      width: 148,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: _fgMuted,
-              fontSize: 10.2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 1.5),
-          Text(
-            value,
-            style: TextStyle(
-              color: color,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          Text(
-            sub,
-            style: const TextStyle(color: _fgMuted, fontSize: 9.8),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTailSurfaceMatrix(
-    String sym,
-    Map<String, dynamic> block, {
-    required bool isCompact,
-    required bool isAlwaysOnMode,
-  }) {
-    final term = asMap(block['termStructureSummary']);
-    final grid = asMap(block['surfaceGrid']);
-    final rawBuckets = grid['otmBuckets'];
-    final buckets = rawBuckets is List && rawBuckets.isNotEmpty
-        ? rawBuckets
-        : const [-12, -14, -15, -16, -18];
-    final rows = asList(grid['rows']);
-    final termFlag = text(term['flag']);
-    final termColor = termFlag == 'near_hump'
-        ? _amber
-        : (termFlag == 'contango_steep' ? _sky : _mint);
-    final anchorBucket = isAlwaysOnMode ? -18 : -15;
-
-    return Container(
-      key: const ValueKey('tail-surface-matrix'),
-      padding: EdgeInsets.all(isCompact ? 10 : 12),
-      decoration: BoxDecoration(
-        color: _bgObsidian,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _borderLine),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Matrix Title synced to active V2 mode + own underlying
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                isAlwaysOnMode
-                    ? w(
-                        'Surface Comparison Matrix · $sym Always-On (150D / -18% Anchor · Click cell to inspect)',
-                        '波动率曲面对比矩阵 · $sym 常态化护甲（150D / -18% 锚 · 点击格子查看详情）',
-                      )
-                    : w(
-                        'Surface Comparison Matrix · $sym 3-Pillar (125–155 DTE × -15%..-18% OTM · Click cell to inspect)',
-                        '波动率曲面对比矩阵 · $sym 三支柱预警（125–155 DTE × -15% 至 -18% OTM · 点击格子查看详情）',
-                      ),
-                style: const TextStyle(
-                  color: _fgPrimary,
-                  fontSize: 12.2,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              _pillBadge(
-                isAlwaysOnMode
-                    ? w('Anchor: 150D / -18% OTM', '锚点：150D / -18% OTM')
-                    : w('Sweet Spot: 125–155D / -15%..-18%', '优选区：125–155D / -15%..-18%'),
-                isAlwaysOnMode ? _lilac : _mint,
-              ),
-            ],
-          ),
-
-          // Term Structure Insight Strip
-          if (text(term['noteEn']).isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-              decoration: BoxDecoration(
-                color: termColor.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: termColor.withValues(alpha: 0.35)),
-              ),
-              child: Text(
-                w(text(term['noteEn']), text(term['noteZh'])),
-                style: TextStyle(
-                  color: termColor,
-                  fontSize: 10.8,
-                  height: 1.35,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-
-          if (rows.isEmpty)
-            Text(
-              w(
-                'No standard monthly surface grid available for $sym.',
-                '$sym 暂无可用标准月度曲面网格。',
-              ),
-              style: const TextStyle(color: _fgMuted, fontSize: 11.5),
-            )
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Column Header Row
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 146,
-                        child: Text(
-                          w('Monthly Expiry / ATM IV', '标准月度到期 / 平值IV'),
-                          style: _thStyle,
-                        ),
-                      ),
-                      for (final b in buckets)
-                        Container(
-                          width: 146,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            '$b% OTM',
-                            style: TextStyle(
-                              color: _n(b) == anchorBucket
-                                  ? (isAlwaysOnMode ? _lilac : _mint)
-                                  : _fgMuted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Expiry Rows
-                  for (final rawRow in rows) ...[
-                    Builder(
-                      builder: (_) {
-                        final row = asMap(rawRow);
-                        final exp = text(row['expiry']);
-                        final dte = _n(row['dte'])?.toInt() ?? 0;
-                        final inWin = row['inTargetWindow'] == true;
-                        final atmIv = _n(row['atmIvPct']);
-                        final cells = asList(row['cells']);
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 146,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _bgInset,
-                                  borderRadius: BorderRadius.circular(7),
-                                  border: Border.all(
-                                    color: inWin
-                                        ? (isAlwaysOnMode ? _lilac : _mint)
-                                            .withValues(alpha: 0.45)
-                                        : _borderLine,
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          exp,
-                                          style: const TextStyle(
-                                            color: _fgPrimary,
-                                            fontSize: 11.2,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        if (inWin)
-                                          Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: BoxDecoration(
-                                              color: isAlwaysOnMode
-                                                  ? _lilac
-                                                  : _mint,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${dte}D · ATM ${atmIv != null ? '${atmIv.toStringAsFixed(1)}%' : '--'}',
-                                      style: TextStyle(
-                                        color: inWin
-                                            ? (isAlwaysOnMode ? _lilac : _mint)
-                                            : _fgMuted,
-                                        fontSize: 10.2,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              for (final rawCell in cells) ...[
-                                const SizedBox(width: 6),
-                                _buildSurfaceGridCell(
-                                  asMap(rawCell),
-                                  exp,
-                                  dte,
-                                  sym,
-                                  inWin,
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-          // Clicked Cell Microstructure Inspector Bar
-          if (selectedSurfaceCell != null) ...[
-            const SizedBox(height: 8),
-            Container(
-              key: const ValueKey('tail-surface-cell-inspector'),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: _bgInset,
-                borderRadius: BorderRadius.circular(7),
-                border: Border.all(color: _sky.withValues(alpha: 0.55)),
-              ),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '${text(selectedSurfaceCell!['optionSymbol'])} (${text(selectedSurfaceCell!['expiry'])} · ${_n(selectedSurfaceCell!['dte'])?.toInt() ?? 0}D · ${_fmtNum(_n(selectedSurfaceCell!['otmPct']), dec: 1)}% OTM)',
-                    style: const TextStyle(
-                      color: _sky,
-                      fontSize: 11.2,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  Text(
-                    'Bid/Ask \$${_fmtNum(_n(selectedSurfaceCell!['bid']))} / \$${_fmtNum(_n(selectedSurfaceCell!['ask']))} · ${w('Limit', '限价')} \$${_fmtNum(_n(selectedSurfaceCell!['ibkrLimitPrice']))}',
-                    style: const TextStyle(color: _fgPrimary, fontSize: 11),
-                  ),
-                  Text(
-                    'IV ${_fmtNum(_n(selectedSurfaceCell!['ivPct']), dec: 1)}% (Skew +${_fmtNum(_n(selectedSurfaceCell!['skewPremiumPts']), dec: 1)}) · ${w('Raw Eff', '原始效率')} ${_fmtNum(_n(selectedSurfaceCell!['ownRawEfficiency']), dec: 1)} · ${w('50D Salvage', '50天残值')} ${_fmtNum(_n(selectedSurfaceCell!['expected50dSalvagePct']), dec: 1)}% · OI ${_n(selectedSurfaceCell!['openInterest'])?.toInt() ?? 0}',
-                    style: const TextStyle(color: _fgMuted, fontSize: 10.8),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSurfaceGridCell(
-    Map<String, dynamic> cell,
-    String expiry,
-    int dte,
-    String sym,
-    bool inTargetWindow,
-  ) {
-    if (cell['available'] != true) {
-      return Container(
-        width: 140,
-        height: 56,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: _bgCard,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: _borderLine.withValues(alpha: 0.6)),
-        ),
-        child: const Text('--', style: TextStyle(color: _slate, fontSize: 11)),
-      );
-    }
-
-    final score = _n(cell['v2Score'] ?? cell['convexityScore']) ?? 0;
-    final ivPct = _n(cell['ivPct']) ?? 0;
-    final sprPct = _n(cell['spreadPct']) ?? 0;
-    final crashX = _n(cell['crashScenarioMultiple']) ?? 0;
-    final strike = _n(cell['strike']) ?? 0;
-    final isTop = cell['isTopPick'] == true;
-    final optSym = text(cell['optionSymbol']);
-    final isSelected =
-        selectedSurfaceCell != null &&
-        text(selectedSurfaceCell!['optionSymbol']) == optSym;
-
-    final Color bgTint;
-    final Color borderCol;
-    if (isSelected) {
-      bgTint = _sky.withValues(alpha: 0.22);
-      borderCol = _sky;
-    } else if (isTop || (inTargetWindow && score >= 74)) {
-      bgTint = _mint.withValues(alpha: 0.14);
-      borderCol = _mint.withValues(alpha: 0.65);
-    } else if (inTargetWindow && score >= 65) {
-      bgTint = _sky.withValues(alpha: 0.1);
-      borderCol = _sky.withValues(alpha: 0.42);
-    } else {
-      bgTint = _bgInset;
-      borderCol = _borderLine;
-    }
-
-    final sprColor = sprPct <= 4.0
-        ? _mint
-        : (sprPct <= 6.0 ? _amber : _coral);
-    final kLabel = strike == strike.roundToDouble()
-        ? strike.toStringAsFixed(0)
-        : strike.toStringAsFixed(1);
-
-    return InkWell(
-      onTap: () => setState(() {
-        selectedSurfaceCell = {
-          ...cell,
-          'expiry': expiry,
-          'dte': dte,
-          'symbol': sym,
-        };
-      }),
-      borderRadius: BorderRadius.circular(7),
-      child: Container(
-        width: 140,
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5.5),
-        decoration: BoxDecoration(
-          color: bgTint,
-          borderRadius: BorderRadius.circular(7),
-          border: Border.all(
-            color: borderCol,
-            width: isTop || isSelected ? 1.2 : 0.9,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    '\$$kLabel${isTop ? ' ★' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isTop ? _mint : _fgPrimary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
                 Text(
-                  score.toStringAsFixed(1),
+                  oi < 200
+                      ? w('OI $oi (Thin)', 'OI $oi (偏薄)')
+                      : 'OI $oi',
                   style: TextStyle(
-                    color: score >= 74
-                        ? _mint
-                        : (score >= 65 ? _sky : _fgMuted),
-                    fontSize: 10.8,
-                    fontWeight: FontWeight.w800,
+                    color: oi < 200 ? _amber : _fgMuted,
+                    fontSize: 9.8,
+                    fontWeight: oi < 200 ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              'IV ${ivPct.toStringAsFixed(1)}% · ${crashX.toStringAsFixed(1)}x',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: _fgPrimary, fontSize: 10),
+          ),
+          // Contracts for user's NAV (Crisis 1.25% / Base 0.20%)
+          Expanded(
+            flex: 16,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  w(
+                    '1.25%: ${crisisCts.toStringAsFixed(1)} cts',
+                    '危机 1.25%: ${crisisCts.toStringAsFixed(1)}张',
+                  ),
+                  style: const TextStyle(
+                    color: _amber,
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  w(
+                    '0.20%: ${baseCts.toStringAsFixed(2)} cts',
+                    '常态 0.20%: ${baseCts.toStringAsFixed(2)}张',
+                  ),
+                  style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+                ),
+              ],
             ),
-            Text(
-              '${w('Spr', '价差')} ${sprPct.toStringAsFixed(1)}% · \$${(_n(cell['ibkrLimitPrice']) ?? 0).toStringAsFixed(2)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: sprColor,
-                fontSize: 9.6,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -405,3 +405,60 @@ test('Express routes /api/investment/tail-surface and /api/discover/tail-surface
   assert.equal(body2.mode, 'always_on');
   assert.deepEqual(body2.symbols, ['QQQ']);
 });
+
+test('QQQ static -15% OTM monthly ladder exposes >=125DTE expiries, 1-Put/1-Lot %, -15% Skew, VIX term structure & 11Y OPRA benchmarks', async () => {
+  clearTailVolSurfaceCache();
+  const refDate = '2026-12-03';
+  const qqqPayload = makeSyntheticChain({
+    symbol: 'QQQ',
+    occRoot: 'QQQ',
+    spot: 670,
+    atmIv: 0.24,
+    spreadRatio: 0.025,
+    oiBase: 1500,
+    expiries: ['2027-03-19', '2027-04-16', '2027-05-21', '2027-06-17', '2027-09-17', '2027-12-17'],
+    refDate,
+  });
+
+  const res = await loadTailVolSurfaceLive({
+    symbols: ['QQQ'],
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => qqqPayload }),
+    marketFeedLoader: async () => ({
+      effr: { '2026-12-03': 3.88 },
+      yahoo: {
+        VIX9D: new Map([['2026-12-03', { close: 18.25 }]]),
+        VIX: new Map([['2026-12-03', { close: 18.7 }]]),
+        VIX3M: new Map([['2026-12-03', { close: 20.56 }]]),
+        VIX6M: new Map([['2026-12-03', { close: 22.14 }]]),
+        VXN: new Map([['2026-12-03', { close: 26.5 }]]),
+      },
+    }),
+    refDateIso: refDate,
+  });
+
+  assert.equal(res.status, 'ok');
+  assert.equal(res.vixTermStructure.vix9d, 18.25);
+  assert.equal(res.vixTermStructure.vix, 18.7);
+  assert.equal(res.vixTermStructure.vix3m, 20.56);
+  assert.equal(res.vixTermStructure.vix6m, 22.14);
+  assert.equal(res.vixTermStructure.vxn, 26.5);
+  assert.equal(res.vixTermStructure.regime, 'contango');
+  assert.ok(res.vixTermStructure.vixToVix3m > 0.9 && res.vixTermStructure.vixToVix3m < 0.92);
+  assert.equal(res.historicalBenchmarks.p125LotPct.p50, 1.02);
+  assert.equal(res.historicalBenchmarks.skew15Ratio.p50, 1.34);
+
+  const ladder = res.byUnderlying.QQQ.static15OtmLadder;
+  assert.equal(ladder.length, 6);
+  assert.equal(ladder[0].expiry, '2027-03-19');
+  assert.equal(ladder[0].isSlowBear90, true);
+  assert.equal(ladder[1].expiry, '2027-04-16');
+  assert.equal(ladder[1].isFirstGe125, true);
+  assert.ok(ladder.filter(r => r.dte >= 125).length === 5);
+  assert.equal(ladder[ladder.length - 1].expiry, '2027-12-17');
+  for (const row of ladder) {
+    assert.ok(row.otmPct >= -16.5 && row.otmPct <= -13.5);
+    assert.ok(row.costPer100SharesPct > 0.5 && row.costPer100SharesPct < 6.0);
+    assert.ok(row.skewRatio > 1.05 && row.skewPremiumPts > 0);
+    assert.equal(row.oneLotUsd, 67000);
+  }
+});
