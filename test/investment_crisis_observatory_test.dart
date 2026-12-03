@@ -28,17 +28,16 @@ import {
   bsmPutPrice,
   bsmPutGreeks,
   computeDteCalendarDays,
-  analyzeSymbolOptionChain,
-  buildOverallTop3,
+  loadTailVolSurfaceLive,
 } from './server/tailVolSurface.js';
-function mk(symbol, root, spot, atmIv, spr, oi) {
+function mkRaw(symbol, root, spot, atmIv, spr, oi) {
   const options = [];
   const ref = '2026-12-03';
   for (const exp of ['2027-03-19', '2027-04-16', '2027-05-21']) {
     const yy = exp.slice(2,4), mm = exp.slice(5,7), dd = exp.slice(8,10);
     const dte = computeDteCalendarDays(exp, ref);
     const t = dte / 365;
-    for (let k = Math.floor((spot*0.8)/5)*5; k <= Math.ceil(spot/5)*5; k += 5) {
+    for (let k = Math.floor((spot*0.79)/5)*5; k <= Math.ceil(spot/5)*5; k += 5) {
       const otm = k / spot - 1;
       const iv = atmIv + Math.max(0, -otm) * 0.48 + (dte < 115 ? 0.012 : 0);
       const mid = bsmPutPrice(spot, k, t, 0.04, 0.01, iv);
@@ -59,32 +58,26 @@ function mk(symbol, root, spot, atmIv, spr, oi) {
       });
     }
   }
-  return analyzeSymbolOptionChain(
-    { spot, regularClose: spot, iv30: atmIv*100, quoteTimestamp: '2026-12-03 15:45:00', source: 'CBOE Delayed Quotes (15m)', options },
-    TAIL_SURFACE_SYMBOLS[symbol],
-    { effrPct: 4.0, refDateIso: ref }
-  );
+  return {
+    timestamp: '2026-12-03 15:45:00',
+    data: { current_price: spot, close: spot, iv30: atmIv * 100, options },
+  };
 }
-const perSymbol = {
-  QQQ: mk('QQQ', 'QQQ', 663.09, 0.23, 0.025, 1400),
-  SPY: mk('SPY', 'SPY', 736.23, 0.165, 0.016, 3200),
-  XSP: mk('XSP', 'XSP', 740.13, 0.164, 0.034, 2037),
+const payloads = {
+  QQQ: mkRaw('QQQ', 'QQQ', 663.09, 0.23, 0.025, 1400),
+  SPY: mkRaw('SPY', 'SPY', 736.23, 0.165, 0.016, 3200),
+  _XSP: mkRaw('XSP', 'XSP', 740.13, 0.164, 0.034, 2037),
 };
-process.stdout.write(JSON.stringify({
-  version: TAIL_SURFACE_VERSION,
-  status: 'ok',
-  stale: false,
-  generatedAt: '2026-12-03T15:45:00Z',
-  source: 'CBOE Delayed Quotes (15m)',
-  provider: 'cboe',
-  cacheTtlMinutes: 10,
-  effrPct: 4.0,
-  vixLevel: 14.5,
-  spotPrices: { QQQ: 663.09, SPY: 736.23, XSP: 740.13 },
-  symbols: ['QQQ', 'SPY', 'XSP'],
-  perSymbol,
-  overallTop3: buildOverallTop3(perSymbol),
-}));
+const fetchImpl = async url => {
+  const sym = url.includes('/_XSP.json') ? '_XSP' : url.includes('/SPY.json') ? 'SPY' : 'QQQ';
+  return { ok: true, status: 200, async json() { return payloads[sym]; } };
+};
+const res = await loadTailVolSurfaceLive({
+  fetchImpl,
+  marketFeedLoader: async () => ({ effr: { '2026-12-03': 4.0 }, yahoo: { VIX: new Map([['2026-12-03', { close: 14.5 }]]) } }),
+  refDateIso: '2026-12-03',
+});
+process.stdout.write(JSON.stringify(res));
 '''
         : isPit
         ? '''
@@ -217,7 +210,7 @@ void main() {
       expect(find.textContaining('9 / 60'), findsWidgets);
       expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
 
-      // Verify ZERO Wheel / Covered Call / Short Put / Collar / Multi-Profile remnants
+      // Verify ZERO Wheel / Covered Call / Short Put / Collar / Multi-Profile / Plan D remnants
       for (final banned in [
         'Wheel',
         '卖Call',
@@ -226,9 +219,32 @@ void main() {
         'Short Put',
         'Core-3',
         '多策略切换',
+        'Plan D',
+        'PLAN D',
       ]) {
         expect(find.textContaining(banned), findsNothing);
       }
+
+      // Verify prominent V2 Strict ITM + Delayed VIX-Up 50/50 Split Take-Profit Engine card
+      expect(
+        find.byKey(const ValueKey('crisis-v2-split-tp-card')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-v2-split-tp-action')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-v2-split-tp-benchmarks')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('第一批 50% · T+0 尾盘止盈并全额抄底'), findsOneWidget);
+      expect(find.textContaining('第二批 50% · 暴跌主浪 Runner 与双重护栏'), findsOneWidget);
+      expect(find.textContaining('13.00%'), findsWidgets);
+      expect(find.textContaining('14.04%'), findsWidgets);
+      expect(find.textContaining('20.87%'), findsWidgets);
+      expect(find.textContaining('21.78%'), findsWidgets);
+      expect(find.textContaining('-6.9%'), findsWidgets);
 
       // Switch to 6Y Zero-Splice window (2020.12-2026.11)
       final win5Btn = find.byKey(const ValueKey('crisis-v2-win-5y_live'));
@@ -381,7 +397,7 @@ void main() {
       expect(find.textContaining('◆ PUT 止盈兑现'), findsWidgets);
       expect(find.textContaining('6.35x'), findsWidgets);
 
-      // Verify Live Volatility Surface Optimizer renders cleanly (Top-3 cards + filters + matrix + discipline footer)
+      // Verify Live Volatility Surface V2 renders cleanly (2 modes + own-underlying tabs ONLY + basis-risk guardrail)
       expect(
         find.byKey(const ValueKey('crisis-tail-surface-section')),
         findsOneWidget,
@@ -398,23 +414,42 @@ void main() {
         find.byKey(const ValueKey('tail-surface-discipline-footer')),
         findsOneWidget,
       );
-      expect(find.textContaining('今日最优尾部 Put 曲面选单'), findsOneWidget);
-      expect(find.textContaining('1256 欧式税优 XSP'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tail-surface-filter-ALL')), findsNothing);
+      expect(find.textContaining('尾部 Put 盘口体检与排雷引擎 V2'), findsOneWidget);
+      expect(find.textContaining('-24 bps'), findsWidgets);
+      expect(find.textContaining('-172 bps'), findsWidgets);
       expect(find.text('-12% OTM'), findsOneWidget);
       expect(find.text('-15% OTM'), findsOneWidget);
       expect(find.text('-18% OTM'), findsOneWidget);
+      expect(find.textContaining('QQQ V2 最优凸性'), findsOneWidget);
 
-      // Filter to QQQ and verify QQQ-only cards + matrix switch cleanly
+      // Toggle instantly to Always-On Armor (150D / -18%) with zero extra API round-trip
+      final callsBeforeToggle = api.calls.length;
+      final alwaysOnBtn = find.byKey(const ValueKey('tail-surface-mode-alwaysOn'));
+      await tester.ensureVisible(alwaysOnBtn);
+      await tester.tap(alwaysOnBtn);
+      await tester.pumpAndSettle();
+      expect(api.calls.length, callsBeforeToggle);
+      expect(find.textContaining('+111 bps'), findsWidgets);
+      expect(find.textContaining('QQQ 首选长久期锚'), findsOneWidget);
+
+      // Switch to XSP own-underlying chain and verify Sec. 1256 anchor badge
+      final xspFilter = find.byKey(const ValueKey('tail-surface-filter-XSP'));
+      await tester.ensureVisible(xspFilter);
+      await tester.tap(xspFilter);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('XSP 首选长锚 (1256税优)'), findsOneWidget);
+
+      // Switch back to 3-Pillar mode + QQQ and click Refresh
+      final threePillarBtn = find.byKey(
+        const ValueKey('tail-surface-mode-threePillar'),
+      );
+      await tester.ensureVisible(threePillarBtn);
+      await tester.tap(threePillarBtn);
+      await tester.pumpAndSettle();
       final qqqFilter = find.byKey(const ValueKey('tail-surface-filter-QQQ'));
       await tester.ensureVisible(qqqFilter);
       await tester.tap(qqqFilter);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('QQQ 最优凸性'), findsOneWidget);
-
-      // Switch back to Cross-Asset Top-3 and click Refresh
-      final allFilter = find.byKey(const ValueKey('tail-surface-filter-ALL'));
-      await tester.ensureVisible(allFilter);
-      await tester.tap(allFilter);
       await tester.pumpAndSettle();
       final refreshBtn = find.byKey(const ValueKey('tail-surface-refresh-btn'));
       await tester.ensureVisible(refreshBtn);
@@ -453,7 +488,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('v3.0 DOUBLE-CHAMPION (PLAN D)'), findsOneWidget);
+      expect(find.textContaining('v3.0 DOUBLE-CHAMPION'), findsOneWidget);
+      expect(find.textContaining('Plan D'), findsNothing);
+      expect(find.textContaining('PLAN D'), findsNothing);
+      expect(find.byKey(const ValueKey('crisis-v2-split-tp-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tail-surface-mode-alwaysOn')), findsOneWidget);
+      // Toggle Always-On mode on mobile EN and verify zero overflow & zero CJK
+      final enAlwaysOnBtn = find.byKey(const ValueKey('tail-surface-mode-alwaysOn'));
+      await tester.ensureVisible(enAlwaysOnBtn);
+      await tester.tap(enAlwaysOnBtn);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('+111 bps/yr'), findsWidgets);
       expect(find.textContaining('Slow-Bear +8% Hysteresis Latch'), findsWidgets);
       expect(
         find.textContaining('2-Month Continuous Bear Timer'),

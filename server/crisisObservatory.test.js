@@ -5,8 +5,10 @@ import {
   CRISIS_OBSERVATORY_VERSION,
   CRISIS_OBSERVATORY_STRATEGY_CODE,
   CRISIS_OBSERVATORY_WINDOWS,
+  V2_SPLIT_TP_BENCHMARKS,
   parseFredCsvText,
   computeLiveStressIndexJS,
+  evaluateV2SplitTakeProfit,
   loadCrisisObservatoryDashboard,
   loadCrisisObservatoryPitSnapshot,
   extendV2LiveFromFeed,
@@ -258,4 +260,143 @@ test('serves both /api/investment/crisis-observatory and /api/discover/crisis-ob
     { headers: { Authorization: 'Bearer test-token' } },
   );
   assert.equal(badPit.status, 400);
+});
+
+test('evaluateV2SplitTakeProfit enforces Strict ITM + Delayed VIX-Up 50/50 Split across all crisis regimes', () => {
+  // 1) Calm Standby
+  const calm = evaluateV2SplitTakeProfit({
+    spot: 664,
+    refStrike: 565,
+    vix: 18.4,
+    prevVix: 18.0,
+    vixRatio: 0.908,
+    dd252Pct: -8.2,
+  });
+  assert.equal(calm.status, 'STANDBY');
+  assert.equal(calm.tranche_1_50pct.triggered, false);
+  assert.equal(calm.live_telemetry.strict_itm_ok, false);
+  assert.ok(calm.live_telemetry.distance_to_itm_pct > 14);
+  assert.equal(calm.empirical_benchmarks.spy_18y_dual_cta_cagr_pct, V2_SPLIT_TP_BENCHMARKS.spy_18y_dual_cta_cagr_pct);
+
+  // 2) 2008-07-14 Trap: VR > 1.10 & DD252 <= -15% & VIX rising, BUT Spot > Strike (still OTM!) -> MUST NOT trigger!
+  const trap2008 = evaluateV2SplitTakeProfit({
+    spot: 122.72,
+    refStrike: 108.0,
+    vix: 28.5,
+    prevVix: 26.2,
+    vixRatio: 1.14,
+    dd252Pct: -21.6,
+  });
+  assert.equal(trap2008.status, 'ARMED');
+  assert.equal(trap2008.tranche_1_50pct.triggered, false);
+  assert.equal(trap2008.live_telemetry.blocked_by_otm_guard, true);
+
+  // 3) High-VIX > 45 Trap while still OTM -> MUST NOT trigger!
+  const vix45Otm = evaluateV2SplitTakeProfit({
+    spot: 590,
+    refStrike: 560,
+    vix: 48.0,
+    prevVix: 42.0,
+    vixRatio: 1.22,
+    dd252Pct: -19.0,
+  });
+  assert.equal(vix45Otm.status, 'ARMED');
+  assert.equal(vix45Otm.tranche_1_50pct.triggered, false);
+  assert.equal(vix45Otm.live_telemetry.blocked_by_otm_guard, true);
+
+  // 4) Dead-Cat Bounce VIX-Down Guard: Strict ITM & panic branch lit, BUT VIX falling -> MUST NOT trigger!
+  const vixDown = evaluateV2SplitTakeProfit({
+    spot: 540,
+    refStrike: 560,
+    vix: 46.5,
+    prevVix: 51.2,
+    vixRatio: 1.19,
+    dd252Pct: -22.0,
+  });
+  assert.equal(vixDown.status, 'ARMED');
+  assert.equal(vixDown.tranche_1_50pct.triggered, false);
+  assert.equal(vixDown.live_telemetry.blocked_by_vix_down_guard, true);
+
+  // 5) 2020-03-12 Exact Tranche-1 Trigger: Strict ITM + Panic Branch + VIX Rising -> SELL 50%, KEEP 50% RUNNER!
+  const fireT1 = evaluateV2SplitTakeProfit({
+    spot: 545,
+    refStrike: 560,
+    vix: 53.9,
+    prevVix: 47.3,
+    vixRatio: 1.32,
+    dd252Pct: -21.4,
+  });
+  assert.equal(fireT1.status, 'TRANCHE_1_TRIGGERED');
+  assert.equal(fireT1.tranche_1_50pct.triggered, true);
+  assert.equal(fireT1.tranche_1_50pct.split_pct, 50);
+  assert.equal(fireT1.tranche_2_runner_50pct.split_pct, 50);
+
+  // 6) Tranche-2 Runner Active -> Holds cleanly when neither Climax nor DTE<=21 nor 6d recovery fired
+  const runHold = evaluateV2SplitTakeProfit({
+    spot: 510,
+    refStrike: 560,
+    vix: 54.0,
+    prevVix: 56.0,
+    vixRatio: 1.18,
+    dd252Pct: -24.0,
+    runnerActive: true,
+    runnerRemDte: 48,
+    unlockStreak: 0,
+  });
+  assert.equal(runHold.status, 'RUNNER_ACTIVE');
+
+  // 7) Tranche-2 Runner Climax Exit: VIX >= 65 (or Spot <= 0.85 * Strike) & VIX rising
+  const runClimax = evaluateV2SplitTakeProfit({
+    spot: 470,
+    refStrike: 560,
+    vix: 68.5,
+    prevVix: 61.0,
+    vixRatio: 1.35,
+    dd252Pct: -28.6,
+    runnerActive: true,
+    runnerRemDte: 45,
+  });
+  assert.equal(runClimax.status, 'RUNNER_EXIT_TRIGGERED');
+  assert.equal(runClimax.tranche_2_runner_50pct.climax_triggered, true);
+
+  // 8) Tranche-2 Runner DTE <= 21 Guardrail Exit
+  const runDte = evaluateV2SplitTakeProfit({
+    spot: 530,
+    refStrike: 560,
+    vix: 30.0,
+    prevVix: 32.0,
+    vixRatio: 1.02,
+    dd252Pct: -14.0,
+    runnerActive: true,
+    runnerRemDte: 21,
+  });
+  assert.equal(runDte.status, 'RUNNER_EXIT_TRIGGERED');
+  assert.equal(runDte.tranche_2_runner_50pct.dte_exit_triggered, true);
+
+  // 9) Tranche-2 Calm Normalization Recovery Roll (VR < 0.90 x 6 consecutive days)
+  const runCalm = evaluateV2SplitTakeProfit({
+    spot: 610,
+    refStrike: 560,
+    vix: 18.0,
+    prevVix: 19.0,
+    vixRatio: 0.87,
+    dd252Pct: -6.0,
+    runnerActive: true,
+    runnerRemDte: 60,
+    unlockStreak: 6,
+  });
+  assert.equal(runCalm.status, 'RUNNER_RECOVERY_ROLL');
+  assert.equal(runCalm.tranche_2_runner_50pct.calm_recovery_triggered, true);
+
+  // Live dashboard exposes v2_split_tp_engine & take_profit_v2 with zero ASCII 126 tilde
+  const dash = loadCrisisObservatoryDashboard({ asOf: '2026-11-25' });
+  const tpV2 = dash.live_cockpit.take_profit_v2;
+  assert.equal(tpV2.version, 'v2_strict_itm_vix_up_split50');
+  assert.equal(dash.live_cockpit.tp_and_microstructure.v2_split_tp_engine.version, 'v2_strict_itm_vix_up_split50');
+  assert.equal(tpV2.empirical_benchmarks.spy_18y_pure_put_cagr_pct, 13.0);
+  assert.equal(tpV2.empirical_benchmarks.spy_18y_dual_cta_cagr_pct, 14.04);
+  assert.equal(tpV2.empirical_benchmarks.qqq_15y_pure_put_cagr_pct, 20.87);
+  assert.equal(tpV2.empirical_benchmarks.qqq_15y_dual_cta_cagr_pct, 21.78);
+  assert.equal(tpV2.empirical_benchmarks.qqq_15y_dual_cta_covid_mdd_pct, -6.9);
+  assert.equal(JSON.stringify(tpV2).includes(String.fromCharCode(126)), false);
 });

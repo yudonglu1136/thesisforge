@@ -1054,6 +1054,7 @@ export function extendV2LiveFromFeed(artifactObj, liveFeed, requestedAsOf) {
       c2m_d: contDays,
       c2m_s: contStart,
       vix: r2(vix),
+      prev_vix: r2(idx > 0 && Number.isFinite(yf.VIX[idx - 1]) ? yf.VIX[idx - 1] : vix),
       vxn: r2(vxn),
       vix3m: r2(vix3m),
       vr: r3(vr),
@@ -1114,9 +1115,313 @@ function crashToCallPctJS(grossLev, maintMargin) {
   return r2(-x * 100.0);
 }
 
+// ---------------------------------------------------------------------------
+// V2 STRICT ITM + DELAYED VIX-UP 50/50 SPLIT TAKE-PROFIT STATE MACHINE
+// Empirically verified verbatim from 18Y SPY (2008-2025) & 14.8Y QQQ (2011-2025)
+// ---------------------------------------------------------------------------
+export const V2_SPLIT_TP_BENCHMARKS = Object.freeze({
+  spy_18y_pure_put_cagr_pct: 13.0,
+  spy_18y_pure_put_mdd_pct: -39.8,
+  spy_18y_pure_put_sharpe: 0.697,
+  spy_18y_dual_cta_cagr_pct: 14.04,
+  spy_18y_dual_cta_mdd_pct: -42.5,
+  spy_18y_dual_cta_sharpe: 0.715,
+  spy_18y_bh_cagr_pct: 11.05,
+  spy_18y_lambdaclass_cagr_pct: 12.33,
+  qqq_15y_pure_put_cagr_pct: 20.87,
+  qqq_15y_pure_put_covid_mdd_pct: -7.0,
+  qqq_15y_pure_put_sharpe: 1.078,
+  qqq_15y_dual_cta_cagr_pct: 21.78,
+  qqq_15y_dual_cta_covid_mdd_pct: -6.9,
+  qqq_15y_bh_cagr_pct: 18.68,
+  lehman_2008_multiples: '9.12x + 20.95x',
+  covid_2020_multiples: '15.86x + 25.63x',
+  t0_vs_t1_saved_bps_yr: '+33 to +65 bps/yr',
+  ts090_6d_unlock_saved_bps_yr: '+83 to +101 bps/yr',
+});
+
+export function evaluateV2SplitTakeProfit({
+  spot,
+  refStrike,
+  refStrike18 = null,
+  spySpot = null,
+  vix,
+  prevVix,
+  vixRatio,
+  dd252Pct,
+  runnerActive = false,
+  runnerRemDte = null,
+  lockoutActive = false,
+  unlockStreak = 0,
+  slowBearLatch = false,
+  hasActiveOpenPut = false,
+} = {}) {
+  const s = Number(spot);
+  const k15 = Number.isFinite(Number(refStrike)) && Number(refStrike) > 0 ? Number(refStrike) : Math.round(s * 0.85);
+  const k18 =
+    Number.isFinite(Number(refStrike18)) && Number(refStrike18) > 0 ? Number(refStrike18) : Math.round(s * 0.82);
+  const v = Number(vix);
+  const pv = Number.isFinite(Number(prevVix)) ? Number(prevVix) : v;
+  const vr = Number(vixRatio);
+  const dd252 = Number(dd252Pct);
+
+  const vixDelta = r2(v - pv);
+  const vixUp = v > pv;
+  const strictItm = s <= k15;
+  const strictItm18 = s <= k18;
+  // Positive % means Spot is still above Strike (OTM); <= 0% means Strict ITM!
+  const distanceToItmPct = k15 > 0 ? r2(((s - k15) / s) * 100.0) : 0;
+  const distanceToItm18Pct = k18 > 0 ? r2(((s - k18) / s) * 100.0) : 0;
+
+  // Exact V2 Tranche-1 Conjunction:
+  // ((VIX/VIX3M > 1.10 AND PeakDD_252 <= -15%) OR (VIX > 45.0)) AND (Spot <= Strike) AND (VIX_t > VIX_{t-1})
+  const branchTermDd = vr > 1.1 && dd252 <= -15.0;
+  const branchVix45 = v > 45.0;
+  const panicBranchLit = branchTermDd || branchVix45;
+  const tranche1Triggered = panicBranchLit && strictItm && vixUp;
+  const blockedByOtmGuard = panicBranchLit && !strictItm;
+  const blockedByVixDownGuard = panicBranchLit && strictItm && !vixUp;
+
+  // Exact Tranche-2 (50% Crash Runner) Exit Paths:
+  // Climax: ((VIX >= 65.0) OR (Spot <= 0.85 * Strike)) AND (VIX_t > VIX_{t-1})
+  // Time Guard: remDte <= 21
+  // Calm Recovery: VIX/VIX3M < 0.90 for 6 consecutive trading days -> roll runner back to normal armor
+  const deepItmTargetSpot = r2(k15 * 0.85);
+  const runnerVix65Hit = v >= 65.0;
+  const runnerDeepItmHit = s <= k15 * 0.85;
+  const runnerClimaxTriggered = (runnerVix65Hit || runnerDeepItmHit) && vixUp;
+  const runnerDteExit = runnerRemDte !== null && runnerRemDte !== undefined && Number(runnerRemDte) <= 21;
+  const runnerCalmRecovery = !runnerClimaxTriggered && !runnerDteExit && vr < 0.9 && Number(unlockStreak) >= 6;
+
+  // Roll anchor: 75 DTE normal (30 DTE under Slow-Bear Latch 90D->30D mandate)
+  const rollDte = slowBearLatch ? 30 : 75;
+  const entryAnchorEn = slowBearLatch
+    ? 'Slow-Bear Latch Active: 90D -> 30D Hard Roll (-15% OTM)'
+    : '3-Pillar: 125–155D / -15%..-18% OTM | Always-On: 150D / -18% OTM | Hard 75D Roll';
+  const entryAnchorZh = slowBearLatch
+    ? '慢熊锁存激活：强制 90D -> 30D 强滚（-15% OTM）'
+    : '三支柱开仓：125–155D / -15%..-18% OTM | 常态护甲：150D / -18% OTM | 75D 硬滚';
+
+  let statusCode = 'STANDBY';
+  let statusLabelEn = 'STANDBY';
+  let statusLabelZh = '待命 STANDBY';
+  let statusTone = 'mint';
+  let actionOrderEn =
+    `Hold active Put armor and roll cleanly at ${rollDte} DTE. Monitor 15:55 ET live quote; Tranche 1 (50%) requires Spot <= $${k15.toFixed(0)} (Strict ITM, ${distanceToItmPct > 0 ? `-${distanceToItmPct.toFixed(1)}% away` : 'ITM NOW'}) AND VIX rising.`;
+  let actionOrderZh =
+    `平稳持有并按 ${rollDte} DTE 纪律滚仓。每日 15:55 ET 核查：第一批 50% 止盈须严格满足现价 <= $${k15.toFixed(0)}（距严格实值尚差 ${distanceToItmPct > 0 ? `${distanceToItmPct.toFixed(1)}%` : '已入实值'}）且当日 VIX 上涨。`;
+
+  if (runnerActive) {
+    if (runnerClimaxTriggered || runnerDteExit) {
+      statusCode = 'RUNNER_EXIT_TRIGGERED';
+      statusLabelEn = 'RUNNER EXIT (SELL 50%)';
+      statusLabelZh = '触发第二批 Runner 全平';
+      statusTone = 'mint';
+      actionOrderEn = runnerClimaxTriggered
+        ? `T+0 15:55->16:00 ET IBKR Limit: Sell remaining 50% Crash Runner (${runnerVix65Hit ? `VIX ${v.toFixed(1)} >= 65` : `Deep ITM Spot <= $${deepItmTargetSpot.toFixed(1)}`}, VIX rising), reinvest 100% into Core ETF, and enter TS < 0.90 x 6d Lockout.`
+        : `T+0 15:55->16:00 ET IBKR Limit: Sell remaining 50% Crash Runner (DTE ${runnerRemDte} <= 21 time guardrail) and enter TS < 0.90 x 6d Lockout.`;
+      actionOrderZh = runnerClimaxTriggered
+        ? `今日 T+0 15:55->16:00 ET IBKR 限价单：清仓剩余 50% 暴跌 Runner（${runnerVix65Hit ? `VIX ${v.toFixed(1)} >= 65` : `深实值 <= $${deepItmTargetSpot.toFixed(1)}`} 且 VIX 上涨），全额抄底核心 ETF 并进入 TS < 0.90 连续 6 日锁仓。`
+        : `今日 T+0 15:55->16:00 ET IBKR 限价单：剩余到期 ${runnerRemDte}D <= 21D 时间护栏触发，平仓剩余 50% Runner 并进入 TS < 0.90 连续 6 日锁仓。`;
+    } else if (runnerCalmRecovery) {
+      statusCode = 'RUNNER_RECOVERY_ROLL';
+      statusLabelEn = 'RUNNER RECOVERY ROLL';
+      statusLabelZh = '第二批平静复位滚仓';
+      statusTone = 'sky';
+      actionOrderEn =
+        'Crisis normalized (VIX/VIX3M < 0.90 for 6 consecutive trading days) without Climax hit: roll remaining 50% Runner cleanly back into full long-dated Put armor.';
+      actionOrderZh =
+        '危机平稳退潮（连续 6 个交易日 VIX/VIX3M < 0.90）未触及极值：将剩余 50% Runner 顺滑滚回常态长久期 Put 护甲。';
+    } else {
+      statusCode = 'RUNNER_ACTIVE';
+      statusLabelEn = 'RUNNER ACTIVE (50% HELD)';
+      statusLabelZh = '第二批 Runner 持有中 (50%)';
+      statusTone = 'lilac';
+      actionOrderEn =
+        `Keep remaining 50% Crash Runner open to capture secondary panic wave. Exit at T+0 15:55 ET on (VIX >= 65 OR Spot <= $${deepItmTargetSpot.toFixed(1)}) & VIX rising, DTE <= 21, or roll back after TS < 0.90 x 6d (${unlockStreak}/6d).`;
+      actionOrderZh =
+        `继续持有剩余 50% 暴跌主浪 Runner 吃满尾部凸性。退出条件：（VIX >= 65 或深实值 <= $${deepItmTargetSpot.toFixed(1)}）且 VIX 上涨、剩余 <= 21D、或连续 6 日 VIX/3M < 0.90（当前 ${unlockStreak}/6日）滚回常态护甲。`;
+    }
+  } else if (tranche1Triggered) {
+    statusCode = 'TRANCHE_1_TRIGGERED';
+    statusLabelEn = 'TRANCHE 1 FIRED (SELL 50%)';
+    statusLabelZh = '触发第一批 50% 止盈';
+    statusTone = 'mint';
+    const trigReasonEn =
+      branchTermDd && branchVix45
+        ? `BOTH branches lit (VR ${vr.toFixed(3)} > 1.10 & DD252 ${dd252.toFixed(1)}% <= -15% AND VIX ${v.toFixed(1)} > 45)`
+        : branchTermDd
+          ? `Term Inversion (VR ${vr.toFixed(3)} > 1.10) & DD252 (${dd252.toFixed(1)}% <= -15%)`
+          : `VIX Panic (${v.toFixed(1)} > 45)`;
+    const trigReasonZh =
+      branchTermDd && branchVix45
+        ? `双分支齐发（VR ${vr.toFixed(3)} > 1.10 且 DD252 ${dd252.toFixed(1)}% <= -15%，同时 VIX ${v.toFixed(1)} > 45）`
+        : branchTermDd
+          ? `期限倒挂（VR ${vr.toFixed(3)} > 1.10）且 252日回撤 ${dd252.toFixed(1)}% <= -15%`
+          : `VIX 恐慌爆表（${v.toFixed(1)} > 45）`;
+    actionOrderEn =
+      `EXECUTE T+0 15:55->16:00 ET IBKR Limit: Sell 50% of active ITM Puts (${trigReasonEn}, Strict ITM Spot $${s.toFixed(2)} <= $${k15.toFixed(0)}, VIX +${vixDelta.toFixed(2)} rising) -> reinvest 100% of proceeds into Core ETF today; HOLD remaining 50% as Crash Runner!`;
+    actionOrderZh =
+      `立即于今日 T+0 15:55->16:00 ET 下 IBKR 限价单：卖出 50% 活跃实值 Put（${trigReasonZh}，严格实值 $${s.toFixed(2)} <= $${k15.toFixed(0)}，且 VIX 上涨 +${vixDelta.toFixed(2)}）-> 所得现金今日一次性抄底核心 ETF；保留剩余 50% 作为暴跌主浪 Runner！`;
+  } else if (
+    blockedByOtmGuard ||
+    blockedByVixDownGuard ||
+    vr >= 1.02 ||
+    v >= 30.0 ||
+    dd252 <= -12.0 ||
+    distanceToItmPct <= 5.0
+  ) {
+    statusCode = 'ARMED';
+    statusLabelEn = blockedByOtmGuard
+      ? 'ARMED · OTM GUARD HOLDING'
+      : blockedByVixDownGuard
+        ? 'ARMED · VIX-UP GUARD HOLDING'
+        : 'ARMED · MONITORING';
+    statusLabelZh = blockedByOtmGuard
+      ? '警戒 ARMED · 非实值拦截防卖飞'
+      : blockedByVixDownGuard
+        ? '警戒 ARMED · 等 VIX 抬升确认'
+        : '警戒 ARMED · 严密盯盘';
+    statusTone = 'amber';
+    if (blockedByOtmGuard) {
+      actionOrderEn =
+        `DO NOT SELL PREMATURELY: Macro stress lit, but Spot $${s.toFixed(2)} is still ABOVE Strike $${k15.toFixed(0)} (+${distanceToItmPct.toFixed(1)}% OTM). V2 Strict ITM Guard prevents 2008-07-14 style premature liquidation; wait until Spot <= $${k15.toFixed(0)} at 15:55 ET.`;
+      actionOrderZh =
+        `严禁提前卖飞：宏观恐慌分支已亮，但现价 $${s.toFixed(2)} 仍高于行权价 $${k15.toFixed(0)}（尚差 ${distanceToItmPct.toFixed(1)}% 入实值）。V2 严格实值门控自动拦截 2008-07-14 式误清仓，耐心等待 15:55 ET 跌破 $${k15.toFixed(0)}。`;
+    } else if (blockedByVixDownGuard) {
+      actionOrderEn =
+        `HOLD FOR VEGA CONFIRMATION: Strict ITM & panic branch met, but VIX is falling (${v.toFixed(2)} <= prev ${pv.toFixed(2)}). Avoid selling into a dead-cat bounce Vega crush; trigger 50% T+0 sell only when VIX_t > VIX_{t-1}.`;
+      actionOrderZh =
+        `等待 Vega 确认：已入实值且恐慌分支达标，但当日 VIX 回落（${v.toFixed(2)} <= 昨日 ${pv.toFixed(2)}）。V2 延迟确认拒在死猫反弹杀 Vega 时贱卖，待 VIX 重拾上涨即触发 50% 尾盘止盈。`;
+    } else {
+      actionOrderEn =
+        `Elevated stress watch (DD252 ${dd252.toFixed(1)}%, VR ${vr.toFixed(3)}, VIX ${v.toFixed(1)}). Monitor 15:55 ET daily: Tranche 1 (50%) fires when Spot <= $${k15.toFixed(0)} (${distanceToItmPct > 0 ? `-${distanceToItmPct.toFixed(1)}% away` : 'ITM'}) + panic gate + VIX rising.`;
+      actionOrderZh =
+        `警戒盯盘态（252日回撤 ${dd252.toFixed(1)}%、VR ${vr.toFixed(3)}、VIX ${v.toFixed(1)}）。每日 15:55 ET 核查：跌破严格实值 $${k15.toFixed(0)}（距触发 ${distanceToItmPct > 0 ? `${distanceToItmPct.toFixed(1)}%` : '已入实值'}）+ 恐慌分支 + VIX 上涨即触发第一批 50% 尾盘止盈。`;
+    }
+  }
+
+  return {
+    version: 'v2_strict_itm_vix_up_split50',
+    status: statusCode,
+    status_label_en: statusLabelEn,
+    status_label_zh: statusLabelZh,
+    status_tone: statusTone,
+    execution_timing_en: 'T+0 Close (15:55 ET live monitor -> 16:00 ET IBKR Limit)',
+    execution_timing_zh: 'T+0 尾盘（15:55 ET 实时核查 -> 16:00 ET 收盘限价）',
+    entry_roll_anchor_en: entryAnchorEn,
+    entry_roll_anchor_zh: entryAnchorZh,
+    roll_dte: rollDte,
+    live_telemetry: {
+      spot: r2(s),
+      spy_spot: Number.isFinite(Number(spySpot)) ? r2(Number(spySpot)) : null,
+      ref_strike_15: r2(k15),
+      ref_strike_18: r2(k18),
+      has_active_open_put: Boolean(hasActiveOpenPut),
+      distance_to_itm_pct: distanceToItmPct,
+      distance_to_itm_18_pct: distanceToItm18Pct,
+      strict_itm_ok: strictItm,
+      strict_itm_18_ok: strictItm18,
+      vix: r2(v),
+      prev_vix: r2(pv),
+      vix_delta: vixDelta,
+      vix_up_ok: vixUp,
+      vix_ratio: r3(vr),
+      dd252_pct: r2(dd252),
+      branch_term_dd_ok: branchTermDd,
+      branch_vix45_ok: branchVix45,
+      panic_branch_lit: panicBranchLit,
+      blocked_by_otm_guard: blockedByOtmGuard,
+      blocked_by_vix_down_guard: blockedByVixDownGuard,
+      lockout_active: Boolean(lockoutActive),
+      lockout_unlock_streak: Number(unlockStreak) || 0,
+      lockout_unlock_target_days: 6,
+      lockout_unlock_vr_max: 0.9,
+    },
+    tranche_1_50pct: {
+      split_pct: 50,
+      triggered: tranche1Triggered,
+      formula_en: '((VIX/VIX3M > 1.10 AND PeakDD_252 <= -15%) OR (VIX > 45.0)) AND (Spot <= Strike) AND (VIX_t > VIX_{t-1})',
+      formula_zh: '（（VIX/VIX3M > 1.10 且 252日回撤 <= -15%）或 VIX > 45.0）且 严格实值（Spot <= Strike）且 当日 VIX 上涨',
+      action_en: 'Sell 50% at T+0 15:55->16:00 ET IBKR Limit & reinvest 100% of cash proceeds into Core ETF today.',
+      action_zh: '今日 T+0 15:55->16:00 ET IBKR 限价卖出 50%，所得现金当日 100% 一次性抄底核心 ETF。',
+      gates: [
+        {
+          id: 'strict_itm',
+          label_en: `Strict ITM (Spot <= $${k15.toFixed(0)})`,
+          label_zh: `双支严格实值 (现价 <= $${k15.toFixed(0)})`,
+          passed: strictItm,
+          value: distanceToItmPct > 0 ? `+${distanceToItmPct.toFixed(1)}% OTM` : `${distanceToItmPct.toFixed(1)}% ITM`,
+        },
+        {
+          id: 'vix_up',
+          label_en: 'Delayed VIX-Up (VIX_t > VIX_{t-1})',
+          label_zh: '当日 VIX 上涨确认 (防杀 Vega)',
+          passed: vixUp,
+          value: `${v.toFixed(2)} vs ${pv.toFixed(2)} (${vixDelta >= 0 ? '+' : ''}${vixDelta.toFixed(2)})`,
+        },
+        {
+          id: 'branch_ts_dd',
+          label_en: 'Branch A: VR > 1.10 & DD252 <= -15%',
+          label_zh: '分支A: 倒挂 > 1.10 且 252日回撤 <= -15%',
+          passed: branchTermDd,
+          value: `VR ${vr.toFixed(3)} · DD252 ${dd252.toFixed(1)}%`,
+        },
+        {
+          id: 'branch_vix45',
+          label_en: 'Branch B: VIX Panic > 45.0',
+          label_zh: '分支B: VIX 恐慌 > 45.0',
+          passed: branchVix45,
+          value: `VIX ${v.toFixed(2)}`,
+        },
+      ],
+    },
+    tranche_2_runner_50pct: {
+      split_pct: 50,
+      active: Boolean(runnerActive),
+      climax_triggered: runnerClimaxTriggered,
+      dte_exit_triggered: runnerDteExit,
+      calm_recovery_triggered: runnerCalmRecovery,
+      deep_itm_target_spot: deepItmTargetSpot,
+      vix_climax_target: 65.0,
+      dte_guard_min: 21,
+      recovery_vr_max: 0.9,
+      recovery_streak_days: 6,
+      formula_en: 'Hold 50% Runner -> Exit T+0 on ((VIX >= 65 OR Spot <= 0.85xK) & VIX_t > VIX_{t-1}), OR DTE <= 21, OR roll back after VIX/VIX3M < 0.90 x 6d.',
+      formula_zh: '保留 50% 暴跌 Runner 吃满主浪 -> 退出：（VIX >= 65 或深实值 <= 0.85xK）且 VIX 上涨、或 DTE <= 21、或连续 6 日 VR < 0.90 滚回常态护甲。',
+    },
+    slow_bear_late5x_safeguard: {
+      enabled: true,
+      dte_limit_base: 60,
+      dte_limit_crisis: 45,
+      roi_mult_target: 5.0,
+      rule_en: 'Slow-Bear Late 5x Safeguard retained: Remaining DTE <= 60D (Base) / <= 45D (Crisis) & ROI >= 5.0x -> 100% liquidate (preserves 2022 -24.7% MDD).',
+      rule_zh: '保留慢熊末段 5x 兜底止盈：剩余 <= 60D（常态）/ <= 45D（危机）且回报 >= 5.0x -> 100% 清仓（守住 2022 慢熊 -24.7% 回撤）。',
+    },
+    lockout_discipline: {
+      unlock_vr_max: 0.9,
+      unlock_consecutive_days: 6,
+      base_stays_unlocked: true,
+      rule_en: 'Post-TP Lockout: Lock crisis burst re-entries until VIX/VIX3M < 0.90 for 6 consecutive trading days (+83 to +101 bps/yr vs faster unlocks; avoids overpaying for post-crash IV 25–45).',
+      rule_zh: '止盈后锁仓：锁定危机加仓直至连续 6 个交易日 VIX/VIX3M < 0.90 解锁（18年实证多赚 +83 至 +101 bps/年，杜绝暴跌后高 IV 25–45 天价接盘）。',
+    },
+    action_order_en: actionOrderEn,
+    action_order_zh: actionOrderZh,
+    empirical_benchmarks: V2_SPLIT_TP_BENCHMARKS,
+  };
+}
+
 export function buildLiveCockpit(
   row,
-  { isPitReplay = false, rollEcon = null, openStrikes = null, liveGrossLev = null, peakDriftLev = 1.257 } = {},
+  {
+    isPitReplay = false,
+    rollEcon = null,
+    openStrikes = null,
+    liveGrossLev = null,
+    peakDriftLev = 1.257,
+    prevVix = null,
+    spySpot = null,
+  } = {},
 ) {
   const qqq = Number(row.qqq);
   const ath = Number(row.ath);
@@ -1319,14 +1624,34 @@ export function buildLiveCockpit(
   const strike15Exact = r2(qqq * 0.85);
   const strike15Round = Math.round(qqq * 0.85);
 
-  // Right-Tail Take-Profit (`tp_near_itm_late5x`)
+  // Right-Tail Take-Profit: V2 Strict ITM + Delayed VIX-Up 50/50 Split Engine (plus legacy near-ITM indicators)
   const activeStrikesArr = Array.isArray(openStrikes) && openStrikes.length ? openStrikes.map(Number).filter(Number.isFinite) : [];
   const refStrikeForTp = activeStrikesArr.length ? Math.max(...activeStrikesArr) : strike15Round;
+  const strike18Round = Math.round(qqq * 0.82);
+  const resolvedPrevVix = Number.isFinite(Number(prevVix))
+    ? Number(prevVix)
+    : Number.isFinite(Number(row.prev_vix))
+      ? Number(row.prev_vix)
+      : vix;
+  const v2SplitTpEngine = evaluateV2SplitTakeProfit({
+    spot: qqq,
+    refStrike: refStrikeForTp,
+    refStrike18: strike18Round,
+    spySpot,
+    vix,
+    prevVix: resolvedPrevVix,
+    vixRatio: vr,
+    dd252Pct,
+    lockoutActive: postTpLock,
+    unlockStreak: tpLockStreak,
+    slowBearLatch: latchArmed,
+    hasActiveOpenPut: activeStrikesArr.length > 0,
+  });
   const nearItmThresholdSpot = r2(refStrikeForTp * 1.05);
   const nearItmOk = activeStrikesArr.length ? qqq <= nearItmThresholdSpot : ddAthPct <= -11.0;
-  const tpFullVrOk = vr >= 1.1;
-  const tpVixPanicOk = vix >= 45.0;
-  const tpFullTriggered = (tpFullVrOk && nearItmOk) || tpVixPanicOk;
+  const tpFullVrOk = vr > 1.1;
+  const tpVixPanicOk = vix > 45.0;
+  const tpFullTriggered = v2SplitTpEngine.tranche_1_50pct.triggered;
 
   // Natural-Drift Box Leverage Guard (NO daily 1.20x forced drawdown cap!)
   const liveLev =
@@ -1944,11 +2269,13 @@ export function buildLiveCockpit(
       },
       pillars,
     },
+    take_profit_v2: v2SplitTpEngine,
     tp_and_microstructure: {
+      v2_split_tp_engine: v2SplitTpEngine,
       tier1_partial: {
         mode: 'late_5x_full_tp',
-        rule_en: 'Late 5x TP: Remaining DTE <= 60D (Base) / <= 45D (Crisis) AND Option ROI >= 5.0x -> 100% liquidate at T+1 Close.',
-        rule_zh: '晚段 5x 止盈：剩余到期 <= 60D（常态盾）/ <= 45D（危机盾）且期权回报 >= 5.0x -> T+1 100% 清仓。',
+        rule_en: 'Slow-Bear Late 5x Safeguard: Remaining DTE <= 60D (Base) / <= 45D (Crisis) AND Option ROI >= 5.0x -> 100% liquidate at T+0/T+1 Close (preserves 2022 -24.7% MDD).',
+        rule_zh: '慢熊晚段 5x 兜底止盈：剩余到期 <= 60D（常态盾）/ <= 45D（危机盾）且期权回报 >= 5.0x -> 100% 清仓（守住 2022 慢熊 -24.7% 回撤）。',
         dte_limit_base: 60,
         dte_limit_crisis: 45,
         roi_mult_target: 5.0,
@@ -1956,27 +2283,30 @@ export function buildLiveCockpit(
         vr,
       },
       tier2_full: {
-        mode: 'tp_near_itm_or_vix45',
+        mode: 'v2_strict_itm_vix_up_split50',
         triggered_today: tpFullTriggered,
         vr_ok: tpFullVrOk,
-        near_itm_ok: nearItmOk,
+        near_itm_ok: v2SplitTpEngine.live_telemetry.strict_itm_ok,
+        strict_itm_ok: v2SplitTpEngine.live_telemetry.strict_itm_ok,
+        vix_up_ok: v2SplitTpEngine.live_telemetry.vix_up_ok,
         vix_panic_ok: tpVixPanicOk,
-        dd_ok: nearItmOk,
+        dd_ok: dd252Pct <= -15.0,
         vr,
         vr_target: 1.1,
         vr_gap: r3(1.1 - vr),
         vix,
+        prev_vix: resolvedPrevVix,
         vix_panic_target: 45.0,
         ref_strike: refStrikeForTp,
-        near_itm_spot_target: nearItmThresholdSpot,
-        dd_pct: ddAthPct,
-        dd_target: -11.0,
-        dd_gap_pp: r2(ddAthPct - -11.0),
-        rule_en: 'Full Right-Tail TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate ALL active puts.',
-        rule_zh: '右尾全额止盈：（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 倍行权价 [近实值]）或 VIX >= 45.0 -> 100% 全额清仓所有活跃 Put。',
+        near_itm_spot_target: refStrikeForTp,
+        dd_pct: dd252Pct,
+        dd_target: -15.0,
+        dd_gap_pp: r2(dd252Pct - -15.0),
+        rule_en: v2SplitTpEngine.tranche_1_50pct.formula_en,
+        rule_zh: v2SplitTpEngine.tranche_1_50pct.formula_zh,
       },
-      deploy_5d_rule_en: 'T+1 lump-sum 100% immediate reinvestment into QQQ (never 5D tranche-lagged) + 5D Post-TP Contango Lockout (VIX/VIX3M < 1.00 for 5 consecutive days) on BOTH books.',
-      deploy_5d_rule_zh: '止盈收益 T+1 一次性 100% 全额回买 QQQ（杜绝分批踏空），并对常态与危机双账本开启止盈后 5 日正向期限结构锁仓（连续 5 日 VIX/3M < 1.00 解锁）。',
+      deploy_5d_rule_en: 'T+0 Close (15:55->16:00 ET IBKR Limit) 50/50 Split: Harvest 50% into Core ETF today, hold 50% Crash Runner (exit on VIX >= 65 or Spot <= 0.85xK with VIX rising, or DTE <= 21), and lock crisis burst re-entries until VIX/VIX3M < 0.90 for 6 consecutive trading days.',
+      deploy_5d_rule_zh: 'T+0 尾盘（15:55->16:00 ET 限价）50/50 分批止盈：第一批 50% 当日止盈一次性抄底核心 ETF，保留第二批 50% 暴跌主浪 Runner（VIX >= 65 或深实值 <= 0.85xK 且 VIX 上涨、或 DTE <= 21 退出），并开启连续 6 日 VIX/VIX3M < 0.90 锁仓解锁机制。',
       roll_economics: rollStats,
       metrics: {
         vix,
@@ -2103,17 +2433,25 @@ export function loadCrisisObservatoryDashboard({
   );
 
   // Select latest PIT row <= requestedAsOf
-  let selectedRow = pitRows[pitRows.length - 1];
+  let selectedIdx = pitRows.length - 1;
   if (requestedAsOf) {
-    let found = null;
+    let foundIdx = -1;
     for (let i = pitRows.length - 1; i >= 0; i -= 1) {
       if (pitRows[i].date <= requestedAsOf) {
-        found = pitRows[i];
+        foundIdx = i;
         break;
       }
     }
-    if (!found) fail('as_of_before_history', 400);
-    selectedRow = found;
+    if (foundIdx < 0) fail('as_of_before_history', 400);
+    selectedIdx = foundIdx;
+  }
+  const selectedRow = pitRows[selectedIdx];
+  const prevVixForRow = selectedIdx > 0 ? Number(pitRows[selectedIdx - 1].vix) : Number(selectedRow.vix);
+  let liveSpySpot = null;
+  if (liveFeed?.yahoo?.SPY instanceof Map && liveFeed.yahoo.SPY.size > 0) {
+    const spyDates = [...liveFeed.yahoo.SPY.keys()].sort();
+    const lastSpy = liveFeed.yahoo.SPY.get(spyDates[spyDates.length - 1]);
+    if (Number.isFinite(lastSpy?.close)) liveSpySpot = lastSpy.close;
   }
 
   const effectiveAsOf = selectedRow.date;
@@ -2167,6 +2505,8 @@ export function loadCrisisObservatoryDashboard({
       openStrikes: openStrikesNow.length ? openStrikesNow : openStrikesFallback,
       liveGrossLev: liveGrossLevNow,
       peakDriftLev,
+      prevVix: prevVixForRow,
+      spySpot: liveSpySpot,
     }),
     backtest: {
       initial_capital: artifactObj.data.backtest.initial_capital,
@@ -2499,6 +2839,7 @@ export function loadCrisisObservatoryPitSnapshot({
   }
   if (matchIdx < 0) fail('pit_date_before_history', 400);
   const row = pitRows[matchIdx];
+  const prevVixOnDate = matchIdx > 0 ? Number(pitRows[matchIdx - 1].vix) : Number(row.vix);
   const prevDate = matchIdx > 0 ? pitRows[matchIdx - 1].date : null;
   const nextDate = matchIdx + 1 < pitRows.length ? pitRows[matchIdx + 1].date : null;
   const latestDate = pitRows[pitRows.length - 1].date;
@@ -2525,6 +2866,7 @@ export function loadCrisisObservatoryPitSnapshot({
       openStrikes: openStrikesOnDate,
       liveGrossLev: liveGrossLevOnDate,
       peakDriftLev,
+      prevVix: prevVixOnDate,
     }),
     pit_history: pitHistory,
   };

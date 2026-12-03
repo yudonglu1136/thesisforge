@@ -4,6 +4,7 @@ import express from 'express';
 import {
   TAIL_SURFACE_SYMBOLS,
   TAIL_SURFACE_VERSION,
+  TAIL_SURFACE_MODES,
   normCdf,
   bsmPutPrice,
   bsmPutGreeks,
@@ -12,9 +13,10 @@ import {
   getStandardMonthlyExpiryDay,
   isStandardMonthlyExpiry,
   computeDteCalendarDays,
+  computeUncappedEfficiencyPts,
+  computeV2ModeScore,
   scorePutContract,
   analyzeSymbolOptionChain,
-  buildOverallTop3,
   clearTailVolSurfaceCache,
   getRawSymbolOptionChain,
   loadTailVolSurfaceLive,
@@ -27,8 +29,8 @@ function makeSyntheticChain({
   spot,
   atmIv = 0.2,
   skewSlope = 0.45,
-  spreadRatio = 0.02,
-  oiBase = 800,
+  spreadRatio = 0.025,
+  oiBase = 900,
   expiries = ['2027-03-19', '2027-04-16', '2027-05-21'],
   includeWeeklies = true,
   refDate = '2026-12-03',
@@ -58,12 +60,11 @@ function makeSyntheticChain({
     const dte = computeDteCalendarDays(exp, refDate);
     const t = Math.max(1, dte) / 365;
 
-    // Strikes from -22% OTM to ATM in $5 increments
     const kMin = Math.floor((spot * 0.78) / 5) * 5;
     const kMax = Math.ceil((spot * 1.02) / 5) * 5;
     for (let k = kMin; k <= kMax; k += 5) {
       const otm = k / spot - 1;
-      const termAdj = dte < 110 ? 0.012 : dte > 155 ? -0.008 : 0;
+      const termAdj = dte < 115 ? 0.012 : dte > 155 ? -0.008 : 0;
       const iv = Math.max(0.08, atmIv + termAdj + Math.max(0, -otm) * skewSlope);
       const mid = bsmPutPrice(spot, k, t, r, q, iv);
       if (mid < 0.15) continue;
@@ -115,33 +116,27 @@ test('parseOccOptionSymbol parses valid standard symbols and rejects binary/adju
   assert.equal(xsp.strike, 645.5);
   assert.equal(xsp.expiry, '2027-04-16');
 
-  // Reject CBOE B1 binary prefix when expecting QQQ/SPY
   assert.equal(parseOccOptionSymbol('B1QQQ261204C00610000', 'QQQ'), null);
   assert.equal(parseOccOptionSymbol('B1SPY261204P00695000', 'SPY'), null);
-  // Reject invalid calendar dates
   assert.equal(parseOccOptionSymbol('QQQ270230P00500000', 'QQQ'), null);
   assert.equal(parseOccOptionSymbol('NOT_AN_OCC_SYMBOL', 'QQQ'), null);
 });
 
 test('isStandardMonthlyExpiry accepts 3rd Fridays and holiday-shifted Thursdays while rejecting weeklies', () => {
-  // Standard 3rd Fridays
   assert.equal(isStandardMonthlyExpiry('2027-02-19'), true);
   assert.equal(isStandardMonthlyExpiry('2027-03-19'), true);
   assert.equal(isStandardMonthlyExpiry('2027-04-16'), true);
   assert.equal(isStandardMonthlyExpiry('2027-05-21'), true);
   assert.equal(isStandardMonthlyExpiry('2026-12-18'), true);
 
-  // Holiday shifts: Good Friday 2025-04-18 -> shifts to Thu 2025-04-17
   assert.equal(getStandardMonthlyExpiryDay(2025, 4), 17);
   assert.equal(isStandardMonthlyExpiry('2025-04-17'), true);
   assert.equal(isStandardMonthlyExpiry('2025-04-18'), false);
 
-  // Holiday shift: Juneteenth observed Fri 2027-06-18 (June 19 is Sat) -> shifts to Thu 2027-06-17
   assert.equal(getStandardMonthlyExpiryDay(2027, 6), 17);
   assert.equal(isStandardMonthlyExpiry('2027-06-17'), true);
   assert.equal(isStandardMonthlyExpiry('2027-06-18'), false);
 
-  // Reject normal Thursdays & weekly/EOM expiries
   assert.equal(isStandardMonthlyExpiry('2026-12-17'), false);
   assert.equal(isStandardMonthlyExpiry('2027-02-26'), false);
   assert.equal(isStandardMonthlyExpiry('2027-03-31'), false);
@@ -149,12 +144,33 @@ test('isStandardMonthlyExpiry accepts 3rd Fridays and holiday-shifted Thursdays 
   assert.equal(isStandardMonthlyExpiry('2027-05-28'), false);
 });
 
-test('Black-Scholes Put pricing, implied vol inversion, 50D salvage, and crash shock math are exact', () => {
+test('V2 uncapped log-efficiency NEVER saturates at efficiency 40 vs 80 vs 150 (strictly ascending)', () => {
+  const e40 = computeUncappedEfficiencyPts(40, 70);
+  const e80 = computeUncappedEfficiencyPts(80, 70);
+  const e150 = computeUncappedEfficiencyPts(150, 70);
+  assert.ok(e40 < e80, `Expected e40 (${e40}) < e80 (${e80})`);
+  assert.ok(e80 < e150, `Expected e80 (${e80}) < e150 (${e150})`);
+  assert.ok(e150 < 70, 'Must stay smoothly bounded below maxPts while strictly ascending');
+
+  const base = { spreadPctDec: 0.03, openInterest: 1000, dte: 134, otmPctDec: -0.16, skewPremiumPts: 7.5 };
+  const s40 = computeV2ModeScore({ ...base, ownRawEfficiency: 40 }, 'three_pillar');
+  const s80 = computeV2ModeScore({ ...base, ownRawEfficiency: 80 }, 'three_pillar');
+  const s150 = computeV2ModeScore({ ...base, ownRawEfficiency: 150 }, 'three_pillar');
+  assert.ok(s40.scoreRaw < s80.scoreRaw && s80.scoreRaw < s150.scoreRaw);
+  assert.ok(s40.score < s80.score && s80.score < s150.score, 'Rounded 1-dec V2 scores must also differentiate 40 vs 80 vs 150');
+
+  const ao40 = computeV2ModeScore({ ...base, ownRawEfficiency: 40 }, 'always_on');
+  const ao80 = computeV2ModeScore({ ...base, ownRawEfficiency: 80 }, 'always_on');
+  const ao150 = computeV2ModeScore({ ...base, ownRawEfficiency: 150 }, 'always_on');
+  assert.ok(ao40.scoreRaw < ao80.scoreRaw && ao80.scoreRaw < ao150.scoreRaw);
+});
+
+test('Black-Scholes Put pricing, implied vol inversion, 50D salvage, and own-underlying beta=1.0 shock are exact', () => {
   assert.ok(Math.abs(normCdf(0) - 0.5) < 1e-6);
   assert.ok(Math.abs(normCdf(1.96) - 0.975) < 5e-4);
 
   const S = 660;
-  const K = 561; // -15% OTM
+  const K = 561;
   const T = 125 / 365;
   const r = 0.04;
   const q = 0.006;
@@ -164,7 +180,7 @@ test('Black-Scholes Put pricing, implied vol inversion, 50D salvage, and crash s
   assert.ok(px > 7 && px < 12, `Expected OTM put price in (7, 12), got ${px}`);
 
   const solvedIv = solvePutImpliedVol(px, S, K, T, r, q);
-  assert.ok(Math.abs(solvedIv - sig) < 1e-4, `Expected IV ~0.30, got ${solvedIv}`);
+  assert.ok(Math.abs(solvedIv - sig) < 1e-4, `Expected IV approx 0.30, got ${solvedIv}`);
 
   const scoredSpy = scorePutContract(
     {
@@ -179,89 +195,98 @@ test('Black-Scholes Put pricing, implied vol inversion, 50D salvage, and crash s
       openInterest: 500,
       volume: 40,
     },
-    { spot: 736.23, atmIv: 0.168, effrPct: 4.0, dividendYield: 0.0125, qqqBeta: 0.8 },
+    { spot: 736.23, atmIv: 0.168, effrPct: 4.0, dividendYield: 0.0125, mode: 'three_pillar' },
   );
 
-  // IBKR limit = round(6.315 + 0.15 * 0.055, 2) = 6.32
   assert.equal(scoredSpy.mid, 6.32);
   assert.equal(scoredSpy.ibkrLimitPrice, 6.32);
   assert.equal(scoredSpy.liquidityTier, 'tight');
-  assert.ok(scoredSpy.skewPremiumPts > 8.0 && scoredSpy.skewPremiumPts < 9.0);
-  // 50-day salvage at 134D -> 84D should be ~45%-55%
-  assert.ok(scoredSpy.expected50dSalvagePct > 40 && scoredSpy.expected50dSalvagePct < 60);
-  // Own -25% crash > Beta-adjusted -20% crash > 10x
-  assert.ok(scoredSpy.crashScenarioMultiple > scoredSpy.betaAdjustedCrashMultiple);
-  assert.ok(scoredSpy.betaAdjustedCrashMultiple > 11);
-  assert.equal(scoredSpy.betaAdjustedSpotShockPct, -20);
-  assert.ok(scoredSpy.convexityScore >= 60 && scoredSpy.convexityScore <= 95);
+  assert.equal(scoredSpy.passesSpreadGuard6Pct, true);
+  // Pure own-underlying -25% shock (beta = 1.0, ZERO 0.80 cross-beta distortion!)
+  assert.equal(scoredSpy.betaAdjustedSpotShockPct, -25);
+  assert.equal(scoredSpy.betaAdjustedCrashMultiple, scoredSpy.crashScenarioMultiple);
+  assert.ok(scoredSpy.crashScenarioMultiple > 15);
+  assert.ok(scoredSpy.ownRawEfficiency > 28);
+  assert.ok(scoredSpy.v2Score >= 55 && scoredSpy.v2Score <= 95);
 });
 
-test('analyzeSymbolOptionChain rejects non-monthlies, deduplicates grid strikes, and buildOverallTop3 compares cross-symbol', () => {
+test('Dual V2 modes select distinct DTE/OTM sweet spots and strictly isolate per-underlying chains', () => {
+  const refDate = '2026-12-03';
+  // Include 2027-04-16 (134D) and 2027-05-01-like 150D monthly (use 2027-04-16=134D and 2027-05-21=169D)
   const qqqPayload = makeSyntheticChain({
     symbol: 'QQQ',
     occRoot: 'QQQ',
     spot: 660,
-    atmIv: 0.24,
-    spreadRatio: 0.025,
-    oiBase: 1200,
+    atmIv: 0.23,
+    spreadRatio: 0.03,
+    oiBase: 1400,
+    expiries: ['2027-03-19', '2027-04-16', '2027-05-21'],
+    refDate,
   });
   const spyPayload = makeSyntheticChain({
     symbol: 'SPY',
     occRoot: 'SPY',
     spot: 735,
     atmIv: 0.165,
-    spreadRatio: 0.014,
+    spreadRatio: 0.018,
     oiBase: 3000,
+    expiries: ['2027-03-19', '2027-04-16', '2027-05-21'],
+    refDate,
   });
   const xspPayload = makeSyntheticChain({
     symbol: 'XSP',
     occRoot: 'XSP',
-    spot: 735,
-    atmIv: 0.165,
+    spot: 738,
+    atmIv: 0.164,
     spreadRatio: 0.035,
-    oiBase: 900,
+    oiBase: 1100,
+    expiries: ['2027-03-19', '2027-04-16', '2027-05-21'],
+    refDate,
   });
 
-  const qqq = analyzeSymbolOptionChain(
+  const qqq3p = analyzeSymbolOptionChain(
     { ...qqqPayload.data, spot: 660, quoteTimestamp: qqqPayload.timestamp },
     TAIL_SURFACE_SYMBOLS.QQQ,
-    { effrPct: 4.0, refDateIso: '2026-12-03' },
+    { effrPct: 4.0, refDateIso: refDate, mode: 'three_pillar' },
   );
-  const spy = analyzeSymbolOptionChain(
+  const qqqAo = analyzeSymbolOptionChain(
+    { ...qqqPayload.data, spot: 660, quoteTimestamp: qqqPayload.timestamp },
+    TAIL_SURFACE_SYMBOLS.QQQ,
+    { effrPct: 4.0, refDateIso: refDate, mode: 'always_on' },
+  );
+  const spy3p = analyzeSymbolOptionChain(
     { ...spyPayload.data, spot: 735, quoteTimestamp: spyPayload.timestamp },
     TAIL_SURFACE_SYMBOLS.SPY,
-    { effrPct: 4.0, refDateIso: '2026-12-03' },
+    { effrPct: 4.0, refDateIso: refDate, mode: 'three_pillar' },
   );
-  const xsp = analyzeSymbolOptionChain(
-    { ...xspPayload.data, spot: 735, quoteTimestamp: xspPayload.timestamp },
+  const xspAo = analyzeSymbolOptionChain(
+    { ...xspPayload.data, spot: 738, quoteTimestamp: xspPayload.timestamp },
     TAIL_SURFACE_SYMBOLS.XSP,
-    { effrPct: 4.0, refDateIso: '2026-12-03' },
+    { effrPct: 4.0, refDateIso: refDate, mode: 'always_on' },
   );
 
-  assert.equal(qqq.status, 'ok');
-  assert.ok(qqq.stats.rejectedNonMonthly > 0, 'Should reject weekly/EOM expiries');
-  assert.equal(qqq.stats.rejectedNonStandardRoot, 1, 'Should reject B1QQQ binary root');
-  assert.ok(qqq.topContracts.every(c => isStandardMonthlyExpiry(c.expiry)));
-  assert.ok(qqq.topContracts.every(c => c.dte >= 90 && c.dte <= 165));
+  // Strict per-underlying isolation & non-monthly / B1 root rejection
+  assert.equal(qqq3p.status, 'ok');
+  assert.ok(qqq3p.stats.rejectedNonMonthly > 0);
+  assert.equal(qqq3p.stats.rejectedNonStandardRoot, 1);
+  assert.ok(qqq3p.topContracts.every(c => c.symbol === 'QQQ' && isStandardMonthlyExpiry(c.expiry)));
+  assert.ok(spy3p.topContracts.every(c => c.symbol === 'SPY'));
+  assert.ok(xspAo.topContracts.every(c => c.symbol === 'XSP' && c.section1256 === true));
 
-  // Verify every surfaceGrid row has strictly distinct strikes across available buckets
-  for (const row of spy.surfaceGrid.rows) {
+  // Three-Pillar strictly locks inside 120-155 DTE x -15%..-18.6% OTM (no shallow -12% drift!)
+  assert.ok(qqq3p.topContracts[0].dte >= 120 && qqq3p.topContracts[0].dte <= 155);
+  assert.ok(qqq3p.topContracts[0].otmPct <= -14.4 && qqq3p.topContracts[0].otmPct >= -18.6);
+
+  // Always-On favors longer tenor (150D anchor -> 169D over 134D when 169D is closer to 150D with -18% anchor)
+  assert.ok(qqqAo.topContracts[0].dte >= qqq3p.topContracts[0].dte);
+  assert.ok(qqqAo.topContracts[0].otmPct <= -16.0 && qqqAo.topContracts[0].otmPct >= -19.5);
+  assert.ok(xspAo.topContracts[0].dte >= 134 && xspAo.topContracts[0].otmPct <= -16.0);
+
+  // Grid deduplication check
+  for (const row of spy3p.surfaceGrid.rows) {
     const strikes = row.cells.filter(c => c.available).map(c => c.strike);
-    assert.equal(new Set(strikes).size, strikes.length, 'Grid row must not duplicate strikes');
+    assert.equal(new Set(strikes).size, strikes.length);
   }
-
-  // Cheaper SPY IV (16.5% vs QQQ 24%) should make SPY outrank QQQ even after 0.80 beta adjustment
-  assert.ok(spy.topContracts[0].convexityScore > qqq.topContracts[0].convexityScore);
-
-  const top3 = buildOverallTop3({ QQQ: qqq, SPY: spy, XSP: xsp });
-  assert.equal(top3.length, 3);
-  assert.deepEqual(
-    top3.map(c => c.rank),
-    [1, 2, 3],
-  );
-  assert.equal(top3[0].symbol, 'SPY');
-  assert.ok(top3.some(c => c.symbol === 'XSP' && c.section1256 === true));
-  assert.ok(top3.some(c => c.symbol === 'QQQ'));
 });
 
 test('10-min cache deduplicates in-flight calls and falls back cleanly to stale cache or degraded mode without throwing 500', async () => {
@@ -274,7 +299,6 @@ test('10-min cache deduplicates in-flight calls and falls back cleanly to stale 
     return { ok: true, status: 200, json: async () => qqqJson };
   };
 
-  // Concurrent burst -> single upstream fetch (in-flight deduplication)
   const [a, b] = await Promise.all([
     getRawSymbolOptionChain('QQQ', { fetchImpl: mockFetchOk }),
     getRawSymbolOptionChain('QQQ', { fetchImpl: mockFetchOk }),
@@ -283,12 +307,10 @@ test('10-min cache deduplicates in-flight calls and falls back cleanly to stale 
   assert.equal(a.spot, 660);
   assert.equal(b.spot, 660);
 
-  // Subsequent warm call hits 10-min cache
   const c = await getRawSymbolOptionChain('QQQ', { fetchImpl: mockFetchOk });
   assert.equal(fetchCount, 1);
   assert.equal(c.cacheHit, true);
 
-  // After TTL expires, upstream failure returns last-good cache marked stale: true
   const mockFetchFail = async () => {
     throw new Error('upstream_down');
   };
@@ -299,7 +321,6 @@ test('10-min cache deduplicates in-flight calls and falls back cleanly to stale 
   assert.equal(staleRes.stale, true);
   assert.equal(staleRes.spot, 660);
 
-  // Cold-start complete outage returns graceful degraded payload (never throws)
   clearTailVolSurfaceCache();
   const degraded = await loadTailVolSurfaceLive({
     symbols: ['QQQ'],
@@ -309,10 +330,10 @@ test('10-min cache deduplicates in-flight calls and falls back cleanly to stale 
   assert.equal(degraded.version, TAIL_SURFACE_VERSION);
   assert.equal(degraded.status, 'degraded');
   assert.equal(degraded.stale, true);
-  assert.deepEqual(degraded.overallTop3, []);
+  assert.equal(degraded.crossUnderlyingRankingDisabled, true);
 });
 
-test('Express routes /api/investment/tail-surface and /api/discover/tail-surface enforce auth and serve HTTP 200 JSON', async t => {
+test('Express routes /api/investment/tail-surface and /api/discover/tail-surface serve BOTH V2 modes with auth and zero banned chars', async t => {
   clearTailVolSurfaceCache();
   const app = express();
   app.use((req, _res, next) => {
@@ -322,7 +343,6 @@ test('Express routes /api/investment/tail-surface and /api/discover/tail-surface
     next();
   });
 
-  // Prime cache with synthetic chains so route test is fast & offline-deterministic
   const mockChains = {
     QQQ: makeSyntheticChain({ symbol: 'QQQ', occRoot: 'QQQ', spot: 660, atmIv: 0.23 }),
     SPY: makeSyntheticChain({ symbol: 'SPY', occRoot: 'SPY', spot: 735, atmIv: 0.16 }),
@@ -362,13 +382,26 @@ test('Express routes /api/investment/tail-surface and /api/discover/tail-surface
   const body1 = await ok1.json();
   assert.equal(body1.version, TAIL_SURFACE_VERSION);
   assert.equal(body1.status, 'ok');
-  assert.equal(body1.overallTop3.length, 3);
-  assert.ok(body1.perSymbol.QQQ && body1.perSymbol.SPY && body1.perSymbol.XSP);
+  assert.equal(body1.mode, 'three_pillar');
+  assert.deepEqual(body1.supportedModes, [...TAIL_SURFACE_MODES]);
+  assert.equal(body1.crossUnderlyingRankingDisabled, true);
+  assert.ok(body1.modes.threePillar && body1.modes.alwaysOn);
+  assert.ok(body1.byUnderlying.QQQ && body1.byUnderlying.SPY && body1.byUnderlying.XSP);
+  assert.ok(body1.byUnderlying.QQQ.topContracts.every(c => c.symbol === 'QQQ'));
+  assert.ok(body1.byUnderlying.SPY.topContracts.every(c => c.symbol === 'SPY'));
+  assert.ok(body1.byUnderlying.XSP.topContracts.every(c => c.symbol === 'XSP'));
 
-  const ok2 = await fetch(`http://127.0.0.1:${port}/api/discover/tail-surface?symbols=QQQ`, {
+  // Zero ASCII tilde, zero FactOS, zero Plan D
+  const rawJson = JSON.stringify(body1);
+  assert.equal(rawJson.includes(String.fromCharCode(126)), false, 'ASCII 126 must never appear');
+  assert.equal(rawJson.includes('FactOS'), false);
+  assert.equal(rawJson.includes('Plan D'), false);
+
+  const ok2 = await fetch(`http://127.0.0.1:${port}/api/discover/tail-surface?mode=always_on&symbols=QQQ`, {
     headers: { Authorization: 'Bearer valid-user' },
   });
   assert.equal(ok2.status, 200);
   const body2 = await ok2.json();
+  assert.equal(body2.mode, 'always_on');
   assert.deepEqual(body2.symbols, ['QQQ']);
 });

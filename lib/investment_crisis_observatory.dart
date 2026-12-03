@@ -75,14 +75,14 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   String _hoverEventsCacheKey = '';
   Map<String, List<Map<String, dynamic>>> _hoverEventsByDate = const {};
 
-  // Live Volatility Surface Optimizer state (CBOE delayed chains: QQQ / SPY / XSP)
+  // Live Volatility Surface V2 state (CBOE delayed chains: QQQ / SPY / XSP)
   Map<String, dynamic>? tailSurfaceData;
   bool loadingTailSurface = true;
   bool refreshingTailSurface = false;
   String? tailSurfaceError;
   int tailSurfaceSerial = 0;
-  String selectedTailSymbol = 'ALL';
-  String selectedMatrixSymbol = 'SPY';
+  String selectedTailSymbol = 'QQQ';
+  String selectedTailMode = 'threePillar'; // 'threePillar' | 'alwaysOn'
   bool showTailSurface = true;
   Map<String, dynamic>? selectedSurfaceCell;
 
@@ -356,16 +356,15 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       final resp = await widget.api.getJson(uri.toString());
       if (!mounted || serial != tailSurfaceSerial) return;
       final map = asMap(resp);
-      final top3 = asList(map['overallTop3']);
-      final firstSym = top3.isNotEmpty ? text(asMap(top3.first)['symbol']) : '';
       setState(() {
         tailSurfaceData = map;
         loadingTailSurface = false;
         refreshingTailSurface = false;
         tailSurfaceError = null;
-        if (selectedTailSymbol == 'ALL' &&
-            (firstSym == 'QQQ' || firstSym == 'SPY' || firstSym == 'XSP')) {
-          selectedMatrixSymbol = firstSym;
+        if (selectedTailSymbol != 'QQQ' &&
+            selectedTailSymbol != 'SPY' &&
+            selectedTailSymbol != 'XSP') {
+          selectedTailSymbol = 'QQQ';
         }
         selectedSurfaceCell = null;
       });
@@ -642,8 +641,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                     ),
                     child: Text(
                       w(
-                        'v3.0 DOUBLE-CHAMPION (PLAN D)',
-                        'v3.0 双冠终极版（PLAN D）',
+                        'v3.0 DOUBLE-CHAMPION',
+                        'v3.0 双冠终极版',
                       ),
                       style: const TextStyle(
                         color: _mint,
@@ -1073,7 +1072,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   }
 
   // ---------------------------------------------------------------------------
-  // SECTION 1B: LIVE VOLATILITY SURFACE OPTIMIZER (QQQ / SPY / XSP)
+  // SECTION 1B: LIVE VOLATILITY SURFACE V2 (SPREAD HYGIENE + UNCAPPED CONVEXITY)
   // ---------------------------------------------------------------------------
   Widget _buildSectionTailVolSurface({
     required bool isCompact,
@@ -1085,14 +1084,41 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final effrPct = _n(surf?['effrPct']);
     final vixLevel = _n(surf?['vixLevel']);
     final spots = asMap(surf?['spotPrices']);
-    final perSymbol = asMap(surf?['perSymbol']);
-    final overallTop3 = asList(surf?['overallTop3']);
+    final modes = asMap(surf?['modes']);
+    final modeBundle = asMap(
+      modes[selectedTailMode] ??
+          modes['threePillar'] ??
+          const <String, dynamic>{},
+    );
+    final activeByUnderlying = asMap(
+      modeBundle['byUnderlying'] ??
+          surf?['byUnderlying'] ??
+          surf?['perSymbol'],
+    );
+    final basisGuard = asMap(surf?['basisRiskGuardrail']);
     final generatedAt = text(surf?['generatedAt']);
 
-    // Resolve quote timestamp display (prefer QQQ or SPY CBOE timestamp)
+    final activeSym =
+        activeByUnderlying.containsKey(selectedTailSymbol)
+            ? selectedTailSymbol
+            : (activeByUnderlying.containsKey('QQQ')
+                ? 'QQQ'
+                : (activeByUnderlying.isNotEmpty
+                    ? activeByUnderlying.keys.first
+                    : 'QQQ'));
+    final symBlock = asMap(activeByUnderlying[activeSym]);
+    final symTop = asList(symBlock['topContracts']);
+    final visibleCards = <Map<String, dynamic>>[];
+    for (var i = 0; i < symTop.length && i < 3; i++) {
+      final item = Map<String, dynamic>.from(asMap(symTop[i]));
+      item['rank'] = _n(item['rank'])?.toInt() ?? (i + 1);
+      visibleCards.add(item);
+    }
+
+    // Resolve quote timestamp display
     String quoteStamp = '';
-    for (final sym in const ['SPY', 'QQQ', 'XSP']) {
-      final ts = text(asMap(perSymbol[sym])['quoteTimestamp']);
+    for (final sym in [activeSym, 'QQQ', 'SPY', 'XSP']) {
+      final ts = text(asMap(activeByUnderlying[sym])['quoteTimestamp']);
       if (ts.isNotEmpty) {
         quoteStamp = ts.length > 16 ? ts.substring(0, 16) : ts;
         break;
@@ -1102,45 +1128,18 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       quoteStamp = generatedAt.substring(0, 16).replaceFirst('T', ' ');
     }
 
-    // Determine active Top-3 cards list based on selected symbol filter pill
-    final List<Map<String, dynamic>> visibleCards;
-    if (selectedTailSymbol == 'ALL') {
-      visibleCards = overallTop3.map((e) => asMap(e)).toList();
-    } else {
-      final symBlock = asMap(perSymbol[selectedTailSymbol]);
-      final symTop = asList(symBlock['topContracts']);
-      visibleCards = <Map<String, dynamic>>[];
-      for (var i = 0; i < symTop.length && i < 3; i++) {
-        final item = Map<String, dynamic>.from(asMap(symTop[i]));
-        item['rank'] = i + 1;
-        if (i == 0) {
-          item['badgeEn'] = selectedTailSymbol == 'XSP'
-              ? 'Best Sec. 1256 XSP'
-              : '$selectedTailSymbol #1 Convexity';
-          item['badgeZh'] = selectedTailSymbol == 'XSP'
-              ? 'XSP 1256 首选'
-              : '$selectedTailSymbol 最优凸性';
-          item['badgeAccent'] = 'mint';
-        } else if (i == 1) {
-          item['badgeEn'] = 'Runner-Up Value';
-          item['badgeZh'] = '次优曲面选单';
-          item['badgeAccent'] = 'sky';
-        } else {
-          item['badgeEn'] = 'Alt Strike/Expiry';
-          item['badgeZh'] = '备选行权/期限';
-          item['badgeAccent'] = 'lilac';
-        }
-        visibleCards.add(item);
-      }
-    }
-
-    // Active matrix symbol: follows filter pill when specific symbol chosen, else user-selectable
-    final activeMatrixSym = selectedTailSymbol == 'ALL'
-        ? (perSymbol.containsKey(selectedMatrixSymbol)
-            ? selectedMatrixSymbol
-            : 'SPY')
-        : selectedTailSymbol;
-    final matrixBlock = asMap(perSymbol[activeMatrixSym]);
+    final isAlwaysOnMode = selectedTailMode == 'alwaysOn';
+    final modeAccent = isAlwaysOnMode ? _lilac : _mint;
+    final modeProofEn = text(modeBundle['empiricalProofEn']).isNotEmpty
+        ? text(modeBundle['empiricalProofEn'])
+        : (isAlwaysOnMode
+            ? '18Y Real Chain: 150D/-18% anchor + <=6% spread guardrail outperforms Fixed 125D/-15% by +111 bps/yr (SPY) and +130 bps/yr (QQQ).'
+            : '18Y Real Chain: Uncapped own-underlying convexity + <=6% spread guardrail beats Fixed 125D/-15% on QQQ (+33 bps/yr, +127 bps MDD) with zero shallow -12% drift.');
+    final modeProofZh = text(modeBundle['empiricalProofZh']).isNotEmpty
+        ? text(modeBundle['empiricalProofZh'])
+        : (isAlwaysOnMode
+            ? '18年实盘链验证：150D/-18% 静态长久期锚 + <=6% 盘口护栏较固定 125D/-15% 年化提升 +111 bps（SPY）/ +130 bps（QQQ）。'
+            : '18年实盘链验证：无封顶本标的凸性 + <=6% 盘口护栏在 QQQ 较固定 125D/-15% 年化多赚 +33 bps、回撤收窄 +127 bps，彻底消除向 -12% 漂移。');
 
     return Container(
       key: const ValueKey('crisis-tail-surface-section'),
@@ -1149,7 +1148,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         color: _bgCard,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: (isStale ? _amber : _mint).withValues(alpha: 0.45),
+          color: (isStale ? _amber : modeAccent).withValues(alpha: 0.48),
           width: 1.1,
         ),
       ),
@@ -1174,14 +1173,16 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                       vertical: 3.5,
                     ),
                     decoration: BoxDecoration(
-                      color: _mint.withValues(alpha: 0.14),
+                      color: modeAccent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _mint.withValues(alpha: 0.55)),
+                      border: Border.all(
+                        color: modeAccent.withValues(alpha: 0.55),
+                      ),
                     ),
                     child: Text(
-                      w('LIVE VOL SURFACE', '实时曲面选单'),
-                      style: const TextStyle(
-                        color: _mint,
+                      w('SURFACE HYGIENE V2', '盘口体检 V2'),
+                      style: TextStyle(
+                        color: modeAccent,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
@@ -1190,8 +1191,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   ),
                   Text(
                     w(
-                      "Today's Optimal Tail Put Surface Picks · Live Volatility Surface Optimizer (QQQ / SPY / XSP)",
-                      '今日最优尾部 Put 曲面选单 · Live Volatility Surface Optimizer (QQQ / SPY / XSP)',
+                      'Tail Put Liquidity Hygiene & Uncapped Convexity Engine V2 (QQQ / SPY / XSP)',
+                      '尾部 Put 盘口体检与排雷引擎 V2（QQQ / SPY / XSP）',
                     ),
                     style: const TextStyle(
                       color: _fgPrimary,
@@ -1207,14 +1208,21 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _pillBadge(
+                    w(
+                      'Spread Hygiene + Uncapped Convexity · 18Y Calibrated',
+                      '盘口流动性排雷 + 无封顶凸性 · 18年真链校准',
+                    ),
+                    _mint,
+                  ),
+                  _pillBadge(
                     isStale
                         ? w(
                             'CBOE Delayed · Stale Cache',
                             'CBOE 延迟链 · 缓存降级',
                           )
                         : w(
-                            'CBOE Full Delayed Chain · 15m · \$0/mo',
-                            'CBOE 全量延迟链 · 15m 延迟 · \$0/月',
+                            'CBOE Full Delayed Chain · 15m',
+                            'CBOE 全量延迟链 · 15m',
                           ),
                     isStale ? _amber : _sky,
                   ),
@@ -1312,7 +1320,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               Text(
                 w(
                   'Scanning live CBOE full-greeks option chains for QQQ, SPY, and XSP...',
-                  '正在扫描 QQQ / SPY / XSP 全量 CBOE 期权链并计算曲面凸性...',
+                  '正在扫描 QQQ / SPY / XSP 全量 CBOE 期权链并执行 V2 盘口体检与无封顶凸性评分...',
                 ),
                 style: const TextStyle(color: _fgMuted, fontSize: 12),
               ),
@@ -1347,7 +1355,75 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 ),
               ),
             ] else ...[
-              // Spot Price Bar + Symbol Filter Pills
+              // Row 1: V2 2-Mode Empirical Strategy Toggle (Zero-latency local switch)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _bgObsidian,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: modeAccent.withValues(alpha: 0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _tailModePill(
+                              'threePillar',
+                              w(
+                                '3-Pillar Crisis Entry (125–155D)',
+                                '三支柱预警开仓 (125–155D)',
+                              ),
+                              _mint,
+                            ),
+                            _tailModePill(
+                              'alwaysOn',
+                              w(
+                                'Always-On Armor (150D / -18%)',
+                                '常态化护甲 (150D / -18%)',
+                              ),
+                              _lilac,
+                            ),
+                          ],
+                        ),
+                        _pillBadge(
+                          isAlwaysOnMode
+                              ? w(
+                                  'Target: 150D / -18% Anchor (135–165D) · Spread <= 6% · 75D Roll',
+                                  '窗口：150D / -18% 锚（135–165D）· 价差 <= 6% · 75D 滚仓',
+                                )
+                              : w(
+                                  'Target: 125–155D · -15% to -18% OTM · Spread <= 6% · 75D Roll',
+                                  '窗口：125–155D · -15% 至 -18% 虚值 · 价差 <= 6% · 75D 滚仓',
+                                ),
+                          modeAccent,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 7),
+                    Text(
+                      w(modeProofEn, modeProofZh),
+                      style: TextStyle(
+                        color: modeAccent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        height: 1.38,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Row 2: Own-Underlying Tabs ONLY (Zero misleading cross-underlying ranking!) + Live Spot Strip
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -1359,14 +1435,16 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                     runSpacing: 6,
                     children: [
                       _tailFilterPill(
-                        'ALL',
-                        w('Cross-Asset Top-3', '全部跨标的 Top-3'),
+                        'QQQ',
+                        w('QQQ · Own Chain', 'QQQ 本标的链'),
                       ),
-                      _tailFilterPill('QQQ', 'QQQ'),
-                      _tailFilterPill('SPY', 'SPY'),
+                      _tailFilterPill(
+                        'SPY',
+                        w('SPY · Own Chain', 'SPY 本标的链'),
+                      ),
                       _tailFilterPill(
                         'XSP',
-                        w('XSP Mini-SPX (1256)', 'XSP 迷你标普'),
+                        w('XSP Mini-SPX (Sec. 1256)', 'XSP 迷你标普 (1256税优)'),
                       ),
                     ],
                   ),
@@ -1379,16 +1457,24 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                           _tailSpotPill(
                             sym,
                             _n(spots[sym])!,
-                            _n(asMap(perSymbol[sym])['iv30']),
+                            _n(asMap(activeByUnderlying[sym])['iv30']),
                             sym == 'XSP',
                           ),
                     ],
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 6),
+              Text(
+                w(
+                  'Matched-Hedge Scan (${text(symBlock['matchedPortfolioEn']).isNotEmpty ? text(symBlock['matchedPortfolioEn']) : activeSym}) · Pure own-underlying -25% shock (beta = 1.0, IV +25 vol pts). Cross-underlying ranking is intentionally disabled to eliminate basis-risk distortion.',
+                  '同标的匹配扫描（${text(symBlock['matchedPortfolioZh']).isNotEmpty ? text(symBlock['matchedPortfolioZh']) : activeSym}）· 严格按本标的 -25% 暴跌（Beta = 1.0，IV +25点）无封顶评分，严禁跨标的混排。',
+                ),
+                style: const TextStyle(color: _fgMuted, fontSize: 11),
+              ),
+              const SizedBox(height: 10),
 
-              // Hero Grid: Top-3 Recommended Contracts Cards
+              // Hero Grid: Own-Underlying Top-3 Recommended Contracts Cards
               if (visibleCards.isNotEmpty)
                 Container(
                   key: const ValueKey('tail-surface-top3-grid'),
@@ -1422,15 +1508,16 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 ),
               const SizedBox(height: 14),
 
-              // Surface Comparison Matrix (95-155 DTE x -12% to -18% OTM)
+              // Surface Comparison Matrix (Synced to Active Mode & Own Underlying)
               _buildTailSurfaceMatrix(
-                activeMatrixSym,
-                matrixBlock,
+                activeSym,
+                symBlock,
                 isCompact: isCompact,
+                isAlwaysOnMode: isAlwaysOnMode,
               ),
               const SizedBox(height: 12),
 
-              // Risk & Execution Discipline Footer
+              // Matched-Hedge Basis-Risk Guardrail & Execution Discipline Footer
               Container(
                 key: const ValueKey('tail-surface-discipline-footer'),
                 padding: const EdgeInsets.symmetric(
@@ -1440,7 +1527,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 decoration: BoxDecoration(
                   color: _bgObsidian,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _borderLine),
+                  border: Border.all(color: _amber.withValues(alpha: 0.38)),
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1455,16 +1542,38 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        w(
-                          'Execution Discipline: XSP is European cash-settled (1/10 SPX, Section 1256 60/40 tax treatment, zero early-assignment risk). Strictly use 3rd-Friday standard monthly contracts (avoid illiquid weeklies), never sell naked puts or ratio spreads to fund tails, and pair with the 0.25%–0.30% permanent base floor + three-pillar throttle + V2 50/50 / Near-ITM right-tail take-profit discipline.',
-                          '执行与风控纪律：XSP 为欧式现金交割迷你标普期权（1/10 SPX，Section 1256 60/40 税优且无提前指派风险）。严格只选第 3 个周五标准月度合约（回避周度合约），严禁裸卖 Put 或比率价差为尾部对冲融资；须配合 0.25%–0.30% 常态底盾 + 三支柱节流阀 + V2 50/50 及右尾止盈纪律执行。',
-                        ),
-                        style: const TextStyle(
-                          color: _fgMuted,
-                          fontSize: 11,
-                          height: 1.42,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            w(
+                              text(basisGuard['summaryEn']).isNotEmpty
+                                  ? text(basisGuard['summaryEn'])
+                                  : 'Matched-Hedge Basis-Risk Rule: Hold QQQ -> scan QQQ chain; Hold SPY/SPX -> scan SPY/XSP chain. 14.8Y real-chain backtest proves cross-hedging QQQ with SPY loses -24 bps/yr and adds -172 bps worse Max DD.',
+                              text(basisGuard['summaryZh']).isNotEmpty
+                                  ? text(basisGuard['summaryZh'])
+                                  : '同标的防基差铁律：持有 QQQ 仅扫 QQQ 链；持有 SPY/SPX 仅扫 SPY/XSP 链。14.8年真实期权链实证用 SPY 跨品种对冲 QQQ 年化倒亏 -24 bps 且最大回撤恶化 -172 bps。',
+                            ),
+                            style: const TextStyle(
+                              color: _amber,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            w(
+                              'Execution Discipline: XSP is European cash-settled (1/10 SPX, Section 1256 60/40 tax treatment, zero early-assignment risk). Use 3rd-Friday standard monthly contracts only, enforce <=6% spread hygiene with IBKR Adaptive Patient Limit (Mid + 15% half-spread), and pair with the V2 Strict ITM + VIX-Up 50/50 Split Take-Profit engine below.',
+                              '实盘纪律：XSP 为欧式现金交割迷你标普期权（1/10 SPX，Section 1256 60/40 税优且无提前指派风险）。严格只选第 3 个周五标准月度合约，坚守 <= 6% 价差排雷并用 IBKR Adaptive Patient 限价单（Mid + 15% 半价差）建仓，联动下方 V2 严格实值 + VIX 飙升 50/50 分批止盈引擎执行。',
+                            ),
+                            style: const TextStyle(
+                              color: _fgMuted,
+                              fontSize: 10.8,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -1477,14 +1586,44 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     );
   }
 
+  Widget _tailModePill(String modeKey, String label, Color accent) {
+    final active = selectedTailMode == modeKey;
+    return InkWell(
+      key: ValueKey('tail-surface-mode-$modeKey'),
+      onTap: () => setState(() {
+        selectedTailMode = modeKey;
+        selectedSurfaceCell = null;
+      }),
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? accent.withValues(alpha: 0.18) : _bgInset,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: active ? accent : _borderLine,
+            width: active ? 1.2 : 1.0,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? accent : _fgMuted,
+            fontSize: 11.4,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tailFilterPill(String id, String label) {
     final active = selectedTailSymbol == id;
-    final col = id == 'XSP' ? _lilac : (id == 'ALL' ? _mint : _sky);
+    final col = id == 'XSP' ? _lilac : (id == 'QQQ' ? _mint : _sky);
     return InkWell(
       key: ValueKey('tail-surface-filter-$id'),
       onTap: () => setState(() {
         selectedTailSymbol = id;
-        if (id != 'ALL') selectedMatrixSymbol = id;
         selectedSurfaceCell = null;
       }),
       borderRadius: BorderRadius.circular(7),
@@ -1547,9 +1686,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final salvage50 = _n(c['expected50dSalvagePct']) ?? 0;
     final netCost50 = _n(c['expected50dNetCostPct']) ?? 0;
     final crashOwn = _n(c['crashScenarioMultiple']) ?? 0;
-    final crashBeta = _n(c['betaAdjustedCrashMultiple']) ?? crashOwn;
-    final betaShock = _n(c['betaAdjustedSpotShockPct']) ?? -25;
-    final score = _n(c['convexityScore']) ?? 0;
+    final rawEff = _n(c['ownRawEfficiency']) ?? 0;
+    final score = _n(c['v2Score'] ?? c['convexityScore']) ?? 0;
     final oi = _n(c['openInterest'])?.toInt() ?? 0;
     final liqTier = text(c['liquidityTier']);
     final liqColor = liqTier == 'tight'
@@ -1557,7 +1695,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         : (liqTier == 'limitable' ? _amber : _coral);
     final accent = _toneColor(text(c['badgeAccent']).isNotEmpty
         ? text(c['badgeAccent'])
-        : (rank == 1 ? 'mint' : (rank == 2 ? 'sky' : 'lilac')));
+        : (rank == 1 ? 'mint' : (rank == 2 ? 'sky' : 'amber')));
     final strikeLabel = strike == strike.roundToDouble()
         ? strike.toStringAsFixed(0)
         : strike.toStringAsFixed(1);
@@ -1570,7 +1708,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: rank == 1
-              ? accent.withValues(alpha: 0.7)
+              ? accent.withValues(alpha: 0.72)
               : accent.withValues(alpha: 0.38),
           width: rank == 1 ? 1.3 : 1.0,
         ),
@@ -1578,7 +1716,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Top Header: Rank + Badge + Score
+          // Top Header: Rank + Badge + V2 Score
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -1627,10 +1765,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   border: Border.all(color: accent.withValues(alpha: 0.55)),
                 ),
                 child: Text(
-                  '${score.toStringAsFixed(1)}/100',
+                  'V2 ${score.toStringAsFixed(1)}',
                   style: TextStyle(
                     color: accent,
-                    fontSize: 11.5,
+                    fontSize: 11.2,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -1692,7 +1830,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      w('Bid / Ask (Spread)', '买一 / 卖一（价差）'),
+                      w('Bid / Ask (<=6% Guard)', '买一 / 卖一（<=6% 护栏）'),
                       style: const TextStyle(color: _fgMuted, fontSize: 10),
                     ),
                     Text(
@@ -1710,7 +1848,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
           ),
           const SizedBox(height: 9),
 
-          // 4-Metric Institutional Grid
+          // 4-Metric Institutional Grid (Pure Own-Underlying Shock + OI on ALL Symbols)
           Wrap(
             spacing: 12,
             runSpacing: 8,
@@ -1734,36 +1872,28 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 salvage50 >= 48 ? _mint : _amber,
               ),
               _tailCardMetric(
-                sym == 'QQQ'
-                    ? w('Crash -25% Shock', '-25% 暴跌倍率')
-                    : w(
-                        'Beta Crash (${betaShock.toStringAsFixed(0)}%)',
-                        '等Beta暴跌(${betaShock.toStringAsFixed(0)}%)',
-                      ),
-                '${crashBeta.toStringAsFixed(2)}x',
-                sym == 'QQQ'
-                    ? w('IV +25 pts / 15D', 'IV +25点 / 15交易日')
-                    : w(
-                        'Own -25%: ${crashOwn.toStringAsFixed(1)}x · OI $oi',
-                        '本标的 -25%: ${crashOwn.toStringAsFixed(1)}x · OI $oi',
-                      ),
+                w('Own Crash (-25%)', '本标的暴跌 -25%'),
+                '${crashOwn.toStringAsFixed(2)}x',
+                w(
+                  'Raw Eff ${rawEff.toStringAsFixed(1)} · IV +25 pts',
+                  '无封顶效率 ${rawEff.toStringAsFixed(1)} · IV +25点',
+                ),
                 _amber,
               ),
-              if (sym == 'QQQ')
-                _tailCardMetric(
-                  w('Open Interest', '未平仓量 OI'),
-                  '$oi',
-                  w(
-                    '1 Put / 100 Sh: ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
-                    '1张/100股成本 ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
-                  ),
-                  _fgPrimary,
+              _tailCardMetric(
+                w('Open Interest', '未平仓量 OI'),
+                '$oi',
+                w(
+                  '1 Put / 100 Sh: ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
+                  '1张/100股成本 ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
                 ),
+                _fgPrimary,
+              ),
             ],
           ),
           const SizedBox(height: 8),
 
-          // Convexity Score Progress Bar
+          // V2 Score Progress Bar
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
@@ -1836,6 +1966,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     String sym,
     Map<String, dynamic> block, {
     required bool isCompact,
+    required bool isAlwaysOnMode,
   }) {
     final term = asMap(block['termStructureSummary']);
     final grid = asMap(block['surfaceGrid']);
@@ -1848,6 +1979,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final termColor = termFlag == 'near_hump'
         ? _amber
         : (termFlag == 'contango_steep' ? _sky : _mint);
+    final anchorBucket = isAlwaysOnMode ? -18 : -15;
 
     return Container(
       key: const ValueKey('tail-surface-matrix'),
@@ -1860,7 +1992,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Matrix Title + Symbol Quick Switcher (when ALL selected)
+          // Matrix Title synced to active V2 mode + own underlying
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -1868,54 +2000,27 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                w(
-                  'Surface Comparison Matrix · $sym (95–155 DTE × -12% to -18% OTM · Click cell to inspect)',
-                  '波动率曲面对比矩阵 · $sym（95–155 DTE × -12% 至 -18% OTM · 点击格子查看详情）',
-                ),
+                isAlwaysOnMode
+                    ? w(
+                        'Surface Comparison Matrix · $sym Always-On (150D / -18% Anchor · Click cell to inspect)',
+                        '波动率曲面对比矩阵 · $sym 常态化护甲（150D / -18% 锚 · 点击格子查看详情）',
+                      )
+                    : w(
+                        'Surface Comparison Matrix · $sym 3-Pillar (125–155 DTE × -15%..-18% OTM · Click cell to inspect)',
+                        '波动率曲面对比矩阵 · $sym 三支柱预警（125–155 DTE × -15% 至 -18% OTM · 点击格子查看详情）',
+                      ),
                 style: const TextStyle(
                   color: _fgPrimary,
                   fontSize: 12.2,
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              if (selectedTailSymbol == 'ALL')
-                Wrap(
-                  spacing: 5,
-                  children: [
-                    for (final s in const ['QQQ', 'SPY', 'XSP'])
-                      InkWell(
-                        key: ValueKey('tail-surface-matrix-tab-$s'),
-                        onTap: () => setState(() {
-                          selectedMatrixSymbol = s;
-                          selectedSurfaceCell = null;
-                        }),
-                        borderRadius: BorderRadius.circular(5),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: sym == s
-                                ? _sky.withValues(alpha: 0.16)
-                                : _bgInset,
-                            borderRadius: BorderRadius.circular(5),
-                            border: Border.all(
-                              color: sym == s ? _sky : _borderLine,
-                            ),
-                          ),
-                          child: Text(
-                            s,
-                            style: TextStyle(
-                              color: sym == s ? _sky : _fgMuted,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+              _pillBadge(
+                isAlwaysOnMode
+                    ? w('Anchor: 150D / -18% OTM', '锚点：150D / -18% OTM')
+                    : w('Sweet Spot: 125–155D / -15%..-18%', '优选区：125–155D / -15%..-18%'),
+                isAlwaysOnMode ? _lilac : _mint,
+              ),
             ],
           ),
 
@@ -1977,7 +2082,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                           child: Text(
                             '$b% OTM',
                             style: TextStyle(
-                              color: _n(b) == -15 ? _mint : _fgMuted,
+                              color: _n(b) == anchorBucket
+                                  ? (isAlwaysOnMode ? _lilac : _mint)
+                                  : _fgMuted,
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
                             ),
@@ -2012,7 +2119,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                                   borderRadius: BorderRadius.circular(7),
                                   border: Border.all(
                                     color: inWin
-                                        ? _mint.withValues(alpha: 0.45)
+                                        ? (isAlwaysOnMode ? _lilac : _mint)
+                                            .withValues(alpha: 0.45)
                                         : _borderLine,
                                   ),
                                 ),
@@ -2034,8 +2142,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                                           Container(
                                             width: 6,
                                             height: 6,
-                                            decoration: const BoxDecoration(
-                                              color: _mint,
+                                            decoration: BoxDecoration(
+                                              color: isAlwaysOnMode
+                                                  ? _lilac
+                                                  : _mint,
                                               shape: BoxShape.circle,
                                             ),
                                           ),
@@ -2045,7 +2155,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                                     Text(
                                       '${dte}D · ATM ${atmIv != null ? '${atmIv.toStringAsFixed(1)}%' : '--'}',
                                       style: TextStyle(
-                                        color: inWin ? _mint : _fgMuted,
+                                        color: inWin
+                                            ? (isAlwaysOnMode ? _lilac : _mint)
+                                            : _fgMuted,
                                         fontSize: 10.2,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -2102,7 +2214,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                     style: const TextStyle(color: _fgPrimary, fontSize: 11),
                   ),
                   Text(
-                    'IV ${_fmtNum(_n(selectedSurfaceCell!['ivPct']), dec: 1)}% (Skew +${_fmtNum(_n(selectedSurfaceCell!['skewPremiumPts']), dec: 1)}) · ${w('50D Salvage', '50天残值')} ${_fmtNum(_n(selectedSurfaceCell!['expected50dSalvagePct']), dec: 1)}% · OI ${_n(selectedSurfaceCell!['openInterest'])?.toInt() ?? 0}',
+                    'IV ${_fmtNum(_n(selectedSurfaceCell!['ivPct']), dec: 1)}% (Skew +${_fmtNum(_n(selectedSurfaceCell!['skewPremiumPts']), dec: 1)}) · ${w('Raw Eff', '原始效率')} ${_fmtNum(_n(selectedSurfaceCell!['ownRawEfficiency']), dec: 1)} · ${w('50D Salvage', '50天残值')} ${_fmtNum(_n(selectedSurfaceCell!['expected50dSalvagePct']), dec: 1)}% · OI ${_n(selectedSurfaceCell!['openInterest'])?.toInt() ?? 0}',
                     style: const TextStyle(color: _fgMuted, fontSize: 10.8),
                   ),
                 ],
@@ -2135,10 +2247,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       );
     }
 
-    final score = _n(cell['convexityScore']) ?? 0;
+    final score = _n(cell['v2Score'] ?? cell['convexityScore']) ?? 0;
     final ivPct = _n(cell['ivPct']) ?? 0;
     final sprPct = _n(cell['spreadPct']) ?? 0;
-    final crashX = _n(cell['betaAdjustedCrashMultiple']) ?? 0;
+    final crashX = _n(cell['crashScenarioMultiple']) ?? 0;
     final strike = _n(cell['strike']) ?? 0;
     final isTop = cell['isTopPick'] == true;
     final optSym = text(cell['optionSymbol']);
@@ -2154,7 +2266,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     } else if (isTop || (inTargetWindow && score >= 74)) {
       bgTint = _mint.withValues(alpha: 0.14);
       borderCol = _mint.withValues(alpha: 0.65);
-    } else if (inTargetWindow && score >= 66) {
+    } else if (inTargetWindow && score >= 65) {
       bgTint = _sky.withValues(alpha: 0.1);
       borderCol = _sky.withValues(alpha: 0.42);
     } else {
@@ -2164,7 +2276,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
 
     final sprColor = sprPct <= 4.0
         ? _mint
-        : (sprPct <= 8.0 ? _amber : _coral);
+        : (sprPct <= 6.0 ? _amber : _coral);
     final kLabel = strike == strike.roundToDouble()
         ? strike.toStringAsFixed(0)
         : strike.toStringAsFixed(1);
@@ -2185,7 +2297,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         decoration: BoxDecoration(
           color: bgTint,
           borderRadius: BorderRadius.circular(7),
-          border: Border.all(color: borderCol, width: isTop || isSelected ? 1.2 : 0.9),
+          border: Border.all(
+            color: borderCol,
+            width: isTop || isSelected ? 1.2 : 0.9,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2212,7 +2327,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   style: TextStyle(
                     color: score >= 74
                         ? _mint
-                        : (score >= 66 ? _sky : _fgMuted),
+                        : (score >= 65 ? _sky : _fgMuted),
                     fontSize: 10.8,
                     fontWeight: FontWeight.w800,
                   ),
@@ -2230,7 +2345,11 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               '${w('Spr', '价差')} ${sprPct.toStringAsFixed(1)}% · \$${(_n(cell['ibkrLimitPrice']) ?? 0).toStringAsFixed(2)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: sprColor, fontSize: 9.6, fontWeight: FontWeight.w600),
+              style: TextStyle(
+                color: sprColor,
+                fontSize: 9.6,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),
@@ -3070,7 +3189,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   }
 
   // ---------------------------------------------------------------------------
-  // SECTION 4: TIERED PUT TP & SKEW MICROSTRUCTURE STRIP
+  // SECTION 4: V2 STRICT ITM + DELAYED VIX-UP 50/50 SPLIT TAKE-PROFIT ENGINE
   // ---------------------------------------------------------------------------
   Widget _buildSection4TpMicrostructure(
     Map<String, dynamic> cockpit, {
@@ -3078,25 +3197,49 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     required bool isWide,
   }) {
     final tp = asMap(cockpit['tp_and_microstructure']);
-    final t1 = asMap(tp['tier1_partial']);
-    final t2 = asMap(tp['tier2_full']);
-    final m = asMap(tp['metrics']);
+    final v2 = asMap(cockpit['take_profit_v2']).isNotEmpty
+        ? asMap(cockpit['take_profit_v2'])
+        : asMap(tp['v2_split_tp_engine']);
+    final tel = asMap(v2['live_telemetry']);
+    final tr1 = asMap(v2['tranche_1_50pct']);
+    final tr2 = asMap(v2['tranche_2_runner_50pct']);
+    final late5x = asMap(v2['slow_bear_late5x_safeguard']);
+    final lockout = asMap(v2['lockout_discipline']);
+    final bench = asMap(v2['empirical_benchmarks']);
+    final tr1Gates = asList(tr1['gates']);
 
-    final vix = _n(m['vix']) ?? 0;
+    final m = asMap(tp['metrics']);
+    final vix = _n(tel['vix'] ?? m['vix']) ?? 0;
+    final prevVix = _n(tel['prev_vix']) ?? vix;
+    final vixDelta = _n(tel['vix_delta']) ?? (vix - prevVix);
+    final vixUpOk = tel['vix_up_ok'] == true;
     final vxn = _n(m['vxn']) ?? 0;
-    final vr = _n(m['vix_ratio']) ?? 0;
+    final vr = _n(tel['vix_ratio'] ?? m['vix_ratio']) ?? 0;
     final ddPct = _n(m['qqq_ath_dd_pct']) ?? 0;
+    final dd252 = _n(tel['dd252_pct']) ?? ddPct;
     final skew10 = _n(m['skew10']) ?? 0;
     final skewP75 = _n(m['skew_p75']) ?? 0;
     final vvix = _n(m['vvix']) ?? 0;
     final vvixP75 = _n(m['vvix_p75']) ?? 0;
 
-    final t2Fired = t2['triggered_today'] == true;
-    final t2VrOk = t2['vr_ok'] == true;
-    final t2NearItmOk = (t2['near_itm_ok'] ?? t2['dd_ok']) == true;
-    final t2VixPanicOk = t2['vix_panic_ok'] == true || vix >= 45.0;
-    final nearItmSpot = _n(t2['near_itm_spot_target']);
-    final vrGap = _n(t2['vr_gap']) ?? 0;
+    final spot = _n(tel['spot']) ?? 0;
+    final k15 = _n(tel['ref_strike_15']) ?? 0;
+    final k18 = _n(tel['ref_strike_18']) ?? 0;
+    final distItmPct = _n(tel['distance_to_itm_pct']) ?? 0;
+    final strictItmOk = tel['strict_itm_ok'] == true;
+    final rollDte = _n(v2['roll_dte'])?.toInt() ?? 75;
+    final unlockStreak = _n(tel['lockout_unlock_streak'])?.toInt() ?? 0;
+    final deepItmSpot = _n(tr2['deep_itm_target_spot']) ?? (k15 * 0.85);
+
+    final statusCode = text(v2['status']).isNotEmpty
+        ? text(v2['status'])
+        : 'STANDBY';
+    final statusColor = _toneColor(
+      text(v2['status_tone']).isNotEmpty ? text(v2['status_tone']) : 'mint',
+    );
+    final isTriggered =
+        statusCode == 'TRANCHE_1_TRIGGERED' ||
+        statusCode == 'RUNNER_EXIT_TRIGGERED';
 
     return Container(
       key: const ValueKey('crisis-v2-tp-strip'),
@@ -3105,35 +3248,134 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         color: _bgCard,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: t2Fired ? _mint.withValues(alpha: 0.75) : _borderLine,
+          color: isTriggered
+              ? _mint.withValues(alpha: 0.78)
+              : statusColor.withValues(alpha: 0.45),
+          width: isTriggered ? 1.4 : 1.0,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            w(
-              'Right-Tail Put Take-Profit Radar (tp_near_itm_late5x) & Volatility/Skew Microstructure',
-              '右尾 Put 止盈雷达（近实值 / VIX>=45 / 晚段 5x）与波动率 / 偏度微结构',
-            ),
-            style: const TextStyle(
-              color: _fgPrimary,
-              fontSize: 14.5,
-              fontWeight: FontWeight.w800,
-            ),
+          // Header Row: V2 50/50 Split Take-Profit Engine + Live Status Pill
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: statusColor.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Text(
+                      w('V2 50/50 SPLIT TP', 'V2 50/50 分批止盈'),
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.45,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    w(
+                      'Strict ITM + Delayed VIX-Up 50/50 Split Take-Profit Engine & Vol Microstructure',
+                      'V2 严格实值 + VIX 飙升分批 50/50 止盈引擎与波动率微结构',
+                    ),
+                    style: const TextStyle(
+                      color: _fgPrimary,
+                      fontSize: 14.2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 5,
+                children: [
+                  _pillBadge(
+                    w(
+                      text(v2['status_label_en']).isNotEmpty
+                          ? text(v2['status_label_en'])
+                          : 'STANDBY',
+                      text(v2['status_label_zh']).isNotEmpty
+                          ? text(v2['status_label_zh'])
+                          : '待命 STANDBY',
+                    ),
+                    statusColor,
+                  ),
+                  _pillBadge(
+                    w(
+                      'T+0 Close (15:55 -> 16:00 ET)',
+                      'T+0 尾盘（15:55 -> 16:00 ET）',
+                    ),
+                    _sky,
+                  ),
+                ],
+              ),
+            ],
           ),
           const SizedBox(height: 10),
 
-          // Volatility & Skew Microstructure Tiles
+          // Volatility & Skew Microstructure + V2 Strict ITM Live Telemetry Tiles
           Wrap(
             spacing: 10,
             runSpacing: 8,
             children: [
               _metricBox(
-                'VIX',
-                _fmtNum(vix),
-                vix <= 20.0 ? _mint : (vix >= 45.0 ? _mint : (vix >= 30.0 ? _coral : _amber)),
-                sub: w('B020 <= 20 · Panic TP >= 45', '常态盾 <= 20 · 恐慌止盈 >= 45'),
+                'VIX (VIX_t vs t-1)',
+                '${_fmtNum(vix)} (${vixDelta >= 0 ? '+' : ''}${vixDelta.toStringAsFixed(2)})',
+                vix > 45.0
+                    ? _mint
+                    : (vixUpOk ? _amber : _sky),
+                sub: w(
+                  'Prev ${_fmtNum(prevVix)} · ${vixUpOk ? 'VIX Rising ✓' : 'VIX Flat/Down ○'} · Panic > 45',
+                  '昨收 ${_fmtNum(prevVix)} · ${vixUpOk ? 'VIX 上涨 ✓' : 'VIX 回落 ○'} · 恐慌 > 45',
+                ),
+              ),
+              _metricBox(
+                w('Strict ITM Guard', '严格实值门槛'),
+                strictItmOk
+                    ? w('ITM NOW', '已入实值')
+                    : '+${distItmPct.toStringAsFixed(1)}% OTM',
+                strictItmOk ? _mint : (distItmPct <= 5.0 ? _amber : _fgPrimary),
+                sub: w(
+                  'Spot \$${spot.toStringAsFixed(1)} vs K15 \$${k15.toStringAsFixed(0)} / K18 \$${k18.toStringAsFixed(0)}',
+                  '现价 \$${spot.toStringAsFixed(1)} vs K15 \$${k15.toStringAsFixed(0)} / K18 \$${k18.toStringAsFixed(0)}',
+                ),
+              ),
+              _metricBox(
+                'VIX / VIX3M',
+                _fmtNum(vr, dec: 3),
+                vr > 1.10 ? _mint : (vr >= 1.02 ? _coral : _sky),
+                sub: w(
+                  'VIX3M ${_fmtNum(_n(m['vix3m']))} · TP > 1.10 · Unlock < 0.90',
+                  'VIX3M ${_fmtNum(_n(m['vix3m']))} · 止盈 > 1.10 · 解锁 < 0.90',
+                ),
+              ),
+              _metricBox(
+                w('252D / ATH DD', '252日 / 距前高回撤'),
+                _fmtPct(dd252),
+                dd252 <= -15.0 ? _mint : (dd252 <= -12.0 ? _amber : _fgPrimary),
+                sub: w(
+                  'ATH ${_fmtPct(ddPct)} · Tranche 1 <= -15%',
+                  '距前高 ${_fmtPct(ddPct)} · 第一批 <= -15%',
+                ),
               ),
               _metricBox(
                 'VXN',
@@ -3142,185 +3384,358 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 sub: w('M7G <= 27 · M4 <= 28', 'M7G 门控 <= 27 · M4 <= 28'),
               ),
               _metricBox(
-                'VIX / VIX3M',
-                _fmtNum(vr, dec: 3),
-                vr >= 1.10 ? _mint : (vr >= 1.02 ? _coral : _sky),
+                'SKEW (10D) / VVIX',
+                '${_fmtNum(skew10, dec: 1)} / ${_fmtNum(vvix, dec: 1)}',
+                (skew10 >= skewP75 || vvix >= vvixP75) ? _amber : _fgPrimary,
+                sub: 'P75 ${_fmtNum(skewP75, dec: 1)} / ${_fmtNum(vvixP75, dec: 1)}',
+              ),
+              _metricBox(
+                w('Roll & 6d Lockout', '滚仓与 6日锁仓'),
+                '${rollDte}D · $unlockStreak/6d',
+                rollDte == 30 ? _lilac : _sky,
                 sub: w(
-                  'VIX3M ${_fmtNum(_n(m['vix3m']))} · TP >= 1.10',
-                  'VIX3M ${_fmtNum(_n(m['vix3m']))} · 止盈 >= 1.10',
+                  'Hard ${rollDte}D Roll · TS < 0.90 × 6d',
+                  '硬滚 ${rollDte}D · TS < 0.90 连续 6日',
                 ),
-              ),
-              _metricBox(
-                w('QQQ ATH DD', 'QQQ 距前高回撤'),
-                _fmtPct(ddPct),
-                ddPct <= -12.0 ? _amber : _fgPrimary,
-                sub: nearItmSpot != null
-                    ? w(
-                        'Near-ITM <= \$${nearItmSpot.toStringAsFixed(0)} · CONT_2M <= -12%',
-                        '近实值 <= \$${nearItmSpot.toStringAsFixed(0)} · 轮动 <= -12%',
-                      )
-                    : w('CONT_2M <= -12.0%', '慢熊轮动 <= -12.0%'),
-              ),
-              _metricBox(
-                'SKEW (10D)',
-                _fmtNum(skew10, dec: 1),
-                skew10 >= skewP75 ? _amber : _fgPrimary,
-                sub: 'P75 ${_fmtNum(skewP75, dec: 1)}',
-              ),
-              _metricBox(
-                'VVIX',
-                _fmtNum(vvix, dec: 1),
-                vvix >= vvixP75 ? _amber : _fgPrimary,
-                sub: 'P75 ${_fmtNum(vvixP75, dec: 1)}',
               ),
               ..._buildOptionPricingTiles(asMap(tp['option_pricing'])),
             ],
           ),
           const SizedBox(height: 12),
 
-          // Late 5x TP & Full Right-Tail TP Cards (tp_near_itm_late5x)
-          LayoutBuilder(
-            builder: (_, c) {
-              final twoCol = c.maxWidth >= 780;
-              final tier1Box = Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _bgInset,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: _sky.withValues(alpha: 0.4)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          w(
-                            'Late 5x Full TP (<= 60D Base / <= 45D Crisis & >= 5.0x)',
-                            '晚段 5x 全额止盈（<= 60D 常态 / <= 45D 危机 且 >= 5.0x）',
-                          ),
-                          style: const TextStyle(
-                            color: _sky,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        _pillBadge(
-                          w('100% LIQUIDATE', '100% 清仓落袋'),
-                          _sky,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      w(text(t1['rule_en']), text(t1['rule_zh'])),
-                      style: const TextStyle(
-                        color: _fgMuted,
-                        fontSize: 11.5,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-
-              final tier2Box = Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _bgInset,
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(
-                    color: (t2Fired ? _mint : _amber).withValues(alpha: 0.55),
+          // Prominent V2 Split Take-Profit Engine Card
+          Container(
+            key: const ValueKey('crisis-v2-split-tp-card'),
+            padding: EdgeInsets.all(isCompact ? 11 : 14),
+            decoration: BoxDecoration(
+              color: _bgObsidian,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: statusColor.withValues(alpha: 0.55),
+                width: 1.15,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Live IBKR Action Order Banner
+                Container(
+                  key: const ValueKey('crisis-v2-split-tp-action'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 8.5,
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        Text(
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1.5),
+                        child: Icon(
+                          isTriggered
+                              ? Icons.bolt_rounded
+                              : Icons.radar_rounded,
+                          size: 15,
+                          color: statusColor,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
                           w(
-                            'Full Right-Tail TP · (VR >= 1.10 & Near-ITM) OR VIX >= 45',
-                            '右尾全额止盈 · (VR >= 1.10 且近实值) 或 VIX >= 45',
+                            text(v2['action_order_en']).isNotEmpty
+                                ? text(v2['action_order_en'])
+                                : 'Hold active Put armor and roll cleanly at 75 DTE. Monitor 15:55 ET live quote.',
+                            text(v2['action_order_zh']).isNotEmpty
+                                ? text(v2['action_order_zh'])
+                                : '平稳持有并按 75 DTE 纪律滚仓，每日 15:55 ET 核查严格实值与 VIX 抬升门控。',
                           ),
                           style: TextStyle(
-                            color: t2Fired ? _mint : _amber,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
+                            color: _fgPrimary,
+                            fontSize: 11.6,
+                            fontWeight: FontWeight.w700,
+                            height: 1.4,
                           ),
                         ),
-                        _pillBadge(
-                          t2Fired
-                              ? w('TRIGGERED 100% TP', '已触发 100% 全额止盈')
-                              : w(
-                                  'VR Gap ${vrGap > 0 ? '+${vrGap.toStringAsFixed(3)}' : 'MET'}',
-                                  '距倒挂线 ${vrGap > 0 ? '+${vrGap.toStringAsFixed(3)}' : '已达标'}',
-                                ),
-                          t2Fired ? _mint : _amber,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        _pillBadge(
-                          'VIX/3M ${_fmtNum(vr, dec: 3)} >= 1.10',
-                          t2VrOk ? _mint : _slate,
-                        ),
-                        _pillBadge(
-                          nearItmSpot != null
-                              ? w(
-                                  'Near-ITM <= \$${nearItmSpot.toStringAsFixed(1)} (1.05xK)',
-                                  '近实值 <= \$${nearItmSpot.toStringAsFixed(1)} (1.05xK)',
-                                )
-                              : w('Near-ITM (QQQ <= 1.05xK)', '近实值 (QQQ <= 1.05xK)'),
-                          t2NearItmOk ? _mint : _slate,
-                        ),
-                        _pillBadge(
-                          'OR VIX ${_fmtNum(vix, dec: 1)} >= 45.0',
-                          t2VixPanicOk ? _mint : _slate,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      w(
-                        text(tp['deploy_5d_rule_en']),
-                        text(tp['deploy_5d_rule_zh']),
                       ),
-                      style: const TextStyle(
-                        color: _fgMuted,
-                        fontSize: 11.2,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              );
+                const SizedBox(height: 11),
 
-              if (twoCol) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: tier1Box),
-                    const SizedBox(width: 12),
-                    Expanded(child: tier2Box),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [tier1Box, const SizedBox(height: 10), tier2Box],
-              );
-            },
+                // 2-Tranche 50/50 Split Architecture Cards
+                LayoutBuilder(
+                  builder: (_, c) {
+                    final twoCol = c.maxWidth >= 760;
+
+                    final tranche1Box = Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: _bgInset,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: (tr1['triggered'] == true ? _mint : _amber)
+                              .withValues(alpha: 0.52),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                w(
+                                  'Tranche 1 · 50% T+0 Harvest & Core Reinvest',
+                                  '第一批 50% · T+0 尾盘止盈并全额抄底',
+                                ),
+                                style: TextStyle(
+                                  color: tr1['triggered'] == true
+                                      ? _mint
+                                      : _amber,
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              _pillBadge(
+                                tr1['triggered'] == true
+                                    ? w('SELL 50% TODAY', '今日卖出 50%')
+                                    : w('50% SPLIT GATE', '50% 分批门控'),
+                                tr1['triggered'] == true ? _mint : _amber,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            w(
+                              text(tr1['formula_en']).isNotEmpty
+                                  ? text(tr1['formula_en'])
+                                  : '((VIX/VIX3M > 1.10 AND PeakDD_252 <= -15%) OR (VIX > 45.0)) AND (Spot <= Strike) AND (VIX_t > VIX_{t-1})',
+                              text(tr1['formula_zh']).isNotEmpty
+                                  ? text(tr1['formula_zh'])
+                                  : '（（VIX/VIX3M > 1.10 且 252日回撤 <= -15%）或 VIX > 45.0）且 严格实值（Spot <= Strike）且 当日 VIX 上涨',
+                            ),
+                            style: const TextStyle(
+                              color: _fgPrimary,
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w600,
+                              height: 1.38,
+                            ),
+                          ),
+                          const SizedBox(height: 7),
+                          // Live 4-Gate Status Pills
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 5,
+                            children: [
+                              for (final rawG in tr1Gates)
+                                Builder(
+                                  builder: (_) {
+                                    final g = asMap(rawG);
+                                    final ok = g['passed'] == true;
+                                    return _pillBadge(
+                                      '${ok ? '✓' : '○'} ${w(text(g['label_en']), text(g['label_zh']))} · ${text(g['value'])}',
+                                      ok ? _mint : _slate,
+                                    );
+                                  },
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          Text(
+                            w(
+                              '${text(tr1['action_en']).isNotEmpty ? text(tr1['action_en']) : 'Sell 50% at T+0 15:55->16:00 ET IBKR Limit & reinvest 100% into Core ETF today.'} (T+0 saves ${text(bench['t0_vs_t1_saved_bps_yr']).isNotEmpty ? text(bench['t0_vs_t1_saved_bps_yr']) : '+33 to +65 bps/yr'} vs T+1 open).',
+                              '${text(tr1['action_zh']).isNotEmpty ? text(tr1['action_zh']) : '今日 T+0 15:55->16:00 ET IBKR 限价卖出 50%，所得现金当日全额抄底核心 ETF。'}（T+0 尾盘较次日开盘多赚 +33 至 +65 bps/年）。',
+                            ),
+                            style: const TextStyle(
+                              color: _fgMuted,
+                              fontSize: 10.8,
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+
+                    final tranche2Box = Container(
+                      padding: const EdgeInsets.all(11),
+                      decoration: BoxDecoration(
+                        color: _bgInset,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: _lilac.withValues(alpha: 0.48),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                w(
+                                  'Tranche 2 · 50% Crash Runner & Safeguards',
+                                  '第二批 50% · 暴跌主浪 Runner 与双重护栏',
+                                ),
+                                style: const TextStyle(
+                                  color: _lilac,
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              _pillBadge(
+                                tr2['active'] == true
+                                    ? w('RUNNER ACTIVE', 'Runner 持仓中')
+                                    : w('50% CONVEXITY TAIL', '50% 主浪凸性'),
+                                _lilac,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 5,
+                            children: [
+                              _pillBadge(
+                                w(
+                                  'Climax: (VIX >= 65 OR Spot <= \$${deepItmSpot.toStringAsFixed(0)} [0.85xK]) & VIX↑',
+                                  '极值全平：(VIX >= 65 或现价 <= \$${deepItmSpot.toStringAsFixed(0)} [0.85xK]) 且 VIX↑',
+                                ),
+                                tr2['climax_triggered'] == true
+                                    ? _mint
+                                    : _lilac,
+                              ),
+                              _pillBadge(
+                                w('Time Guard: DTE <= 21', '时间护栏：DTE <= 21'),
+                                tr2['dte_exit_triggered'] == true
+                                    ? _mint
+                                    : _sky,
+                              ),
+                              _pillBadge(
+                                w(
+                                  'Calm Roll: VR < 0.90 × 6d',
+                                  '平静滚回：VR < 0.90 连续 6日',
+                                ),
+                                tr2['calm_recovery_triggered'] == true
+                                    ? _mint
+                                    : _fgMuted,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          Text(
+                            w(
+                              text(late5x['rule_en']).isNotEmpty
+                                  ? text(late5x['rule_en'])
+                                  : 'Slow-Bear Late 5x Safeguard retained: Remaining DTE <= 60D (Base) / <= 45D (Crisis) & ROI >= 5.0x -> 100% liquidate.',
+                              text(late5x['rule_zh']).isNotEmpty
+                                  ? text(late5x['rule_zh'])
+                                  : '保留慢熊末段 5x 兜底止盈：剩余 <= 60D（常态）/ <= 45D（危机）且回报 >= 5.0x -> 100% 清仓。',
+                            ),
+                            style: const TextStyle(
+                              color: _sky,
+                              fontSize: 10.6,
+                              fontWeight: FontWeight.w600,
+                              height: 1.38,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            w(
+                              text(lockout['rule_en']).isNotEmpty
+                                  ? text(lockout['rule_en'])
+                                  : 'Post-TP Lockout: Lock crisis re-entries until VIX/VIX3M < 0.90 for 6 consecutive trading days (+83 to +101 bps/yr).',
+                              text(lockout['rule_zh']).isNotEmpty
+                                  ? text(lockout['rule_zh'])
+                                  : '止盈后锁仓：锁定危机加仓直至连续 6 个交易日 VIX/VIX3M < 0.90 解锁（18年实证多赚 +83 至 +101 bps/年）。',
+                            ),
+                            style: const TextStyle(
+                              color: _fgMuted,
+                              fontSize: 10.6,
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+
+                    if (twoCol) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: tranche1Box),
+                          const SizedBox(width: 12),
+                          Expanded(child: tranche2Box),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        tranche1Box,
+                        const SizedBox(height: 10),
+                        tranche2Box,
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+
+                // Verified 18Y SPY & 14.8Y QQQ Empirical Benchmark Strip
+                Container(
+                  key: const ValueKey('crisis-v2-split-tp-benchmarks'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _bgCard,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: _borderLine),
+                  ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _pillBadge(
+                        w(
+                          '18Y SPY Pure Put: 13.00% CAGR (-39.8% MDD · 0.697 Sharpe) vs LambdaClass 12.33%',
+                          '18年 SPY 纯 Put：13.00% 年化（-39.8% 回撤 · 0.697 夏普）碾压 LambdaClass 12.33%',
+                        ),
+                        _mint,
+                      ),
+                      _pillBadge(
+                        w(
+                          '18Y SPY + Dual CTA: 14.04% CAGR (0.715 Sharpe · 2008 Lehman 9.12x + 20.95x)',
+                          '18年 SPY + 双CTA：14.04% 年化（0.715 夏普 · 2008 雷曼 9.12x + 20.95x）',
+                        ),
+                        _sky,
+                      ),
+                      _pillBadge(
+                        w(
+                          '14.8Y QQQ Pure Put: 20.87% (COVID -7.0%) · +Dual CTA: 21.78% (COVID -6.9% · 2020 15.86x + 25.63x)',
+                          '14.8年 QQQ 纯 Put：20.87%（疫情 -7.0%）· +双CTA：21.78%（疫情 -6.9% · 2020 15.86x + 25.63x）',
+                        ),
+                        _lilac,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -3389,8 +3804,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 children: [
                   Text(
                     w(
-                      'Real MIT OPRA Historical Verification · v3.0 Double-Champion (Plan D) vs 100% QQQ',
-                      '真实 MIT OPRA 历史验证 · v3.0 双冠终极版（Plan D）vs 100% QQQ',
+                      'Real MIT OPRA Historical Verification · v3.0 Double-Champion vs 100% QQQ',
+                      '真实 MIT OPRA 历史验证 · v3.0 双冠终极版 vs 100% QQQ',
                     ),
                     style: const TextStyle(
                       color: _fgPrimary,
@@ -3452,7 +3867,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   _kpiHeaderRow(),
                   _kpiDataRow(
                     w(
-                      'v3.0 Plan D (Box +35bp · IBKR Limit)',
+                      'v3.0 Double-Champion (Box +35bp · IBKR Limit)',
                       'v3.0 双冠主策略（Box +35bp · 限价）',
                     ),
                     kPri,
@@ -4047,8 +4462,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 children: [
                   _legendDot(
                     rebaseActive
-                        ? w('v3.0 Plan D (Base 100)', 'v3.0 双冠归一净值')
-                        : w('v3.0 Plan D NAV', 'v3.0 双冠净值'),
+                        ? w('v3.0 Champion (Base 100)', 'v3.0 双冠归一净值')
+                        : w('v3.0 Champion NAV', 'v3.0 双冠净值'),
                     _mint,
                   ),
                   _legendDot(
@@ -6268,8 +6683,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   Expanded(
                     child: Text(
                       w(
-                        'v3.0 Double-Champion (Plan D) Full Operating Manual & IBKR Execution Checklist',
-                        'v3.0 双冠终极版（Plan D）完整策略操作手册与 IBKR 实盘执行清单',
+                        'v3.0 Double-Champion Full Operating Manual & IBKR Execution Checklist',
+                        'v3.0 双冠终极版完整策略操作手册与 IBKR 实盘执行清单',
                       ),
                       style: const TextStyle(
                         color: _fgPrimary,

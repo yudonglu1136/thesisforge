@@ -189,6 +189,7 @@ export function registerInvestmentRoutes(app,service) {
   });
   const readTailVolSurface=(_,r)=>loadTailVolSurfaceLive({
     symbols:r.query.symbols??undefined,
+    mode:r.query.mode??undefined,
     force:r.query.force==='1'||r.query.force==='true'||r.query.refresh==='1',
   });
   route('get','/tail-surface',readTailVolSurface,
