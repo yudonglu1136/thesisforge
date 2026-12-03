@@ -153,7 +153,7 @@ Widget _wrapPanel({
 
 void main() {
   testWidgets(
-    'renders redesigned v2.0 Single-Strategy Cockpit on 1280x720 desktop in ZH with zero Wheel clutter',
+    'renders streamlined 3-Step Daily Workflow on 1280x900 desktop in ZH with drawers collapsed by default and zero clutter',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -171,46 +171,62 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify all 5 redesigned v2.0 sections exist
+      // Verify clean 3-Step Workflow + 2 Collapsed Drawers are rendered
       expect(find.byKey(const ValueKey('crisis-v2-hero')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('crisis-v2-action-directive')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('crisis-v2-subengines-grid')),
+        find.byKey(const ValueKey('crisis-v2-workflow-grid')),
         findsOneWidget,
       );
+      expect(find.byKey(const ValueKey('crisis-wf-base')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-wf-crisis')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-wf-tp')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-wf-cta')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-v2-sizer')), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('crisis-v2-dualcta-radar')),
+        find.byKey(const ValueKey('crisis-tail-surface-section')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('crisis-v2-latch-card')),
+        find.byKey(const ValueKey('tail-surface-top3-grid')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('crisis-v2-timer-card')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('crisis-v2-pillars')), findsOneWidget);
-      expect(find.byKey(const ValueKey('crisis-v2-tp-strip')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-v2-backtest')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-v2-chart')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('crisis-v3-diagnostics-drawer')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-v3-playbook-manual')),
+        findsOneWidget,
+      );
 
-      // Verify live 2026-11-25 Dual-Track stress, CONT_2M, M7G Single-Slot + V2 Split TP verified OPRA + 2026 BSM numbers appear
-      expect(find.textContaining('87 / 100'), findsWidgets);
+      // Verify heavy reference panels are COLLAPSED by default so daily workflow stays uncluttered
+      expect(find.byKey(const ValueKey('tail-surface-matrix')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('crisis-v2-split-tp-card')), findsNothing);
+      expect(find.byKey(const ValueKey('crisis-v2-pillars')), findsNothing);
+      expect(find.byKey(const ValueKey('crisis-v2-dualcta-radar')), findsNothing);
+
+      // Verify Step 01 + Step 03 headline live & OPRA verified numbers appear cleanly
+      expect(find.textContaining('第一步'), findsOneWidget);
+      expect(find.textContaining('第二步'), findsOneWidget);
+      expect(find.textContaining('第三步'), findsOneWidget);
       expect(find.textContaining('\$880,870'), findsWidgets);
       expect(find.textContaining('20.07%'), findsWidgets);
       expect(find.textContaining('\$822,569'), findsWidgets);
       expect(find.textContaining('21.22%'), findsWidgets);
-      expect(find.textContaining('1.258x'), findsWidgets);
       expect(find.textContaining('1.46%'), findsWidgets);
       expect(find.textContaining('9 / 60'), findsWidgets);
-      expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
 
-      // Verify ZERO Wheel / Covered Call / Short Put / Collar / Multi-Profile / Plan D / Multi-Slot remnants
+      // Verify ZERO Wheel / Covered Call / Short Put / Plan D / Multi-Slot / unrelated LambdaClass clutter
       for (final banned in [
         'Wheel',
         '卖Call',
@@ -223,30 +239,12 @@ void main() {
         'PLAN D',
         '3.75%',
         '45/65',
+        'LambdaClass',
+        '13.00%',
+        '14.04%',
       ]) {
         expect(find.textContaining(banned), findsNothing);
       }
-
-      // Verify prominent V2 Strict ITM + Delayed VIX-Up 50/50 Split Take-Profit Engine card
-      expect(
-        find.byKey(const ValueKey('crisis-v2-split-tp-card')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('crisis-v2-split-tp-action')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('crisis-v2-split-tp-benchmarks')),
-        findsOneWidget,
-      );
-      expect(find.textContaining('第一批 50% · T+0 尾盘止盈并全额抄底'), findsOneWidget);
-      expect(find.textContaining('第二批 50% · 暴跌主浪 Runner 与双重护栏'), findsOneWidget);
-      expect(find.textContaining('13.00%'), findsWidgets);
-      expect(find.textContaining('14.04%'), findsWidgets);
-      expect(find.textContaining('20.87%'), findsWidgets);
-      expect(find.textContaining('21.78%'), findsWidgets);
-      expect(find.textContaining('-6.9%'), findsWidgets);
 
       // Switch to 6Y Zero-Splice window (2020.12-2026.11)
       final win5Btn = find.byKey(const ValueKey('crisis-v2-win-5y_live'));
@@ -259,13 +257,17 @@ void main() {
       expect(find.textContaining('18.22%'), findsWidgets);
       expect(find.textContaining('20.34%'), findsWidgets);
 
-      // Expand real MIT OPRA forensic ledger
+      // Expand Step 03 Audit & Ledger drawer -> Stress table, BSM calibration note, 9-Crisis & Ledger appear
       final ledgerToggle = find.byKey(
         const ValueKey('crisis-v2-ledger-toggle'),
       );
       await tester.ensureVisible(ledgerToggle);
       await tester.tap(ledgerToggle);
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')),
+        findsOneWidget,
+      );
       expect(find.textContaining('M4 90D -15%'), findsWidgets);
 
       // Interactive NAV Sizer update
@@ -400,31 +402,24 @@ void main() {
       expect(find.textContaining('◆ PUT 止盈兑现'), findsWidgets);
       expect(find.textContaining('4.74x'), findsWidgets);
 
-      // Verify Live Volatility Surface V2 renders cleanly (2 modes + own-underlying tabs ONLY + basis-risk guardrail)
-      expect(
-        find.byKey(const ValueKey('crisis-tail-surface-section')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('tail-surface-top3-grid')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('tail-surface-matrix')),
-        findsOneWidget,
-      );
+      // Verify Step 02 CBOE Contract Picker (own-underlying tabs ONLY, 2D matrix expands on demand)
       expect(
         find.byKey(const ValueKey('tail-surface-discipline-footer')),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('tail-surface-filter-ALL')), findsNothing);
-      expect(find.textContaining('尾部 Put 盘口体检与排雷引擎 V2'), findsOneWidget);
-      expect(find.textContaining('-24 bps'), findsWidgets);
-      expect(find.textContaining('-172 bps'), findsWidgets);
+      expect(find.textContaining('挑哪张 Put 合约？'), findsOneWidget);
+      expect(find.textContaining('QQQ V2 最优凸性'), findsOneWidget);
+
+      // Expand collapsed 2D DTE x OTM matrix on demand
+      final matrixToggle = find.byKey(const ValueKey('tail-surface-matrix-toggle'));
+      await tester.ensureVisible(matrixToggle);
+      await tester.tap(matrixToggle);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tail-surface-matrix')), findsOneWidget);
       expect(find.text('-12% OTM'), findsOneWidget);
       expect(find.text('-15% OTM'), findsOneWidget);
       expect(find.text('-18% OTM'), findsOneWidget);
-      expect(find.textContaining('QQQ V2 最优凸性'), findsOneWidget);
 
       // Toggle instantly to Always-On Armor (150D / -18%) with zero extra API round-trip
       final callsBeforeToggle = api.calls.length;
@@ -433,7 +428,6 @@ void main() {
       await tester.tap(alwaysOnBtn);
       await tester.pumpAndSettle();
       expect(api.calls.length, callsBeforeToggle);
-      expect(find.textContaining('+111 bps'), findsWidgets);
       expect(find.textContaining('QQQ 首选长久期锚'), findsOneWidget);
 
       // Switch to XSP own-underlying chain and verify Sec. 1256 anchor badge
@@ -463,7 +457,29 @@ void main() {
         isTrue,
       );
 
-      // Expand v3.0 Double-Champion full strategy operating manual
+      // Expand Drawer A (Deep Signal & Risk Diagnostics) -> V2 Split TP Gates, 3 Pillars, Dual-CTA Radar appear cleanly WITHOUT LambdaClass/18Y benchmark clutter
+      final diagToggle = find.byKey(
+        const ValueKey('crisis-v3-diagnostics-toggle'),
+      );
+      await tester.ensureVisible(diagToggle);
+      await tester.tap(diagToggle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('crisis-v2-split-tp-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-split-tp-action')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('crisis-v2-split-tp-benchmarks')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('crisis-v2-pillars')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-dualcta-radar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-latch-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-timer-card')), findsOneWidget);
+      expect(find.textContaining('第一批 50% · T+0 尾盘止盈并全额抄底'), findsOneWidget);
+      expect(find.textContaining('第二批 50% · 暴跌主浪 Runner 与双重护栏'), findsOneWidget);
+      expect(find.textContaining('LambdaClass'), findsNothing);
+
+      // Expand Drawer B (v3.0 Double-Champion full strategy operating manual)
       final manualToggle = find.byKey(
         const ValueKey('crisis-v3-playbook-toggle'),
       );
@@ -491,27 +507,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('v3.0 DOUBLE-CHAMPION'), findsOneWidget);
+      expect(find.textContaining('Daily Action Cockpit'), findsOneWidget);
+      expect(find.textContaining('Which Put Contract to Buy?'), findsOneWidget);
+      expect(find.textContaining('Historical OPRA Replay'), findsOneWidget);
       expect(find.textContaining('Plan D'), findsNothing);
       expect(find.textContaining('PLAN D'), findsNothing);
-      expect(find.byKey(const ValueKey('crisis-v2-split-tp-card')), findsOneWidget);
+      expect(find.textContaining('LambdaClass'), findsNothing);
+      expect(find.byKey(const ValueKey('crisis-v2-workflow-grid')), findsOneWidget);
       expect(find.byKey(const ValueKey('tail-surface-mode-alwaysOn')), findsOneWidget);
-      // Toggle Always-On mode on mobile EN and verify zero overflow & zero CJK
+      expect(find.textContaining('\$880,870'), findsWidgets);
+      expect(find.textContaining('21.22%'), findsWidgets);
+      expect(find.textContaining('Stress 87/100'), findsWidgets);
+
+      // Toggle Always-On mode & expand 2D matrix on mobile EN -> verify zero overflow & zero CJK
       final enAlwaysOnBtn = find.byKey(const ValueKey('tail-surface-mode-alwaysOn'));
       await tester.ensureVisible(enAlwaysOnBtn);
       await tester.tap(enAlwaysOnBtn);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.textContaining('+111 bps/yr'), findsWidgets);
-      expect(find.textContaining('Slow-Bear +8% Hysteresis Latch'), findsWidgets);
-      expect(
-        find.textContaining('2-Month Continuous Bear Timer'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('LIVE STRESS 87 / 100'), findsWidgets);
-      expect(find.textContaining('\$880,870'), findsWidgets);
-      expect(find.textContaining('21.22%'), findsWidgets);
-      expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
+      final enMatrixToggle = find.byKey(const ValueKey('tail-surface-matrix-toggle'));
+      await tester.ensureVisible(enMatrixToggle);
+      await tester.tap(enMatrixToggle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('tail-surface-matrix')), findsOneWidget);
 
       // Zoom into 2025 Tariff via range brush preset on mobile EN -> verify hover tooltip zero overflow & zero CJK
       expect(find.byKey(const ValueKey('crisis-v2-range-brush')), findsOneWidget);
@@ -554,6 +573,26 @@ void main() {
       expect(find.textContaining('QQQ \$422.67'), findsWidgets);
       expect(find.textContaining('◆ PUT TAKE-PROFIT'), findsWidgets);
 
+      // Expand Audit & Ledger drawer on mobile EN -> verify BSM calibration note & zero overflow
+      final enLedgerToggle = find.byKey(const ValueKey('crisis-v2-ledger-toggle'));
+      await tester.ensureVisible(enLedgerToggle);
+      await tester.tap(enLedgerToggle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
+
+      // Expand Diagnostics drawer on mobile EN -> verify V2 TP, 3 Pillars & Dual-CTA Radar with zero overflow
+      final enDiagToggle = find.byKey(const ValueKey('crisis-v3-diagnostics-toggle'));
+      await tester.ensureVisible(enDiagToggle);
+      await tester.tap(enDiagToggle);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('crisis-v2-split-tp-card')), findsOneWidget);
+      expect(find.textContaining('Slow-Bear +8% Hysteresis Latch'), findsWidgets);
+      expect(find.textContaining('2-Month Continuous Bear Timer'), findsOneWidget);
+      expect(find.textContaining('Track A · Stress'), findsOneWidget);
+      expect(find.textContaining('Track B · Actionable'), findsOneWidget);
+
       // Expand v3.0 Double-Champion full operating manual on mobile EN -> verify zero overflow & zero CJK
       final enManualToggle = find.byKey(
         const ValueKey('crisis-v3-playbook-toggle'),
@@ -564,7 +603,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.textContaining('True Roll Cost vs Gross Turnover'), findsOneWidget);
 
-      // Ensure zero CJK characters appear in English mode (including expanded PIT inspector & SOP manual)
+      // Ensure zero CJK characters appear in English mode (with ALL drawers + PIT inspector expanded)
       final cjkRegex = RegExp(r'[\u4E00-\u9FFF]');
       for (final widget in tester.widgetList<Text>(find.byType(Text))) {
         final s = widget.data ?? '';
