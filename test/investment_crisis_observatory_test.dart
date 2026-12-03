@@ -400,6 +400,9 @@ void main() {
       );
       expect(find.textContaining('今日最优尾部 Put 曲面选单'), findsOneWidget);
       expect(find.textContaining('1256 欧式税优 XSP'), findsOneWidget);
+      expect(find.text('-12% OTM'), findsOneWidget);
+      expect(find.text('-15% OTM'), findsOneWidget);
+      expect(find.text('-18% OTM'), findsOneWidget);
 
       // Filter to QQQ and verify QQQ-only cards + matrix switch cleanly
       final qqqFilter = find.byKey(const ValueKey('tail-surface-filter-QQQ'));

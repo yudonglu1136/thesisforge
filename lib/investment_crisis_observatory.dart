@@ -1839,7 +1839,10 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   }) {
     final term = asMap(block['termStructureSummary']);
     final grid = asMap(block['surfaceGrid']);
-    final buckets = asList(grid['otmBuckets']);
+    final rawBuckets = grid['otmBuckets'];
+    final buckets = rawBuckets is List && rawBuckets.isNotEmpty
+        ? rawBuckets
+        : const [-12, -14, -15, -16, -18];
     final rows = asList(grid['rows']);
     final termFlag = text(term['flag']);
     final termColor = termFlag == 'near_hump'
