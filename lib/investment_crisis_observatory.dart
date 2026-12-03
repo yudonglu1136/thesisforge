@@ -1037,13 +1037,13 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                         final rlD = (_n(r1Strike['roll_dte']) ?? 75).toInt();
                         return _sizerChip(
                           w(
-                            'M7G Ladder (1-3 x 1.25% · ${tgtD}D -15%)',
-                            'M7G 阶梯盾 1-3x1.25% · ${tgtD}D -15%',
+                            'M7G Single-Slot (Max 1 x 1.25% · ${tgtD}D -15%)',
+                            'M7G 单槽危机盾 最多 1x1.25% · ${tgtD}D -15%',
                           ),
-                          'K = \$${_n(r1Strike['suggested_strike'])?.round() ?? 0} (${_fmtUsd(accountNav * 0.0125)}/s · Max ${_fmtUsd(accountNav * 0.0375)})',
+                          'K = \$${_n(r1Strike['suggested_strike'])?.round() ?? 0} (${_fmtUsd(accountNav * 0.0125)} Max)',
                           w(
-                            'Score >=35/45/65 -> 1/2/3 Slots · Hard ${rlD}D ${sbOv ? 'Salvage' : 'Roll'}',
-                            '得分 >=35/45/65 -> 开 1/2/3 槽 · ${rlD}D ${sbOv ? '强行收回' : '强滚'}',
+                            'Score >=35 -> 1 Slot (Zero Stacking) · Hard ${rlD}D ${sbOv ? 'Salvage' : 'Roll'}',
+                            '得分 >=35 -> 开单槽（零叠加）· ${rlD}D ${sbOv ? '强行收回' : '强滚'}',
                           ),
                           sbOv ? _lilac : _amber,
                         );
@@ -2845,15 +2845,15 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final pillars = asList(tp['pillars']);
     final stressIdx = _n(tp['live_stress_index'])?.round() ?? 0;
     final rawProb = _n(tp['raw_crisis_prob'])?.round() ?? 0;
-    final rawSlots = _n(tp['raw_target_slots'])?.round() ??
-        (rawProb >= 65 ? 3 : (rawProb >= 45 ? 2 : (rawProb >= 35 ? 1 : 0)));
+    final rawSlots =
+        _n(tp['raw_target_slots'])?.round() ?? (rawProb >= 35 ? 1 : 0);
     final entProb = _n(tp['entry_crisis_prob'])?.round() ?? 0;
     final actSlots = _n(tp['actionable_m7g_slots'])?.round() ?? 0;
     final actBud = _n(tp['actionable_m7g_budget_pct']) ?? (actSlots * 1.25);
     final m7Info = asMap(tp['m7g_ladder_and_bleed']);
-    final grossTurn = _n(m7Info['gross_turnover_pct_nav_yr']) ?? 6.11;
-    final salvPct = _n(m7Info['roll_salvage_pct']) ?? 67.1;
-    final netBleed = _n(m7Info['true_net_bleed_pct_nav_yr']) ?? 2.04;
+    final grossTurn = _n(m7Info['gross_turnover_pct_nav_yr']) ?? 4.97;
+    final salvPct = _n(m7Info['roll_salvage_pct']) ?? 66.4;
+    final netBleed = _n(m7Info['true_net_bleed_pct_nav_yr']) ?? 1.82;
     final vgStatus = text(tp['vol_gate_status']);
     final vgColor = vgStatus == 'ENTRY_ALLOWED'
         ? _mint
@@ -2878,8 +2878,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             children: [
               Text(
                 w(
-                  'Three-Pillar Real-Time Crisis Sensors · M7G Graded Ladder (1-3 x 1.25%)',
-                  '三支柱实时危机雷达 · M7G 阶梯加码（1-3 槽 x 1.25% NAV）',
+                  'Three-Pillar Real-Time Crisis Sensors · M7G Single-Slot Shield (Max 1 x 1.25%)',
+                  '三支柱实时危机雷达 · M7G 单槽防过拟合盾（最多 1 槽 x 1.25% NAV）',
                 ),
                 style: const TextStyle(
                   color: _fgPrimary,
@@ -2893,8 +2893,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 children: [
                   _pillBadge(
                     w(
-                      'Track A · Stress $stressIdx/100 · Raw $rawProb ($rawSlots/3 Slots)',
-                      '轨道 A · 压力 $stressIdx/100 · 原始 $rawProb（$rawSlots/3 槽）',
+                      'Track A · Stress $stressIdx/100 · Raw $rawProb ($rawSlots/1 Slot)',
+                      '轨道 A · 压力 $stressIdx/100 · 原始 $rawProb（$rawSlots/1 槽）',
                     ),
                     stressIdx >= 75
                         ? _coral
@@ -2902,8 +2902,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   ),
                   _pillBadge(
                     w(
-                      'Track B · Actionable $actSlots/3 (${actBud.toStringAsFixed(2)}% · Score $entProb)',
-                      '轨道 B · 可开 $actSlots/3 槽（${actBud.toStringAsFixed(2)}% · 得分 $entProb）',
+                      'Track B · Actionable $actSlots/1 (${actBud.toStringAsFixed(2)}% · Score $entProb)',
+                      '轨道 B · 可开 $actSlots/1 槽（${actBud.toStringAsFixed(2)}% · 得分 $entProb）',
                     ),
                     vgColor,
                   ),
@@ -2969,8 +2969,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   children: [
                     _pillBadge(
                       w(
-                        'M7G Ladder: >=35 -> 1s (1.25%) | >=45 -> 2s (2.50%) | >=65 -> 3s (3.75%) · Uniform -15% OTM',
-                        'M7G 阶梯：>=35 开1槽(1.25%) | >=45 开2槽(2.50%) | >=65 开3槽(3.75%) · 统一 -15% OTM',
+                        'M7G Single-Slot (Anti-Overfit): Score >=35 -> Max 1 Slot (1.25% NAV · Zero Stacking) · Uniform -15% OTM',
+                        'M7G 单槽防过拟合：得分 >=35 -> 最多 1 槽（1.25% NAV · 严禁叠加）· 统一 -15% OTM',
                       ),
                       _sky,
                     ),
@@ -3897,9 +3897,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             Builder(
               builder: (_) {
                 final kOp = asMap(win['kpi_opra_verified_primary']);
-                final gTurn = _n(kOp['put_gross_turnover_pct_nav_yr']) ?? 6.11;
-                final rSalv = _n(kOp['put_roll_salvage_pct']) ?? 67.1;
-                final nBld = _n(kOp['put_true_net_bleed_pct_nav_yr']) ?? 2.04;
+                final gTurn = _n(kOp['put_gross_turnover_pct_nav_yr']) ?? 4.97;
+                final rSalv = _n(kOp['put_roll_salvage_pct']) ?? 66.4;
+                final nBld = _n(kOp['put_true_net_bleed_pct_nav_yr']) ?? 1.82;
                 return Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -6714,8 +6714,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             const SizedBox(height: 12),
             Text(
               w(
-                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 23.44% CAGR / -23.07% MDD / 1.016 Calmar, \$1,003,877), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 25.02% CAGR / -23.07% MDD / 1.085 Calmar), and extended through 2026-11-25 (\$1,072,268 / 22.07% CAGR).',
-                '全站唯一锁定实盘规则集：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 23.44% 年化 / -23.07% 最大回撤 / 1.016 Calmar（终值 \$1,003,877）；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）25.02% 年化 / -23.07% 最大回撤 / 1.085 Calmar；平滑延伸至 2026-11-25 净值达 \$1,072,268（22.07% 年化）。',
+                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 21.37% CAGR / -23.07% MDD / 0.926 Calmar, \$833,777), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 21.18% CAGR / -23.07% MDD / 0.918 Calmar), and extended through 2026-11-25 (\$890,579 / 20.18% CAGR).',
+                '全站唯一锁定实盘规则集（单槽防过拟合版）：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 21.37% 年化 / -23.07% 最大回撤 / 0.926 Calmar（终值 \$833,777）；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）21.18% 年化 / -23.07% 最大回撤 / 0.918 Calmar；平滑延伸至 2026-11-25 净值达 \$890,579（20.18% 年化）。',
               ),
               style: const TextStyle(
                 color: _fgMuted,
@@ -6751,8 +6751,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               badge: '02',
               accent: _sky,
               title: w(
-                'True Taleb Put Engine: B020 Floor + M7G 1-3x1.25% Graded Ladder (Uniform -15% OTM)',
-                '二、正统 Taleb 满血期权核：B020 常态底盾 + M7G 1-3 槽阶梯加码（统一 -15% OTM）',
+                'True Taleb Put Engine: B020 Floor + M7G Single-Slot 1x1.25% Shield (Uniform -15% OTM)',
+                '二、正统 Taleb 满血期权核：B020 常态底盾 + M7G 单槽防过拟合盾（最多 1x1.25% · 统一 -15% OTM）',
               ),
               bullets: [
                 w(
@@ -6760,12 +6760,12 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   'A 轨 · B020 常态基底盾（0.20% NAV）：当 VIX <= 20.0 且 VIX/VIX3M < 1.02 且未处 5日止盈冷冻期时建仓。常态买入 125 DTE、-15% OTM Put（剩 75 DTE 强滚）；一旦进入 +8% 慢熊锁存期严禁开 125D，只能开 90 DTE -15% OTM 并强行拿到 30 DTE 收回残值/滚仓。',
                 ),
                 w(
-                  'Sleeve B — M7G Graded Crisis Ladder (1-3 Slots x 1.25% NAV = up to 3.75% NAV): Composite Score = min(100, Pillar1_Top + Pillar2_Shock + 10 if M3 + 35 if M4_Latch_v2). Score >= 35 opens 1 slot (1.25%), >= 45 opens 2 slots (2.50%), >= 65 opens 3 slots (3.75%).',
-                  'B 轨 · M7G 阶梯危机加码（1-3 槽 x 1.25% NAV，最高 3.75% NAV）：综合得分 = min(100, 支柱一顶部 + 支柱二冲击 + M3加10分 + M4磁滞锁存加35分)。>= 35 开 1 槽（1.25%），>= 45 开 2 槽（2.50%），>= 65 开 3 槽（3.75%）。',
+                  'Sleeve B — M7G Single-Slot Anti-Overfit Crisis Shield (Max 1 Slot x 1.25% NAV, ZERO Stacking): Composite Score = min(100, Pillar1_Top + Pillar2_Shock + 10 if M3 + 35 if M4_Latch_v2). Binary single-slot gate: Score >= 35 opens max 1 slot (1.25% NAV) — multi-slot stacking and extra score tiers are permanently disabled to prevent overfitting.',
+                  'B 轨 · M7G 单槽防过拟合危机盾（严格最多 1 槽 x 1.25% NAV，严禁叠加）：综合得分 = min(100, 支柱一顶部 + 支柱二冲击 + M3加10分 + M4磁滞锁存加35分)。单一二元门控：得分 >= 35 最多仅持 1 槽（1.25% NAV），彻底取消多槽叠加与高阶分档，杜绝参数过拟合。',
                 ),
                 w(
-                  'Standard P1/P2/M3 Low-Vol Entry Gate & Cooldown: Enter only when VXN <= 27.0 AND VIX/VIX3M < 1.02 AND not in 5D Lockout. Minimum spacing between slot escalations: 30 calendar days (Slot 1 -> 2) and 21 calendar days (Slot 2 -> 3). Normal contract: 125 DTE -> Hard 75D Roll (-15% OTM); during +8% Slow-Bear Latch, ALL new puts strictly route to 90 DTE -> Hard 30D salvage/roll.',
-                  '常规 P1/P2/M3 低波入场门控与冷却期：仅当 VXN <= 27.0 且 VIX/VIX3M < 1.02 且非冷冻期才允许入场；槽位递增冷却为 30 自然日（1->2 槽）与 21 自然日（2->3 槽）。常态买 125 DTE -> 75D 强滚、-15% OTM；慢熊锁存期内一律禁开 125D，强制开 90 DTE -> 30D 收回。',
+                  'Standard P1/P2/M3 Low-Vol Entry Gate: Enter only when VXN <= 27.0 AND VIX/VIX3M < 1.02 AND not in 5D Lockout AND no active crisis put is already open. Normal contract: 125 DTE -> Hard 75D Roll (-15% OTM); during +8% Slow-Bear Latch, ALL new puts strictly route to 90 DTE -> Hard 30D salvage/roll.',
+                  '常规 P1/P2/M3 低波入场门控：仅当 VXN <= 27.0 且 VIX/VIX3M < 1.02 且非冷冻期、且当前危机账本空槽时才允许入场。常态买 125 DTE -> 75D 强滚、-15% OTM；慢熊锁存期内一律禁开 125D，强制开 90 DTE -> 30D 收回。',
                 ),
               ],
             ),
@@ -6802,8 +6802,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               ),
               bullets: [
                 w(
-                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 6.11% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 67.1% salvage on non-TP rolls so True Net Roll Bleed is ONLY 2.04% NAV/yr — while net put PnL with T+0 Close TP is +\$145,278 (1.71x payout ratio across 109 trades).',
-                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 6.11% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 67.1% 残值，真实年化净滚仓成本仅 2.04% NAV/yr；配合 T+0 尾盘止盈全期权账本净赚 +\$145,278（109 笔总赔付比 1.71x）。',
+                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 4.97% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 66.4% salvage on non-TP rolls so True Net Roll Bleed is ONLY 1.82% NAV/yr — while net put PnL with T+0 Close TP is +\$53,539 (1.34x payout ratio across 99 OPRA trades).',
+                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 4.97% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 66.4% 残值，真实年化净滚仓成本仅 1.82% NAV/yr；配合 T+0 尾盘止盈全期权账本净赚 +\$53,539（99 笔 OPRA 交易总赔付比 1.34x）。',
                 ),
                 w(
                   'Full Take-Profit (T+0 Same-Day Close 15:45-16:00 ET, 100% Liquidate): Triggered when (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0. Late 5x Take-Profit: Remaining DTE <= 60D (Base 125D) or <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.',

@@ -1092,7 +1092,7 @@ export function extendV2LiveFromFeed(artifactObj, liveFeed, requestedAsOf) {
         const p1E = Math.min(45, (m0Entry ? 35 : 0) + (m6Entry ? 20 : 0));
         const p2E = Math.min(40, (m2Entry ? 20 : 0) + (m5Entry ? 20 : 0));
         const scE = Math.min(100, p1E + p2E + (m3Entry ? 10 : 0) + (m4Entry ? 35 : 0));
-        return scE >= 65 ? 3 : scE >= 45 ? 2 : scE >= 35 ? 1 : 0;
+        return scE >= 35 ? 1 : 0;
       })(),
       ...bsmMicro,
     });
@@ -1475,23 +1475,22 @@ export function buildLiveCockpit(
   const m4Ent = hasBit(entMask, 16);
   const m3Ent = hasBit(entMask, 32);
 
-  // Plan D exact scoring: min(100, P1 + P2 + 10*M3 + 35*M4_latch_v2) -> M7G_tier_45_65 (1-3 slots x 1.25% NAV)
+  // Route B anti-overfit scoring: min(100, P1 + P2 + 10*M3 + 35*M4_latch_v2) -> M7G_single_1x125 (strictly max 1 slot x 1.25% NAV, ZERO stacking)
   const p1Raw = Math.min(45, (m0Raw ? 35 : 0) + (m6Raw ? 20 : 0));
   const p2Raw = Math.min(40, (m2Raw ? 20 : 0) + (m5Raw ? 20 : 0));
   const p3Raw = Math.min(45, (m4Raw ? 35 : 0) + (m3Raw ? 10 : 0));
   const rawCrisisProb = Math.min(100, p1Raw + p2Raw + p3Raw);
-  const rawTargetSlots = rawCrisisProb >= 65 ? 3 : rawCrisisProb >= 45 ? 2 : rawCrisisProb >= 35 ? 1 : 0;
+  const rawTargetSlots = rawCrisisProb >= 35 ? 1 : 0;
 
   const p1Ent = Math.min(45, (m0Ent ? 35 : 0) + (m6Ent ? 20 : 0));
   const p2Ent = Math.min(40, (m2Ent ? 20 : 0) + (m5Ent ? 20 : 0));
   const p3Ent = Math.min(45, (m4Ent ? 35 : 0) + (m3Ent ? 10 : 0));
   const nonM4EntProb = Math.min(100, p1Ent + p2Ent + (m3Ent ? 10 : 0));
   const entryCrisisProb = Math.min(100, p1Ent + p2Ent + p3Ent);
-  const entrySlotsFromScore =
-    entryCrisisProb >= 65 ? 3 : entryCrisisProb >= 45 ? 2 : entryCrisisProb >= 35 ? 1 : 0;
-  const rowM7Slots = row.m7g_slots != null ? Number(row.m7g_slots) : entrySlotsFromScore;
+  const entrySlotsFromScore = entryCrisisProb >= 35 ? 1 : 0;
+  const rowM7Slots = row.m7g_slots != null ? Math.min(1, Number(row.m7g_slots)) : entrySlotsFromScore;
   const m7VolGateOk = !postTpLock && vr < 1.02 && (m4Ent ? vxn <= 28.0 && vr <= 0.9 : vxn <= 27.0);
-  const actionableSlots = m7VolGateOk ? Math.min(3, Math.max(entrySlotsFromScore, rowM7Slots)) : 0;
+  const actionableSlots = m7VolGateOk ? Math.min(1, Math.max(entrySlotsFromScore, rowM7Slots)) : 0;
   const actionableBudgetPct = r2(actionableSlots * 1.25);
 
   const stressPack = computeLiveStressIndexJS({
@@ -1520,18 +1519,18 @@ export function buildLiveCockpit(
     vr_jump5: vrJ5,
   });
 
-  // Vol-gate status (transparently separates Track A raw alert from Track B vol-gated M7G entry!)
+  // Vol-gate status (transparently separates Track A raw alert from Track B vol-gated single-slot M7G entry!)
   let volGateStatus = 'ENTRY_ALLOWED';
-  let volGateReasonEn = 'Low-to-moderate vol regime (VXN <= 27 & VR < 1.02): M7G ladder slots permitted whenever pillars fire.';
-  let volGateReasonZh = '中低波窗口（VXN <= 27 且 VR < 1.02）：只要三支柱得分达标即可按阶梯开槽（1-3 x 1.25%）。';
+  let volGateReasonEn = 'Low-to-moderate vol regime (VXN <= 27 & VR < 1.02): single-slot crisis shield (max 1 x 1.25% NAV, no stacking) permitted whenever Score >= 35.';
+  let volGateReasonZh = '中低波窗口（VXN <= 27 且 VR < 1.02）：三支柱得分 >= 35 即可开单槽危机盾（严格最多 1 x 1.25% NAV，零叠加）。';
   if (postTpLock) {
     volGateStatus = 'POST_TP_LOCKOUT';
     volGateReasonEn = `Post-TP 5D contango lockout active (${tpLockStreak}/5 consecutive days VIX/VIX3M < 1.00 since ${lastTpDate ?? 'last TP'}). BOTH Base & M7G books locked.`;
     volGateReasonZh = `止盈后 5 日正向期限结构锁仓中（自 ${lastTpDate ?? '上次止盈'} 起连续 VIX/VIX3M < 1.00：${tpLockStreak}/5 天），常态与危机双账本均暂停追买新 Put。`;
   } else if (vr >= 1.02 || vxn > (m4Ent ? 28.0 : 27.0)) {
     volGateStatus = 'HIGH_VOL_NO_CHASE';
-    volGateReasonEn = `High-vol no-chase guard active (VXN ${vxn.toFixed(1)}, VIX/VIX3M ${vr.toFixed(3)}): Track A raw alerts (${rawCrisisProb} / ${rawTargetSlots} slots) reflect live stress, while Track B blocks paying panic IV.`;
-    volGateReasonZh = `高波禁追保护生效（VXN ${vxn.toFixed(1)}，VIX/VIX3M ${vr.toFixed(3)}）：轨道 A 原始预警（${rawCrisisProb} / ${rawTargetSlots} 槽）如实反映实时压力，轨道 B 禁止高波追买昂贵新 Put。`;
+    volGateReasonEn = `High-vol no-chase guard active (VXN ${vxn.toFixed(1)}, VIX/VIX3M ${vr.toFixed(3)}): Track A raw alert (${rawCrisisProb} / ${rawTargetSlots}/1 slot) reflects live stress, while Track B blocks paying panic IV.`;
+    volGateReasonZh = `高波禁追保护生效（VXN ${vxn.toFixed(1)}，VIX/VIX3M ${vr.toFixed(3)}）：轨道 A 原始预警（${rawCrisisProb} / ${rawTargetSlots}/1 槽）如实反映实时压力，轨道 B 禁止高波追买昂贵新 Put。`;
   }
 
   // Sleeve A status (B020 Baseline Floor: 0.20% NAV, VIX <= 20.0 & VIX/VIX3M < 1.02 & not in 5D Lockout)
@@ -1577,47 +1576,47 @@ export function buildLiveCockpit(
       : 'VIX > 20.0 暂停新开 0.20% 常态盾；已有仓位到 <= 75 DTE 时回收残值落袋。';
   }
 
-  // Sleeve B status (M7G_tier_45_65 Graded Ladder: 1-3 Slots x 1.25% NAV = up to 3.75% NAV, UNIFORM -15% OTM!)
+  // Sleeve B status (M7G_single_1x125 Single-Slot Anti-Overfit Shield: Max 1 Slot x 1.25% NAV, ZERO Stacking, UNIFORM -15% OTM!)
   const sleeveBM4Ready = actionableSlots > 0 && m4Ent;
   const sleeveBR1Ready = actionableSlots > 0 && !m4Ent;
   let sleeveBStatus = 'STANDBY';
   let sleeveBTone = 'muted';
-  let sleeveBValEn = '0/3 SLOTS (0.00%)';
-  let sleeveBValZh = '0/3 槽待命 (0.00%)';
+  let sleeveBValEn = '0/1 SLOT (0.00%)';
+  let sleeveBValZh = '0/1 槽待命 (0.00%)';
   let sleeveBDetEn = 'No vol-gated crisis pillar >= 35. Core 1.20x QQQ + Dual-CTA compounds unencumbered.';
   let sleeveBDetZh = '三支柱未达低波开槽阈值（>=35），1.20x 核心仓与双CTA 顺畅复利。';
   if (sleeveBM4Ready) {
     sleeveBStatus = 'OPEN_ROUTE2_M4';
     sleeveBTone = 'lilac';
-    sleeveBValEn = `FIRE M4 · ${actionableSlots}/3 (${actionableBudgetPct.toFixed(2)}%) · 90D -15%`;
-    sleeveBValZh = `触发 M4 · ${actionableSlots}/3 槽 (${actionableBudgetPct.toFixed(2)}%) · 90D -15%`;
-    sleeveBDetEn = `Slow-Bear +8% Latch ON + Dead-Cat Bounce + VXN <= 28 & VR <= 0.90 -> ${actionableSlots} slot(s) x 1.25% NAV in UNIFORM 90D -15% OTM Put (Hard 30D roll).`;
-    sleeveBDetZh = `慢熊 +8% 磁滞锁存开启 + 死猫反抽 + VXN<=28 & VR<=0.90 -> 激活 ${actionableSlots} 槽 x 1.25% NAV，统一买 90D -15% OTM（30D 强制滚仓）。`;
+    sleeveBValEn = `FIRE M4 · ${actionableSlots}/1 (${actionableBudgetPct.toFixed(2)}%) · 90D -15%`;
+    sleeveBValZh = `触发 M4 · ${actionableSlots}/1 槽 (${actionableBudgetPct.toFixed(2)}%) · 90D -15%`;
+    sleeveBDetEn = `Slow-Bear +8% Latch ON + Dead-Cat Bounce + VXN <= 28 & VR <= 0.90 -> max 1 slot (1.25% NAV, no stacking) in UNIFORM 90D -15% OTM Put (Hard 30D roll).`;
+    sleeveBDetZh = `慢熊 +8% 磁滞锁存开启 + 死猫反抽 + VXN<=28 & VR<=0.90 -> 激活单槽 1.25% NAV（零叠加），统一买 90D -15% OTM（30D 强制滚仓）。`;
   } else if (sleeveBR1Ready) {
     sleeveBStatus = latchArmed ? 'OPEN_ROUTE1_90D_SLOWBEAR' : 'OPEN_ROUTE1_125D';
     sleeveBTone = latchArmed ? 'lilac' : 'amber';
-    sleeveBValEn = `FIRE ${actionableSlots}/3 (${actionableBudgetPct.toFixed(2)}%) · ${activeTargetDte}D -15%`;
-    sleeveBValZh = `触发 ${actionableSlots}/3 槽 (${actionableBudgetPct.toFixed(2)}%) · ${activeTargetDte}D -15%`;
+    sleeveBValEn = `FIRE ${actionableSlots}/1 (${actionableBudgetPct.toFixed(2)}%) · ${activeTargetDte}D -15%`;
+    sleeveBValZh = `触发 ${actionableSlots}/1 槽 (${actionableBudgetPct.toFixed(2)}%) · ${activeTargetDte}D -15%`;
     sleeveBDetEn = latchArmed
-      ? `Crisis score ${entryCrisisProb} with Slow-Bear Latch ON -> NEVER open 125D; strictly open ${actionableSlots} slot(s) x 1.25% NAV in 90D -15% OTM Put (Hard 30D salvage/roll).`
-      : `Crisis score ${entryCrisisProb} (>=35: 1s, >=45: 2s, >=65: 3s) in low-vol window -> ${actionableSlots} slot(s) x 1.25% NAV in 125D -15% OTM Put (Hard 75D roll).`;
+      ? `Crisis score ${entryCrisisProb} (>=35) with Slow-Bear Latch ON -> NEVER open 125D; strictly open max 1 slot (1.25% NAV, no stacking) in 90D -15% OTM Put (Hard 30D salvage/roll).`
+      : `Crisis score ${entryCrisisProb} (>=35 binary gate, no stacking) in low-vol window -> max 1 slot (1.25% NAV) in 125D -15% OTM Put (Hard 75D roll).`;
     sleeveBDetZh = latchArmed
-      ? `危机得分 ${entryCrisisProb} 且处于慢熊锁存期 -> 严禁开 125D，强制激活 ${actionableSlots} 槽 x 1.25% NAV 买入 90D -15% OTM（30DTE 强行收回/滚仓）。`
-      : `危机得分 ${entryCrisisProb}（>=35开1槽 / >=45开2槽 / >=65开3槽）且处低波窗口 -> 激活 ${actionableSlots} 槽 x 1.25% NAV，买 125D -15% OTM（75D 强滚）。`;
+      ? `危机得分 ${entryCrisisProb}（>=35）且处于慢熊锁存期 -> 严禁开 125D，强制激活单槽 1.25% NAV（零叠加）买入 90D -15% OTM（30DTE 强行收回/滚仓）。`
+      : `危机得分 ${entryCrisisProb}（>=35 单槽防过拟合门控，零叠加）且处低波窗口 -> 激活单槽 1.25% NAV，买 125D -15% OTM（75D 强滚）。`;
   } else if (postTpLock) {
     sleeveBStatus = 'POST_TP_LOCKOUT';
     sleeveBTone = 'coral';
-    sleeveBValEn = `LOCKED ${tpLockStreak}/5D (RAW ${rawTargetSlots}/3)`;
-    sleeveBValZh = `止盈锁仓 ${tpLockStreak}/5 天（原 ${rawTargetSlots}/3）`;
-    sleeveBDetEn = `Raw alerts ${rawCrisisProb} (${rawTargetSlots}/3 slots) lit, but 5D post-TP contango lockout blocks re-entry until 5D VR < 1.00.`;
-    sleeveBDetZh = `原始结构预警 ${rawCrisisProb}（对应 ${rawTargetSlots}/3 槽）已亮，但处于止盈后 5 日锁仓期，须待连续 5 日 VIX/3M < 1.00 解锁。`;
+    sleeveBValEn = `LOCKED ${tpLockStreak}/5D (RAW ${rawTargetSlots}/1)`;
+    sleeveBValZh = `止盈锁仓 ${tpLockStreak}/5 天（原 ${rawTargetSlots}/1）`;
+    sleeveBDetEn = `Raw alert ${rawCrisisProb} (${rawTargetSlots}/1 slot) lit, but 5D post-TP contango lockout blocks re-entry until 5D VR < 1.00.`;
+    sleeveBDetZh = `原始结构预警 ${rawCrisisProb}（对应 ${rawTargetSlots}/1 槽）已亮，但处于止盈后 5 日锁仓期，须待连续 5 日 VIX/3M < 1.00 解锁。`;
   } else if (rawCrisisProb >= 35 || stressPack.live_stress_index >= 50) {
     sleeveBStatus = 'RAW_ALERT_HIGH_VOL';
     sleeveBTone = 'amber';
-    sleeveBValEn = `RAW ${rawTargetSlots}/3 (${rawCrisisProb}) · NO CHASE`;
-    sleeveBValZh = `预警 ${rawTargetSlots}/3 (${rawCrisisProb}) · 禁追`;
-    sleeveBDetEn = `Live Stress ${stressPack.live_stress_index}/100 & Raw Score ${rawCrisisProb} (${rawTargetSlots}/3 slots) lit, but high IV blocks chasing new puts.`;
-    sleeveBDetZh = `实时压力 ${stressPack.live_stress_index}/100、原始得分 ${rawCrisisProb}（${rawTargetSlots}/3 槽）已亮，高波禁追新单，持仓盯止盈。`;
+    sleeveBValEn = `RAW ${rawTargetSlots}/1 (${rawCrisisProb}) · NO CHASE`;
+    sleeveBValZh = `预警 ${rawTargetSlots}/1 (${rawCrisisProb}) · 禁追`;
+    sleeveBDetEn = `Live Stress ${stressPack.live_stress_index}/100 & Raw Score ${rawCrisisProb} (${rawTargetSlots}/1 slot) lit, but high IV blocks chasing new puts.`;
+    sleeveBDetZh = `实时压力 ${stressPack.live_stress_index}/100、原始得分 ${rawCrisisProb}（${rawTargetSlots}/1 槽）已亮，高波禁追新单，持仓盯止盈。`;
   }
 
   // Exact live target strike: UNIFORM -15% OTM (K = 0.85 * S) for BOTH 125D AND 90D M4!
@@ -1664,9 +1663,9 @@ export function buildLiveCockpit(
   const boxAnnualDragPct = r2(0.2 * boxRatePct);
 
   const rollStats = {
-    gross_turnover_pct_nav_yr: Number(rollEcon?.put_gross_turnover_pct_nav_yr ?? 6.11),
-    roll_salvage_pct: Number(rollEcon?.put_roll_salvage_pct ?? 67.1),
-    true_net_bleed_pct_nav_yr: Number(rollEcon?.put_true_net_bleed_pct_nav_yr ?? 2.04),
+    gross_turnover_pct_nav_yr: Number(rollEcon?.put_gross_turnover_pct_nav_yr ?? 4.97),
+    roll_salvage_pct: Number(rollEcon?.put_roll_salvage_pct ?? 66.4),
+    true_net_bleed_pct_nav_yr: Number(rollEcon?.put_true_net_bleed_pct_nav_yr ?? 1.82),
     put_net_pnl_usd: Number(rollEcon?.put_net_pnl_usd ?? 145277.93),
     put_payoff_mult: Number(rollEcon?.put_payoff_mult ?? 1.71),
   };
@@ -1700,34 +1699,34 @@ export function buildLiveCockpit(
   } else if (sleeveBM4Ready) {
     actionCode = 'OPEN_SLEEVE_B_M4';
     severity = 'action';
-    headlineEn = `M4 +8% LATCH DEAD-CAT FIRED · Buy ${actionableSlots}/3 Slot(s) (${actionableBudgetPct.toFixed(2)}% NAV) 90D -15% OTM QQQ Put`;
-    headlineZh = `M4 +8% 磁滞锁存死猫跳触发 · T+1 买入 ${actionableSlots}/3 槽（${actionableBudgetPct.toFixed(2)}% NAV）90D -15% OTM Put`;
-    summaryEn = `Slow-Bear +8% Latch ARMED + QQQ < 200DMA + EWMAC < 0 + QQQ > EMA20 + VXN ${vxn.toFixed(1)} <= 28 & VR ${vr.toFixed(3)} <= 0.90. UNIFORM -15% OTM ($${strike15Round} strike), Hard 30D roll.`;
-    summaryZh = `慢熊 +8% 磁滞锁存已开，满足破年线反抽 EMA20 且波动率自满（VXN ${vxn.toFixed(1)} <= 28、VR ${vr.toFixed(3)} <= 0.90）。统一买 90D -15% OTM（$${strike15Round} 行权价），30D 强制滚仓。`;
+    headlineEn = `M4 +8% LATCH DEAD-CAT FIRED · Buy ${actionableSlots}/1 Slot (${actionableBudgetPct.toFixed(2)}% NAV) 90D -15% OTM QQQ Put`;
+    headlineZh = `M4 +8% 磁滞锁存死猫跳触发 · T+1 买入 ${actionableSlots}/1 槽（${actionableBudgetPct.toFixed(2)}% NAV）90D -15% OTM Put`;
+    summaryEn = `Slow-Bear +8% Latch ARMED + QQQ < 200DMA + EWMAC < 0 + QQQ > EMA20 + VXN ${vxn.toFixed(1)} <= 28 & VR ${vr.toFixed(3)} <= 0.90. Single-slot 1.25% NAV (no stacking), UNIFORM -15% OTM ($${strike15Round} strike), Hard 30D roll.`;
+    summaryZh = `慢熊 +8% 磁滞锁存已开，满足破年线反抽 EMA20 且波动率自满（VXN ${vxn.toFixed(1)} <= 28、VR ${vr.toFixed(3)} <= 0.90）。单槽 1.25% NAV（零叠加），统一买 90D -15% OTM（$${strike15Round} 行权价），30D 强制滚仓。`;
   } else if (sleeveBR1Ready) {
     actionCode = 'OPEN_SLEEVE_B_ROUTE1';
     severity = 'action';
     headlineEn = latchArmed
-      ? `M7G GRADED LADDER (${entryCrisisProb} -> ${actionableSlots}/3 Slots · Slow-Bear Latch) · Buy ${actionableBudgetPct.toFixed(2)}% NAV 90D -15% OTM Put`
-      : `M7G GRADED LADDER FIRED (${entryCrisisProb} -> ${actionableSlots}/3 Slots) · Buy ${actionableBudgetPct.toFixed(2)}% NAV 125D -15% OTM Put`;
+      ? `M7G SINGLE-SLOT SHIELD (${entryCrisisProb} -> ${actionableSlots}/1 Slot · Slow-Bear Latch) · Buy ${actionableBudgetPct.toFixed(2)}% NAV 90D -15% OTM Put`
+      : `M7G SINGLE-SLOT SHIELD FIRED (${entryCrisisProb} -> ${actionableSlots}/1 Slot) · Buy ${actionableBudgetPct.toFixed(2)}% NAV 125D -15% OTM Put`;
     headlineZh = latchArmed
-      ? `M7G 阶梯危机盾（得分 ${entryCrisisProb} -> ${actionableSlots}/3 槽 · 慢熊锁存）· 强制买 ${actionableBudgetPct.toFixed(2)}% NAV 90D -15% OTM Put`
-      : `M7G 阶梯危机盾触发（得分 ${entryCrisisProb} -> ${actionableSlots}/3 槽）· T+1 买入 ${actionableBudgetPct.toFixed(2)}% NAV 125D -15% OTM Put`;
+      ? `M7G 单槽危机盾（得分 ${entryCrisisProb} -> ${actionableSlots}/1 槽 · 慢熊锁存）· 强制买 ${actionableBudgetPct.toFixed(2)}% NAV 90D -15% OTM Put`
+      : `M7G 单槽危机盾触发（得分 ${entryCrisisProb} -> ${actionableSlots}/1 槽）· T+1 买入 ${actionableBudgetPct.toFixed(2)}% NAV 125D -15% OTM Put`;
     summaryEn = latchArmed
-      ? `Slow-Bear Latch ON: NEVER open 125D. Open/scale up to ${actionableSlots} x 1.25% NAV in 90D -15% OTM ($${strike15Round} strike) and hold to Hard 30D salvage/roll.`
-      : `Low-vol structural warning lit (Score ${entryCrisisProb}: >=35 1s, >=45 2s, >=65 3s). Open/scale up to ${actionableSlots} x 1.25% NAV in 125D -15% OTM ($${strike15Round} strike) with Hard 75D roll (recovers ${rollStats.roll_salvage_pct}% salvage).`;
+      ? `Slow-Bear Latch ON: NEVER open 125D. Maintain max 1 slot (${actionableBudgetPct.toFixed(2)}% NAV, no stacking) in 90D -15% OTM ($${strike15Round} strike) and hold to Hard 30D salvage/roll.`
+      : `Low-vol structural warning lit (Score ${entryCrisisProb} >= 35 single-slot gate, zero stacking). Maintain max 1 slot (${actionableBudgetPct.toFixed(2)}% NAV) in 125D -15% OTM ($${strike15Round} strike) with Hard 75D roll (recovers ${rollStats.roll_salvage_pct}% salvage).`;
     summaryZh = latchArmed
-      ? `慢熊锁存期严禁开 125D：建仓/加码至 ${actionableSlots} x 1.25% NAV 的 90D -15% OTM（$${strike15Round}），并强行拿到 30DTE 收回残值/滚仓。`
-      : `低波结构预警达标（得分 ${entryCrisisProb}：>=35 开1槽、>=45 开2槽、>=65 开3槽）。建仓/加码至 ${actionableSlots} x 1.25% NAV 的 125D -15% OTM（$${strike15Round}），75D 强制早滚回收 ${rollStats.roll_salvage_pct}% 残值。`;
+      ? `慢熊锁存期严禁开 125D：严格最多持 1 槽（${actionableBudgetPct.toFixed(2)}% NAV，零叠加）买入 90D -15% OTM（$${strike15Round}），并强行拿到 30DTE 收回残值/滚仓。`
+      : `低波结构预警达标（得分 ${entryCrisisProb} >= 35 单槽防过拟合门控，严禁叠加）。最多持 1 槽（${actionableBudgetPct.toFixed(2)}% NAV）买入 125D -15% OTM（$${strike15Round}），75D 强制早滚回收 ${rollStats.roll_salvage_pct}% 残值。`;
   } else if (stressPack.live_stress_index >= 50 || rawCrisisProb >= 35 || postTpLock) {
     actionCode = 'HOLD_HIGH_VOL_WATCH_TP';
     severity = stressPack.live_stress_index >= 75 ? 'crisis' : 'elevated';
     headlineEn = postTpLock
       ? `ACTIVE STRESS (${stressPack.live_stress_index}/100) · 5D Post-TP Lockout (${tpLockStreak}/5D) · Natural Drift ${liveLev.toFixed(2)}x (No Forced Sell)`
-      : `HIGH-VOL STRESS (${stressPack.live_stress_index}/100) · Raw ${rawCrisisProb} (${rawTargetSlots}/3 Slots) · No IV Chasing, Watch Right-Tail TP`;
+      : `HIGH-VOL STRESS (${stressPack.live_stress_index}/100) · Raw ${rawCrisisProb} (${rawTargetSlots}/1 Slot) · No IV Chasing, Watch Right-Tail TP`;
     headlineZh = postTpLock
       ? `高压危机态（压力 ${stressPack.live_stress_index}/100）· 止盈后 5D 锁仓（${tpLockStreak}/5 天）· 允许自然漂移 ${liveLev.toFixed(2)}x 绝不底部砍仓`
-      : `高压警戒态（压力 ${stressPack.live_stress_index}/100）· 原始预警 ${rawCrisisProb}（${rawTargetSlots}/3 槽）· 高波禁追，盯紧右尾止盈`;
+      : `高压警戒态（压力 ${stressPack.live_stress_index}/100）· 原始预警 ${rawCrisisProb}（${rawTargetSlots}/1 槽）· 高波禁追，盯紧右尾止盈`;
     summaryEn = `QQQ ${fmtSigned(ddAthPct, 2)}% from ATH, VIX ${vix.toFixed(2)}, VXN ${vxn.toFixed(2)}, VIX/VIX3M ${vr.toFixed(3)}. Natural leverage ${liveLev.toFixed(2)}x (PM cushion ${pmCrashLivePct}%). ${c2mActive ? `CONT_2M timer running: ${c2mDays}/60d.` : `Watch Full TP (VR>=1.10 & Near-ITM <=$${nearItmThresholdSpot.toFixed(0)} OR VIX>=45).`}`;
     summaryZh = `QQQ 距前高 ${fmtSigned(ddAthPct, 2)}%，VIX ${vix.toFixed(2)}，VXN ${vxn.toFixed(2)}，VIX/VIX3M ${vr.toFixed(3)}。当前杠杆 ${liveLev.toFixed(2)}x（IBKR PM 强平垫 ${pmCrashLivePct}%）。${c2mActive ? `双CTA CONT_2M 计时运行中：连续 ${c2mDays}/60 天。` : `盯防右尾止盈（VR>=1.10 且近实值 <=$${nearItmThresholdSpot.toFixed(0)} 或 VIX>=45）。`}`;
   } else if (sleeveAStatus === 'OPEN_READY') {
@@ -2019,8 +2018,8 @@ export function buildLiveCockpit(
       id: 'sleeve_b',
       status_code: sleeveBStatus,
       tone: sleeveBTone,
-      label_en: 'M7G Ladder (1-3 x 1.25%)',
-      label_zh: 'M7G 阶梯盾 (1-3x1.25%)',
+      label_en: 'M7G Crisis Shield (Max 1 x 1.25%)',
+      label_zh: 'M7G 单槽危机盾 (最多 1x1.25%)',
       value_en: sleeveBValEn,
       value_zh: sleeveBValZh,
       detail_en: sleeveBDetEn,
@@ -2114,8 +2113,8 @@ export function buildLiveCockpit(
           budget_sleeve_a_pct: 0.2,
           budget_sleeve_b_pct: 1.25,
           budget_sleeve_b_slot_pct: 1.25,
-          max_slots: 3,
-          max_budget_sleeve_b_pct: 3.75,
+          max_slots: 1,
+          max_budget_sleeve_b_pct: 1.25,
         },
         route2_m4_90d_15otm: {
           target_dte: 90,
@@ -2239,14 +2238,15 @@ export function buildLiveCockpit(
       vol_gate_reason_en: volGateReasonEn,
       vol_gate_reason_zh: volGateReasonZh,
       m7g_ladder_and_bleed: {
-        tier_ladder: 'M7G_tier_45_65',
+        tier_ladder: 'M7G_single_1x125',
         budget_per_slot_pct: 1.25,
-        max_slots: 3,
-        max_budget_pct: 3.75,
+        max_slots: 1,
+        max_budget_pct: 1.25,
+        no_stacking: true,
         raw_target_slots: rawTargetSlots,
         actionable_slots: actionableSlots,
         actionable_budget_pct: actionableBudgetPct,
-        thresholds: { slot1: 35, slot2: 45, slot3: 65 },
+        thresholds: { slot1: 35 },
         uniform_otm_pct: -15,
         ...rollStats,
       },

@@ -11,20 +11,19 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
      - Baseline Floor (Book B, 0.20% NAV): Entry when VIX <= 20.0 AND VIX/VIX3M < 1.02 AND not in 5D Lockout.
        Normal contract: 125 DTE (95-160D), -15% OTM (K = 0.85 * S), Hard 75D roll/salvage.
        Slow-Bear Latch override: NEVER open 125D during +8% Slow-Bear Latch — strictly open 90D -15% OTM and hold to Hard 30D salvage/roll.
-     - Crisis Graded Ladder (Book M, `M7G_tier_45_65`, 1-3 Slots x 1.25% NAV = up to 3.75% NAV):
+     - Crisis Single-Slot Shield (Book M, `M7G_single_1x125`, Strictly Max 1 Slot x 1.25% NAV, ZERO Stacking):
        * Score = min(100, pillar1_top + pillar2_shock + (10 if M3 else 0) + (35 if M4_latch_v2 else 0)).
-       * Tier mapping: Crisis Score >= 35 -> 1 slot (1.25%), >= 45 -> 2 slots (2.50%), >= 65 -> 3 slots (3.75%).
+       * Binary anti-overfitting gate: Crisis Score >= 35 -> max 1 slot (1.25% NAV); ZERO multi-slot stacking, ZERO 45/65 score tiers.
        * Entry Vol Gate: VXN <= 27.0 AND VIX/VIX3M < 1.02 AND not in 5D Lockout.
-       * Cooldown: >= 30 cal days (slots 1->2), >= 21 cal days (slot 3).
        * Contract Routing (UNIFORM -15% OTM):
          - Standard Pillars (P1/P2/M3) -> 125D -> Hard 75D roll (-15% OTM) outside Slow-Bear Latch; 90D -> Hard 30D roll during Slow-Bear Latch.
          - User's +8% Slow-Bear Hysteresis Latch (`M4_latch_v2`):
            ARM (ON) when QQQ < 200DMA & DD_252 <= -10.0% & Corr60(DualCTA, QQQ) < 0 & DualCTA_since_252hi >= +8.0%.
            RESET (OFF) when QQQ > 200DMA for 10 consecutive trading days.
            M4 Trigger: Latch ON & QQQ < 200DMA & 3-Speed EWMAC < 0 & QQQ > EMA20 & VXN <= 28.0 & VIX/VIX3M <= 0.90
-           -> 90D -> Hard 30D roll, UNIFORM -15% OTM (K = 0.85 * S) at 1.25% NAV per slot!
-     - Hard 75D / 30D Roll recovers approx 67% weighted salvage on non-TP rolls, keeping TRUE Net Roll Bleed
-       at only approx 2.04% NAV/yr (vs approx 6.11% NAV/yr gross premium turnover).
+           -> 90D -> Hard 30D roll, UNIFORM -15% OTM (K = 0.85 * S) at 1.25% NAV (max 1 slot online)!
+     - Hard 75D / 30D Roll recovers approx 66.4% weighted salvage on non-TP rolls, keeping TRUE Net Roll Bleed
+       at only approx 1.82% NAV/yr (vs approx 4.97% NAV/yr gross premium turnover).
   3. Right-Tail Take-Profit (`tp_near_itm_late5x`, T+0 Same-Day Close 15:45-16:00 ET) + 5D Post-TP Contango Lockout:
      - Full TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 * Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate at T+0 Close.
      - Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.
@@ -38,8 +37,8 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
 
 Windows Verified on Real MIT OPRA Quotes (6,382,288 real 16:00 ET QQQ put quotes across 2,749 OPRA days)
 + OPRA-Residual-Calibrated Z-Surface BSM Extension through 2026-11-25:
-  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 23.44% CAGR / -23.07% MDD / 1.016 Calmar ($1,003,877)
-  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 25.02% CAGR / -23.07% MDD / 1.085 Calmar ($307,654)
+  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 21.37% CAGR / -23.07% MDD / 0.926 Calmar ($833,777)
+  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 21.18% CAGR / -23.07% MDD / 0.918 Calmar ($262,883)
   - Extended continuously through 2026-11-25 via OPRA-residual-calibrated Z-surface BSM + half-spread model.
 """
 from __future__ import annotations
@@ -327,9 +326,9 @@ def pearson_corr(xs: list[float], ys: list[float]) -> float:
 
 def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any]:
     re = roll_econ or {
-        "gross_turnover_pct_nav_yr": 6.11,
-        "roll_salvage_pct": 67.1,
-        "true_net_bleed_pct_nav_yr": 2.04,
+        "gross_turnover_pct_nav_yr": 4.97,
+        "roll_salvage_pct": 66.4,
+        "true_net_bleed_pct_nav_yr": 1.82,
     }
     gt = re["gross_turnover_pct_nav_yr"]
     sv = re["roll_salvage_pct"]
@@ -337,7 +336,7 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
     return {
         "code": STRATEGY_CODE,
         "put_engine_code": PUT_ENGINE_CODE,
-        "tier_ladder": "M7G_tier_45_65",
+        "tier_ladder": "M7G_single_1x125",
         "m4_mode": "M4_latch_v2_90d_m15",
         "tp_mode": "tp_near_itm_late5x",
         "cta_rotation_mode": "CONT_2M_5tranche_365d_LTCG",
@@ -375,15 +374,14 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
         },
         "sleeve_b": {
             "code": "M125",
-            "tier_ladder": "M7G_tier_45_65",
+            "tier_ladder": "M7G_single_1x125",
             "budget_per_slot_pct_nav": 1.25,
-            "max_slots": 3,
-            "max_budget_pct_nav": 3.75,
-            "tier_thresholds": {"slot1": 35, "slot2": 45, "slot3": 65},
+            "max_slots": 1,
+            "max_budget_pct_nav": 1.25,
+            "no_stacking": True,
+            "tier_thresholds": {"slot1": 35},
             "vxn_max": 27.0,
             "vr_max": 1.02,
-            "cooldown_days_1_to_2": 30,
-            "cooldown_days_slot_3": 21,
             "lockout_contango_days": 5,
             "uniform_otm_pct": -15,
             "route1": {
@@ -393,8 +391,8 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
                 "slow_bear_target_dte": 90,
                 "slow_bear_roll_dte": 30,
                 "otm_pct": -15,
-                "rule_en": "Standard Pillars (P1/P2/M3): Score = min(100, P1 + P2 + 10*M3 + 35*M4_latch). >= 35 -> 1 slot (1.25%), >= 45 -> 2 slots (2.50%), >= 65 -> 3 slots (3.75% NAV) in 125D -> Hard 75D roll (-15% OTM) outside Slow-Bear Latch; during +8% Slow-Bear Latch, ALL new puts strictly route to 90D -> Hard 30D roll.",
-                "rule_zh": "标准危机三支柱（P1/P2/M3）：得分 = min(100, P1 + P2 + 10*M3 + 35*M4锁存)；>= 35 开 1 槽（1.25%）、>= 45 开 2 槽（2.50%）、>= 65 开满 3 槽（3.75% NAV）；门控 VXN <= 27.0 且 VIX/3M < 1.02；常态买 125D -> 75D 强滚，慢熊锁存期内一律切换为 90D -> 30D 强行收回（严禁开 125D）。",
+                "rule_en": "Standard Pillars (P1/P2/M3): Score = min(100, P1 + P2 + 10*M3 + 35*M4_latch). Anti-overfit single-slot gate: Score >= 35 -> max 1 slot (1.25% NAV, ZERO multi-slot stacking, ZERO 45/65 tiers). Normal regime: 125D -> Hard 75D roll (-15% OTM); during +8% Slow-Bear Latch, ALL new puts strictly route to 90D -> Hard 30D roll.",
+                "rule_zh": "标准危机三支柱（P1/P2/M3）：得分 = min(100, P1 + P2 + 10*M3 + 35*M4锁存)；单槽防过拟合铁律：>= 35 开满且最多仅持 1 槽（1.25% NAV，严禁多槽叠加，取消 45/65 分档）；门控 VXN <= 27.0 且 VIX/3M < 1.02；常态买 125D -> 75D 强滚，慢熊锁存期内一律切换为 90D -> 30D 强行收回（严禁开 125D）。",
             },
             "route2_m4": {
                 "mode": "M4_latch_v2_90d_m15",
@@ -646,7 +644,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
     # Build extended sim_rows through latest date in etf_df / existing_pit_rows (2026-11-25)
     # Use Plan D exact M4_latch_v2 (from verified HEAD pit_daily_index ent_mask & 16) and
     # Score = min(100, pillar1_top + pillar2_shock + (10 if M3 else 0) + (35 if M4_latch_v2 else 0))
-    # -> M7G_tier_45_65 (>=35: 1 slot, >=45: 2 slots, >=65: 3 slots)!
+    # -> M7G_single_1x125 (Route B anti-overfit: strictly binary >=35 -> max 1 slot x 1.25% NAV, ZERO stacking)!
     def _plan_d_slots_and_m4(ds: str, pr: dict[str, Any] | None) -> tuple[int, bool]:
         m4_v2 = bool(int(pr["ent_mask"]) & 16) if pr is not None else False
         if ds in sig_df.index:
@@ -662,7 +660,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
         else:
             p1_v, p2_v, m3_v = 0.0, 0.0, 0
         sc = min(100.0, p1_v + p2_v + (10.0 if m3_v else 0.0) + (35.0 if m4_v2 else 0.0))
-        sl = 3 if sc >= 65.0 else (2 if sc >= 45.0 else (1 if sc >= 35.0 else 0))
+        sl = 1 if sc >= 35.0 else 0
         return sl, m4_v2
 
     ext_rows: list[dict[str, Any]] = [dict(r) for r in all_rows]
@@ -1037,7 +1035,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                     sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
                     ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc)
                     if tr["exit_reason"].startswith("roll_"):
-                        prev_cap = min(3, int(m7g_w[i - 1]))
+                        prev_cap = min(1, int(m7g_w[i - 1]))
                         prev_aff = (float(sim_rows_w[i - 1]["vxn"]) <= 27.0 and float(sim_rows_w[i - 1]["vix_ratio"]) < 1.02)
                         if prev_cap > len(still_m7) + len(m7_roll_reps) and prev_aff and not m7_locked_prev_eod:
                             m7_roll_reps.append((ex_usd, prev_cap, bool(m4_w[i - 1])))
@@ -1281,14 +1279,11 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
             m7_locked_prev_eod = post_tp_lockout
             base_locked_prev_eod = post_tp_lockout
 
-            # 6A. M7G Graded Entry Signal -> T+1 Close
-            cap_slots = min(3, int(m7g_w[i]))
+            # 6A. M7G Single-Slot Entry Signal (strictly max 1 slot x 1.25% NAV, ZERO stacking) -> T+1 Close
+            cap_slots = min(1, int(m7g_w[i]))
             eff_m7 = [t for t in m7_active if not t["pending_exit"]]
             if cap_slots > len(eff_m7) and vxn_cl <= 27.0 and vix_r < 1.02 and (not post_tp_lockout):
-                req_gap = 21 if cap_slots == 3 else 30
-                last_dt = max((t["entry_dt"] for t in eff_m7), default=None)
-                if last_dt is None or (dt_objs[i] - last_dt).days >= req_gap:
-                    pending_m7_sig = {"cap_slots": cap_slots, "is_cta": bool(m4_w[i])}
+                pending_m7_sig = {"cap_slots": 1, "is_cta": bool(m4_w[i])}
 
             # 6B. Base Floor Entry Signal -> T+1 Close
             if gate_ok_today and (not post_tp_lockout):
