@@ -54,36 +54,49 @@ def test_v3_plan_d_artifact_benchmarks_and_strict_hygiene():
     assert w11["opra_cutoff_date"] == "2025-12-15"
     assert w11["end_date"] == "2026-11-25"
     assert w11["sim_extension_days"] == 238
-    # Exact verified Plan D Real MIT OPRA segment (2015-01-02 -> 2025-12-15, strict pre-filtered roll slot cap + Slow-Bear 90D->30D)
-    assert w11["kpi_opra_verified_primary"]["end_nav"] == 932908.42
-    assert w11["kpi_opra_verified_primary"]["cagr_pct"] == 22.62
-    assert w11["kpi_opra_verified_primary"]["max_dd_pct"] == -24.31
-    assert w11["kpi_opra_verified_primary"]["calmar"] == 0.93
+    # Exact verified Plan D Real MIT OPRA segment (2015-01-02 -> 2025-12-15, strict roll slot cap + Slow-Bear 90D->30D + T+0 Close TP)
+    assert doc["ruleset"]["take_profit"]["exec_timing"] == "t0_close_1545_1600_et"
+    assert doc["ruleset"]["take_profit"]["reinvest_mode"] == "t0_close_lump_sum_100pct_qqq"
+    assert w11["kpi_opra_verified_primary"]["end_nav"] == 1003877.14
+    assert w11["kpi_opra_verified_primary"]["cagr_pct"] == 23.44
+    assert w11["kpi_opra_verified_primary"]["max_dd_pct"] == -23.07
+    assert w11["kpi_opra_verified_primary"]["calmar"] == 1.016
     assert w11["kpi_opra_verified_primary"]["put_gross_turnover_pct_nav_yr"] == 6.11
     assert w11["kpi_opra_verified_primary"]["put_roll_salvage_pct"] == 67.1
     assert w11["kpi_opra_verified_primary"]["put_true_net_bleed_pct_nav_yr"] == 2.04
     # Full continuous window through 2026-11-25 (real spot + OPRA-residual-calibrated BSM extension)
-    assert w11["kpi_primary"]["end_nav"] == 994680.76
-    assert w11["kpi_primary"]["cagr_pct"] == 21.3
-    assert w11["kpi_primary"]["max_dd_pct"] == -24.31
-    assert w11["kpi_primary"]["calmar"] == 0.876
-    assert w11["kpi_primary"]["peak_gross_leverage"] == 1.2582
+    assert w11["kpi_primary"]["end_nav"] == 1072267.87
+    assert w11["kpi_primary"]["cagr_pct"] == 22.07
+    assert w11["kpi_primary"]["max_dd_pct"] == -23.07
+    assert w11["kpi_primary"]["calmar"] == 0.957
+    assert w11["kpi_primary"]["peak_gross_leverage"] == 1.2591
     assert w11["kpi_primary"]["put_trades_m4"] == 3
     assert w11["kpi_primary"]["cta_rotation_count"] == 10
     assert len(w11["crisis_comparison"]) == 9
     assert len(w11["latch_episodes"]) == 1
 
-    # Regression guard 1: Roll loop-order slot-cap bug
+    # Regression guard 1: Roll loop-order slot-cap bug + T+0 Close Take-Profit timing
     # On 2025-01-07 (prev_cap=1 while T#104 remained open), no excess crisis roll may open,
-    # and 2025-04-07 must harvest 3 legitimate puts (2 crisis + 1 base) rather than 4.
+    # and 2025-04-04 (T+0 Close of Tariff Shock VIX=45.3 panic) must harvest 3 legitimate puts (2 crisis + 1 base).
     pl11 = w11["put_ledger"]
     if isinstance(pl11, dict) and "_cols" in pl11:
         pl11 = [dict(zip(pl11["_cols"], r)) for r in pl11["_rows"]]
     assert not any(
         p["entry_date"] == "2025-01-07" and p["sleeve"] != "base" for p in pl11
     ), "Roll loop-order bug regression: excess crisis roll opened on 2025-01-07 while cap=1"
-    tp_0407 = [p for p in pl11 if p["exit_date"] == "2025-04-07" and "tp_" in p["exit_reason"]]
-    assert len(tp_0407) == 3, f"Expected 3 legitimate TP puts on 2025-04-07, got {len(tp_0407)}"
+    tp_0404 = [p for p in pl11 if p["exit_date"] == "2025-04-04" and "tp_" in p["exit_reason"]]
+    assert len(tp_0404) == 3, f"Expected 3 legitimate T+0 TP puts on 2025-04-04, got {len(tp_0404)}"
+    # Regression guard 3: T+0 Close Take-Profit executes on crash trigger days (no 24h T+1 bounce delay)
+    tp_dates = sorted({p["exit_date"] for p in pl11 if "tp_" in p["exit_reason"]})
+    assert tp_dates == [
+        "2015-08-24",
+        "2018-12-20",
+        "2020-03-09",
+        "2022-05-18",
+        "2024-08-05",
+        "2025-04-04",
+        "2026-11-05",
+    ], f"Unexpected T+0 TP dates: {tp_dates}"
 
     # Regression guard 2: Slow-Bear Latch 90D->30D invariant (ZERO 125D opens & ZERO 75D exits!)
     # Every Put opened during any Slow-Bear Latch window (2022-03-04 .. 2023-02-13, BOTH Base & Crisis)
@@ -109,12 +122,12 @@ def test_v3_plan_d_artifact_benchmarks_and_strict_hygiene():
     assert w5["zero_splice"] is True
     assert w5["end_date"] == "2026-11-25"
     # Exact verified Plan D 5Y Zero-Splice Real MIT OPRA segment (2020-12-03 -> 2025-12-15)
-    assert w5["kpi_opra_verified_primary"]["end_nav"] == 297924.92
-    assert w5["kpi_opra_verified_primary"]["cagr_pct"] == 24.23
-    assert w5["kpi_opra_verified_primary"]["max_dd_pct"] == -23.11
-    assert w5["kpi_opra_verified_primary"]["calmar"] == 1.048
-    assert w5["kpi_primary"]["end_nav"] == 317651.96
-    assert w5["kpi_primary"]["cagr_pct"] == 21.33
-    assert w5["kpi_primary"]["max_dd_pct"] == -23.11
-    assert w5["kpi_primary"]["calmar"] == 0.923
-    assert w5["kpi_primary"]["peak_gross_leverage"] == 1.2475
+    assert w5["kpi_opra_verified_primary"]["end_nav"] == 307653.53
+    assert w5["kpi_opra_verified_primary"]["cagr_pct"] == 25.02
+    assert w5["kpi_opra_verified_primary"]["max_dd_pct"] == -23.07
+    assert w5["kpi_opra_verified_primary"]["calmar"] == 1.085
+    assert w5["kpi_primary"]["end_nav"] == 328612.92
+    assert w5["kpi_primary"]["cagr_pct"] == 22.03
+    assert w5["kpi_primary"]["max_dd_pct"] == -23.07
+    assert w5["kpi_primary"]["calmar"] == 0.955
+    assert w5["kpi_primary"]["peak_gross_leverage"] == 1.2471

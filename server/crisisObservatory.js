@@ -1667,8 +1667,8 @@ export function buildLiveCockpit(
     gross_turnover_pct_nav_yr: Number(rollEcon?.put_gross_turnover_pct_nav_yr ?? 6.11),
     roll_salvage_pct: Number(rollEcon?.put_roll_salvage_pct ?? 67.1),
     true_net_bleed_pct_nav_yr: Number(rollEcon?.put_true_net_bleed_pct_nav_yr ?? 2.04),
-    put_net_pnl_usd: Number(rollEcon?.put_net_pnl_usd ?? 113321.13),
-    put_payoff_mult: Number(rollEcon?.put_payoff_mult ?? 1.57),
+    put_net_pnl_usd: Number(rollEcon?.put_net_pnl_usd ?? 145277.93),
+    put_payoff_mult: Number(rollEcon?.put_payoff_mult ?? 1.71),
   };
 
   // Master Command Center Action Directive (Plan D Double-Champion)
@@ -1683,13 +1683,13 @@ export function buildLiveCockpit(
     actionCode = 'TRIGGER_FULL_TP';
     severity = 'action';
     headlineEn = tpVixPanicOk
-      ? `RIGHT-TAIL FULL TP ARMED · VIX Panic (${vix.toFixed(1)} >= 45.0) -> Liquidate 100% Active Puts`
-      : `RIGHT-TAIL FULL TP ARMED · Inverted (${vr.toFixed(3)} >= 1.10) & Near-ITM (QQQ <= $${nearItmThresholdSpot.toFixed(1)}) -> Liquidate 100%`;
+      ? `RIGHT-TAIL FULL TP ARMED · VIX Panic (${vix.toFixed(1)} >= 45.0) -> T+0 Close 100% Liquidate Active Puts`
+      : `RIGHT-TAIL FULL TP ARMED · Inverted (${vr.toFixed(3)} >= 1.10) & Near-ITM (QQQ <= $${nearItmThresholdSpot.toFixed(1)}) -> T+0 Close 100% Liquidate`;
     headlineZh = tpVixPanicOk
-      ? `右尾全额止盈触发 · VIX 恐慌爆表（${vix.toFixed(1)} >= 45.0）-> T+1 100% 清仓活跃 Put`
-      : `右尾全额止盈触发 · 期限倒挂（${vr.toFixed(3)} >= 1.10）且近实值（QQQ <= $${nearItmThresholdSpot.toFixed(1)}）-> T+1 100% 清仓`;
-    summaryEn = 'Liquidate 100% of active Base & M7G puts at T+1 Close, reinvest proceeds 100% lump-sum into QQQ at T+1, and lock BOTH books for 5 consecutive contango days (VIX/VIX3M < 1.00).';
-    summaryZh = 'T+1 收盘 100% 清仓全部活跃 Put，所得收益 T+1 一次性 100% 全额回买 QQQ（绝不分批踏空），并对常态/危机双账本开启止盈后 5 日正向期限结构锁仓。';
+      ? `右尾全额止盈触发 · VIX 恐慌爆表（${vix.toFixed(1)} >= 45.0）-> T+0 当日尾盘 100% 清仓活跃 Put`
+      : `右尾全额止盈触发 · 期限倒挂（${vr.toFixed(3)} >= 1.10）且近实值（QQQ <= $${nearItmThresholdSpot.toFixed(1)}）-> T+0 当日尾盘 100% 清仓`;
+    summaryEn = 'Liquidate 100% of active Base & M7G puts at T+0 Close (15:45-16:00 ET IBKR Limit — do NOT wait for T+1 bounce), reinvest proceeds 100% lump-sum into QQQ at T+0 Close, and lock BOTH books for 5 consecutive contango days (VIX/VIX3M < 1.00).';
+    summaryZh = 'T+0 当日尾盘（美东 15:45-16:00 IBKR 限价单，绝不等次日反抽）100% 清仓全部活跃 Put，所得收益当日尾盘一次性 100% 全额回买 QQQ，并对常态/危机双账本开启止盈后 5 日正向期限结构锁仓。';
   } else if (c2mConfirmed && (dbAthPct > 0 || kmAthPct > 0)) {
     actionCode = 'TRIGGER_CTA_ROTATION';
     severity = 'action';
@@ -2274,8 +2274,8 @@ export function buildLiveCockpit(
       v2_split_tp_engine: v2SplitTpEngine,
       tier1_partial: {
         mode: 'late_5x_full_tp',
-        rule_en: 'Slow-Bear Late 5x Safeguard: Remaining DTE <= 60D (Base) / <= 45D (Crisis) AND Option ROI >= 5.0x -> 100% liquidate at T+0/T+1 Close (preserves 2022 -24.7% MDD).',
-        rule_zh: '慢熊晚段 5x 兜底止盈：剩余到期 <= 60D（常态盾）/ <= 45D（危机盾）且期权回报 >= 5.0x -> 100% 清仓（守住 2022 慢熊 -24.7% 回撤）。',
+        rule_en: 'Slow-Bear Late 5x Safeguard: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND Option ROI >= 5.0x -> 100% liquidate at T+0 Close 15:45-16:00 ET (preserves 2022 -23.1% MDD).',
+        rule_zh: '慢熊晚段 5x 兜底止盈：剩余到期 <= 60D（常态125D）/ <= 45D（危机或慢熊90D）且期权回报 >= 5.0x -> T+0 尾盘 100% 清仓（守住 2022 慢熊 -23.1% 回撤）。',
         dte_limit_base: 60,
         dte_limit_crisis: 45,
         roi_mult_target: 5.0,

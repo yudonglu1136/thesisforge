@@ -6714,8 +6714,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             const SizedBox(height: 12),
             Text(
               w(
-                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 22.62% CAGR / -24.31% MDD / 0.930 Calmar), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 24.23% CAGR / -23.11% MDD / 1.048 Calmar), and extended through 2026-11-25 (\$994,681 / 21.30% CAGR).',
-                '全站唯一锁定实盘规则集：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 22.62% 年化 / -24.31% 最大回撤 / 0.930 Calmar；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）24.23% 年化 / -23.11% 最大回撤 / 1.048 Calmar；平滑延伸至 2026-11-25 净值达 \$994,681（21.30% 年化）。',
+                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 23.44% CAGR / -23.07% MDD / 1.016 Calmar, \$1,003,877), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 25.02% CAGR / -23.07% MDD / 1.085 Calmar), and extended through 2026-11-25 (\$1,072,268 / 22.07% CAGR).',
+                '全站唯一锁定实盘规则集：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 23.44% 年化 / -23.07% 最大回撤 / 1.016 Calmar（终值 \$1,003,877）；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）25.02% 年化 / -23.07% 最大回撤 / 1.085 Calmar；平滑延伸至 2026-11-25 净值达 \$1,072,268（22.07% 年化）。',
               ),
               style: const TextStyle(
                 color: _fgMuted,
@@ -6802,16 +6802,16 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               ),
               bullets: [
                 w(
-                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 6.11% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 67.1% salvage on non-TP rolls so True Net Roll Bleed is ONLY 2.04% NAV/yr — while net put PnL is +\$113,321 (1.57x payout ratio across 109 trades).',
-                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 6.11% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 67.1% 残值，真实年化净滚仓成本仅 2.04% NAV/yr；全期权账本净赚 +\$113,321（109 笔总赔付比 1.57x）。',
+                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 6.11% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 67.1% salvage on non-TP rolls so True Net Roll Bleed is ONLY 2.04% NAV/yr — while net put PnL with T+0 Close TP is +\$145,278 (1.71x payout ratio across 109 trades).',
+                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 6.11% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 67.1% 残值，真实年化净滚仓成本仅 2.04% NAV/yr；配合 T+0 尾盘止盈全期权账本净赚 +\$145,278（109 笔总赔付比 1.71x）。',
                 ),
                 w(
-                  'Full Take-Profit (100% Liquidate): Triggered when (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0. Late 5x Take-Profit: Remaining DTE <= 60D (Base) or <= 45D (Crisis) AND option ROI >= 5.0x -> 100% liquidate.',
-                  '右尾全额止盈（100% 平仓）：满足（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 x 行权价 [近实值]）或 VIX >= 45.0 即全平；末段 5x 止盈：剩 <= 60D（底盾）或 <= 45D（危机槽）且期权倍数 >= 5.0x 即全平。',
+                  'Full Take-Profit (T+0 Same-Day Close 15:45-16:00 ET, 100% Liquidate): Triggered when (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0. Late 5x Take-Profit: Remaining DTE <= 60D (Base 125D) or <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.',
+                  '右尾全额止盈（T+0 当日尾盘 15:45-16:00 ET 限价全平）：满足（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 x 行权价 [近实值]）或 VIX >= 45.0 即当日尾盘全平；末段 5x 止盈：剩 <= 60D（常态125D）或 <= 45D（危机/慢熊90D）且期权倍数 >= 5.0x 即当日尾盘全平。',
                 ),
                 w(
-                  'T+1 Lump-Sum QQQ Reinvestment & 5D Contango Lockout: 100% of harvested put cash buys QQQ lump-sum at T+1 close. Both Base and Crisis books immediately lock out new entries until VIX/VIX3M < 1.00 for 5 consecutive trading days (eliminates post-crash IV-crush overpaying).',
-                  'T+1 一次性复投 QQQ 与 5日升水冷冻期：止盈现金在 T+1 收盘 100% 一次性买入 QQQ 锁定复利；同时锁定 A/B 两轨新开仓，直到 VIX/VIX3M 连续 5 个交易日回到 < 1.00 升水区才解冻（杜绝暴跌后高 IV 追高挨双打）。',
+                  'T+0 Close Lump-Sum QQQ Reinvestment & 5D Contango Lockout: 100% of harvested put cash buys QQQ lump-sum at T+0 Close (avoids 24h T+1 dead-cat bounce slippage). Both Base and Crisis books immediately lock out new entries until VIX/VIX3M < 1.00 for 5 consecutive trading days (eliminates post-crash IV-crush overpaying).',
+                  'T+0 尾盘一次性复投 QQQ 与 5日升水冷冻期：止盈现金在 T+0 当日尾盘 100% 一次性回买 QQQ（绝不等次日反抽吞噬溢价）；同时锁定 A/B 两轨新开仓，直到 VIX/VIX3M 连续 5 个交易日回到 < 1.00 升水区才解冻（杜绝暴跌后高 IV 追高挨双打）。',
                 ),
               ],
             ),
@@ -6833,8 +6833,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   '分5批换仓与 365天机械 LTCG 恢复：每间隔 5 个交易日卖出该盈利 CTA 的 20% 换入纯 QQQ（共 5 批；若中途 QQQ 回到 -12.0% 以内则取消余批）。每批换入的 QQQ 机械持有满 365 自然日（满足美股长期资本利得税率 LTCG），到期机械换回 10% DBMF + 10% KMLM（1.20x）。',
                 ),
                 w(
-                  'IBKR Execution Checklist: Always place Limit Orders at Mid + 0.25 x (Ask - Bid) for QQQ puts (never Market Orders on deep OTM options). Check daily close signals after 15:45 ET and execute on T+1 open/close. For SPX Box Spreads, use European AM-settled SPX combos (verify implied financing vs EFFR + 35 bps).',
-                  'IBKR 实盘下单纪律：QQQ 深虚值 Put 一律下限价单 Mid + 0.25 x (Ask - Bid)，严禁市价单扫盘；每日美东 15:45 后按本页面实时状态核对 T+1 动作；SPX Box Spread 务必选用欧式现金交割 SPX 组合单并核验隐含利率接近 EFFR + 35 bps。',
+                  'IBKR Execution Checklist: Always place Limit Orders at Mid +- 0.35 x half-spread for QQQ puts (never Market Orders on deep OTM options). Execute Take-Profit at T+0 Close (15:45-16:00 ET) same day when live VIX/VR/Near-ITM triggers; execute EOD macro/breadth signal entries & rolls at T+1 Close. For SPX Box Spreads, use European AM-settled SPX combos (verify implied financing vs EFFR + 35 bps).',
+                  'IBKR 实盘下单纪律：QQQ 深虚值 Put 一律下限价单（Mid +- 35% 半价差，严禁市价单扫盘）；止盈满足条件时于当日美东 15:45-16:00（T+0 尾盘）立即限价清仓并回买 QQQ，常规结构建仓与滚仓按 T+1 收盘执行；SPX Box Spread 务必选用欧式现金交割 SPX 组合单并核验隐含利率接近 EFFR + 35 bps。',
                 ),
               ],
             ),

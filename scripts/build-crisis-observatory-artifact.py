@@ -25,10 +25,10 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
            -> 90D -> Hard 30D roll, UNIFORM -15% OTM (K = 0.85 * S) at 1.25% NAV per slot!
      - Hard 75D / 30D Roll recovers approx 67% weighted salvage on non-TP rolls, keeping TRUE Net Roll Bleed
        at only approx 2.04% NAV/yr (vs approx 6.11% NAV/yr gross premium turnover).
-  3. Right-Tail Take-Profit (`tp_near_itm_late5x`) + 5D Post-TP Contango Lockout:
-     - Full TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 * Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate.
-     - Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate.
-     - Proceeds: T+1 lump-sum 100% reinvestment into QQQ.
+  3. Right-Tail Take-Profit (`tp_near_itm_late5x`, T+0 Same-Day Close 15:45-16:00 ET) + 5D Post-TP Contango Lockout:
+     - Full TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 * Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate at T+0 Close.
+     - Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.
+     - Proceeds: T+0 Close lump-sum 100% reinvestment into QQQ (avoids 24h T+1 dead-cat bounce slippage; signal-based entries/rolls stay strictly T+1 Close).
      - 5D Contango Lockout: Lock BOTH books post-TP until VIX/VIX3M < 1.00 for 5 consecutive trading days.
   4. User's Improved Dual-CTA Slow-Bear Rotation (`CONT_2M` + 5-Tranche + 1-Year Mechanical LTCG Lock):
      - Trigger: QQQ stays DD_ATH <= -12.0% continuously for 60 calendar days AND per-ETF (DBMF / KMLM)
@@ -38,8 +38,8 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
 
 Windows Verified on Real MIT OPRA Quotes (6,382,288 real 16:00 ET QQQ put quotes across 2,749 OPRA days)
 + OPRA-Residual-Calibrated Z-Surface BSM Extension through 2026-11-25:
-  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 22.62% CAGR / -24.31% MDD / 0.930 Calmar
-  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 24.23% CAGR / -23.11% MDD / 1.048 Calmar
+  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 23.44% CAGR / -23.07% MDD / 1.016 Calmar ($1,003,877)
+  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 25.02% CAGR / -23.07% MDD / 1.085 Calmar ($307,654)
   - Extended continuously through 2026-11-25 via OPRA-residual-calibrated Z-surface BSM + half-spread model.
 """
 from __future__ import annotations
@@ -421,17 +421,18 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
         },
         "take_profit": {
             "mode": "tp_near_itm_late5x",
+            "exec_timing": "t0_close_1545_1600_et",
             "full_vr_min": 1.10,
             "near_itm_strike_mult": 1.05,
             "vix_panic_min": 45.0,
             "late_5x_mult": 5.0,
             "late_5x_dte_base": 60,
             "late_5x_dte_crisis": 45,
-            "reinvest_mode": "t1_lump_sum_100pct_qqq",
+            "reinvest_mode": "t0_close_lump_sum_100pct_qqq",
             "lockout_contango_days": 5,
             "lockout_scope": "both_books",
-            "rule_en": "Full TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate. Late 5x TP: Remaining DTE <= 60D (Base) / <= 45D (Crisis) AND ROI >= 5.0x -> 100% liquidate. T+1 lump-sum 100% reinvestment into QQQ + 5D Post-TP Contango Lockout (VIX/VIX3M < 1.00 for 5 consecutive days) on BOTH books.",
-            "rule_zh": "右尾全额止盈：（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 倍行权价 [近实值]）或 VIX >= 45.0 -> 100% 清仓；晚段 5x 止盈：剩余到期 <= 60D（常态）/ <= 45D（危机）且回报 >= 5.0x -> 100% 清仓；T+1 一次性 100% 全额回买 QQQ，并对双账本启动止盈后 5 日正向期限结构锁仓（连续 5 日 VIX/3M < 1.00 解锁）。",
+            "rule_en": "Full TP (T+0 Same-Day Close 15:45-16:00 ET Limit): (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate at T+0 Close (no 24h T+1 bounce delay). Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND ROI >= 5.0x -> 100% liquidate at T+0 Close. Same-day T+0 Close lump-sum 100% reinvestment into QQQ + 5D Post-TP Contango Lockout (VIX/VIX3M < 1.00 for 5 consecutive days) on BOTH books.",
+            "rule_zh": "右尾全额止盈（T+0 当日尾盘 15:45-16:00 ET 限价成交，绝不等次日反抽）：（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 倍行权价 [近实值]）或 VIX >= 45.0 -> 当日尾盘 100% 清仓；晚段 5x 止盈：剩余到期 <= 60D（常态125D）/ <= 45D（危机或慢熊90D）且回报 >= 5.0x -> 当日尾盘 100% 清仓；T+0 尾盘一次性 100% 全额回买 QQQ，并对双账本启动止盈后 5 日正向期限结构锁仓（连续 5 日 VIX/3M < 1.00 解锁）。",
         },
         "cta_rotation": {
             "mode": "CONT_2M_5tranche_365d_LTCG",
@@ -1143,51 +1144,77 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                         still_tmp.append(tr)
                 bl[:] = still_tmp
 
-            # 5. Daily MTM & EOD TP / Hard-Roll Signals
+            # 5. Daily MTM, T+0 Close Take-Profit (15:45-16:00 ET Same-Day Limit), & EOD Hard-Roll Signals
+            # All 4 TP inputs (VIX, VIX/VIX3M, QQQ spot, OPRA option mid) are observable live at 15:45 ET,
+            # so TP executes & reinvests lump-sum into QQQ at T+0 Close (avoiding 24h T+1 dead-cat bounce slippage).
+            # Signal-based entries & rolls remain strictly T+1 Close.
             gate_ok_today = bool(base_gate_w[i])
             any_tp_today = False
             tp_triggers_today: list[str] = []
 
             m7_mtm_tot = 0.0
+            m7_surviving: list[dict[str, Any]] = []
             for tr in m7_active:
                 rem_d = max(1, (tr["exp_dt"] - dt_objs[i]).days)
-                bid, ask, mid, iv, dl, _, _ = _lookup_contract(d, tr, cl, rem_d, row_i)
+                bid, ask, mid, iv, dl, src, trade_qsrc = _lookup_contract(d, tr, cl, rem_d, row_i)
                 if np.isfinite(iv) and iv > 0.05:
                     tr["last_iv"] = iv
                 val_u = tr["hedged_shares"] * mid
                 tr["last_mtm_usd"] = val_u
                 tr["last_mid"] = mid
                 tr["last_rem_days"] = rem_d
-                m7_mtm_tot += val_u
                 if not tr["pending_exit"]:
-                    trig, rsn = check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=False)
+                    trig, rsn = (
+                        check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=False)
+                        if tr["entry_date"] != d
+                        else (False, "")
+                    )
                     if trig:
-                        tr["pending_exit"] = True
+                        if d <= OPRA_CUTOFF_DATE and src != "exact":
+                            exec_fallbacks_opra += 1
                         tr["exit_reason"] = rsn
+                        sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc)
+                        if ex_usd > 1e-10:
+                            core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
                         any_tp_today = True
                         tp_triggers_today.append(f"m7:{rsn}")
+                        continue
                     elif rem_d <= tr["roll_dte"]:
                         tr["pending_exit"] = True
                         tr["exit_reason"] = f"roll_{tr['roll_dte']}d"
+                m7_mtm_tot += val_u
+                m7_surviving.append(tr)
+            m7_active = m7_surviving
 
             base_mtm_tot = 0.0
+            base_surviving: list[dict[str, Any]] = []
             for tr in base_active:
                 rem_d = max(1, (tr["exp_dt"] - dt_objs[i]).days)
-                bid, ask, mid, iv, dl, _, _ = _lookup_contract(d, tr, cl, rem_d, row_i)
+                bid, ask, mid, iv, dl, src, trade_qsrc = _lookup_contract(d, tr, cl, rem_d, row_i)
                 if np.isfinite(iv) and iv > 0.05:
                     tr["last_iv"] = iv
                 val_u = tr["hedged_shares"] * mid
                 tr["last_mtm_usd"] = val_u
                 tr["last_mid"] = mid
                 tr["last_rem_days"] = rem_d
-                base_mtm_tot += val_u
                 if not tr["pending_exit"]:
-                    trig, rsn = check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=True)
+                    trig, rsn = (
+                        check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=True)
+                        if tr["entry_date"] != d
+                        else (False, "")
+                    )
                     if trig:
-                        tr["pending_exit"] = True
+                        if d <= OPRA_CUTOFF_DATE and src != "exact":
+                            exec_fallbacks_opra += 1
                         tr["exit_reason"] = rsn
+                        sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc)
+                        if ex_usd > 1e-10:
+                            core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
                         any_tp_today = True
                         tp_triggers_today.append(f"base:{rsn}")
+                        continue
                     elif rem_d <= tr["roll_dte"]:
                         tr["pending_exit"] = True
                         if gate_ok_today:
@@ -1196,6 +1223,9 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                             tr["exit_reason"] = (
                                 "salvage_30d_slowbear" if int(tr["roll_dte"]) == 30 else "salvage_vix_expensive"
                             )
+                base_mtm_tot += val_u
+                base_surviving.append(tr)
+            base_active = base_surviving
 
             core_nav_list.append(core_shares * cl + m7_mtm_tot + base_mtm_tot)
             active_puts_cnt_by_day[i] = len(m7_active) + len(base_active)
