@@ -49,7 +49,7 @@ test('loads clean v3.0 Double-Champion (Plan D) payload with real MIT OPRA 11Y &
   }
 
   // Verified 11Y MIT OPRA (<=2025-12-15) + OPRA-Calibrated 2026 Extension (through 2026-11-25)
-  // Route B Anti-Overfit Lock: Strictly max 1 Crisis slot x 1.25% NAV (ZERO multi-slot stacking, ZERO 45/65 tiers)
+  // Unified Route B (1x1.25% single-slot, ZERO stacking) + V2 Strict ITM 50/50 Split Take-Profit!
   const k11 = doc.backtest.window_kpis['11y_opra'].kpi_primary;
   const k11Opra = doc.backtest.window_kpis['11y_opra'].kpi_opra_verified_primary;
   const k11Stress = doc.backtest.window_kpis['11y_opra'].kpi_stress;
@@ -57,33 +57,43 @@ test('loads clean v3.0 Double-Champion (Plan D) payload with real MIT OPRA 11Y &
   assert.equal(doc.backtest.opra_provenance.quotes_count, 6382288);
   assert.equal(doc.backtest.opra_provenance.bsm_calibration.fit_quotes_count, 1500755);
   assert.equal(doc.ruleset.tier_ladder, 'M7G_single_1x125');
+  assert.equal(doc.ruleset.tp_mode, 'v2_strict_itm_vix_up_split50');
   assert.equal(doc.ruleset.sleeve_b.max_slots, 1);
   assert.equal(doc.ruleset.sleeve_b.max_budget_pct_nav, 1.25);
   assert.equal(doc.ruleset.sleeve_b.no_stacking, true);
-  assert.equal(k11Opra.end_nav, 833776.84);
-  assert.equal(k11Opra.cagr_pct, 21.37);
-  assert.equal(k11Opra.max_dd_pct, -23.07);
-  assert.equal(k11Opra.calmar, 0.926);
-  assert.equal(k11Opra.put_gross_turnover_pct_nav_yr, 4.97);
-  assert.equal(k11Opra.put_roll_salvage_pct, 66.4);
-  assert.equal(k11Opra.put_true_net_bleed_pct_nav_yr, 1.82);
-  assert.equal(k11.end_nav, 890579.22);
-  assert.equal(k11.cagr_pct, 20.18);
-  assert.equal(k11.max_dd_pct, -23.07);
-  assert.equal(k11.calmar, 0.875);
-  assert.equal(k11.peak_gross_leverage, 1.2591);
+  assert.equal(k11Opra.end_nav, 822568.76);
+  assert.equal(k11Opra.cagr_pct, 21.22);
+  assert.equal(k11Opra.max_dd_pct, -22.44);
+  assert.equal(k11Opra.calmar, 0.945);
+  assert.equal(k11Opra.put_gross_turnover_pct_nav_yr, 4.95);
+  assert.equal(k11Opra.put_roll_salvage_pct, 70.5);
+  assert.equal(k11Opra.put_true_net_bleed_pct_nav_yr, 1.46);
+  assert.equal(k11.end_nav, 880870.07);
+  assert.equal(k11.cagr_pct, 20.07);
+  assert.equal(k11.max_dd_pct, -22.44);
+  assert.equal(k11.calmar, 0.894);
+  assert.equal(k11.peak_gross_leverage, 1.2577);
   assert.equal(k11.put_trades_m4, 3);
   assert.equal(k11.cta_rotation_count, 10);
   assert.ok(k11Stress.end_nav > k11Qqq.end_nav, 'Even stress Ask/Bid + IBKR 150bp must beat QQQ');
   assert.equal(doc.backtest.active_window.crisis_comparison.length, 9);
 
-  // Hard anti-overfitting invariant: NEVER hold >1 concurrent M7G/M4 Crisis Put across all 12 years!
-  const crisisPuts = [...doc.backtest.active_window.put_ledger]
-    .filter(p => p.sleeve === 'crisis' || p.sleeve === 'crisis_m4')
-    .sort((a, b) => a.entry_date.localeCompare(b.entry_date));
-  for (let i = 0; i < crisisPuts.length; i += 1) {
-    const ed = crisisPuts[i].entry_date;
-    const overlap = crisisPuts.slice(0, i).filter(q => q.entry_date < ed && q.exit_date > ed);
+  // Hard anti-overfitting invariant: NEVER hold >1 concurrent unique crisis tranche_id across all 12 years!
+  const crisisSpans = new Map();
+  for (const p of doc.backtest.active_window.put_ledger) {
+    if (p.sleeve === 'crisis' || p.sleeve === 'crisis_m4') {
+      const prev = crisisSpans.get(p.tranche_id);
+      if (!prev) crisisSpans.set(p.tranche_id, { ed: p.entry_date, xd: p.exit_date });
+      else {
+        if (p.entry_date < prev.ed) prev.ed = p.entry_date;
+        if (p.exit_date > prev.xd) prev.xd = p.exit_date;
+      }
+    }
+  }
+  const sortedSpans = [...crisisSpans.values()].sort((a, b) => a.ed.localeCompare(b.ed));
+  for (let i = 0; i < sortedSpans.length; i += 1) {
+    const ed = sortedSpans[i].ed;
+    const overlap = sortedSpans.slice(0, i).filter(q => q.ed < ed && q.xd > ed);
     assert.equal(overlap.length, 0, `Multi-slot stacking detected on ${ed}: ${JSON.stringify(overlap)}`);
   }
 
@@ -93,15 +103,15 @@ test('loads clean v3.0 Double-Champion (Plan D) payload with real MIT OPRA 11Y &
   const k5 = doc5.backtest.active_window.kpi_primary;
   const k5Opra = doc5.backtest.active_window.kpi_opra_verified_primary;
   assert.equal(doc5.backtest.active_window.zero_splice, true);
-  assert.equal(k5Opra.end_nav, 262883.28);
-  assert.equal(k5Opra.cagr_pct, 21.18);
-  assert.equal(k5Opra.max_dd_pct, -23.07);
-  assert.equal(k5Opra.calmar, 0.918);
-  assert.equal(k5.end_nav, 280792.62);
-  assert.equal(k5.cagr_pct, 18.86);
-  assert.equal(k5.max_dd_pct, -23.07);
-  assert.equal(k5.calmar, 0.817);
-  assert.equal(k5.peak_gross_leverage, 1.2471);
+  assert.equal(k5Opra.end_nav, 253907.69);
+  assert.equal(k5Opra.cagr_pct, 20.34);
+  assert.equal(k5Opra.max_dd_pct, -21.82);
+  assert.equal(k5Opra.calmar, 0.932);
+  assert.equal(k5.end_nav, 271903.94);
+  assert.equal(k5.cagr_pct, 18.22);
+  assert.equal(k5.max_dd_pct, -21.82);
+  assert.equal(k5.calmar, 0.835);
+  assert.equal(k5.peak_gross_leverage, 1.2426);
   assert.equal(k5.put_trades_m4, 3);
 });
 
@@ -117,7 +127,8 @@ test('computes real-time Dual-Track Stress vs M7G Slots, Natural-Drift Box Guard
   assert.equal(c.three_pillars.m7g_ladder_and_bleed.max_slots, 1);
   assert.equal(c.three_pillars.m7g_ladder_and_bleed.max_budget_pct, 1.25);
   assert.equal(c.three_pillars.actionable_m7g_slots, 0, 'Vol-gated entry slots must block panic IV chasing');
-  assert.equal(c.three_pillars.vol_gate_status, 'HIGH_VOL_NO_CHASE');
+  assert.equal(c.three_pillars.vol_gate_status, 'POST_TP_LOCKOUT', '2026-11-20 V2 Tranche-1 TP activates 6D TS < 0.90 lockout');
+  assert.equal(c.three_pillars.post_tp_lockout.target_days, 6);
   assert.equal(c.dual_cta_radar.leverage_guard.daily_forced_delev_cap, false);
   assert.ok(c.dual_cta_radar.leverage_guard.live_gross_leverage > 1.2 && c.dual_cta_radar.leverage_guard.live_gross_leverage < 1.27);
   assert.ok(c.dual_cta_radar.leverage_guard.ibkr_pm_crash_cushion_pct < -70);
@@ -156,11 +167,27 @@ test('computes real-time Dual-Track Stress vs M7G Slots, Natural-Drift Box Guard
   assert.equal(pitSbBase.live_cockpit.command_center.target_strikes.route1_125d_15otm.target_dte, 90);
   assert.equal(pitSbBase.live_cockpit.command_center.target_strikes.route1_125d_15otm.roll_dte, 30);
 
-  // Historical PIT 2022-10-20: Both M4 (roll_30d) and Slow-Bear Base (salvage_30d_slowbear) salvage together at 29 DTE (2.77x)!
+  // Historical PIT 2022-10-20: Slow-Bear M4 90D->30D salvages cleanly at 30 DTE (3.52x)!
   const pitSbExit = loadCrisisObservatoryPitSnapshot({ date: '2022-10-20', window: '11y_opra' });
   const exits1020 = pitSbExit.pit_history.events_on_date.filter(e => e.action === 'PUT_ROLL' || e.action === 'PUT_CLOSE');
-  assert.equal(exits1020.length, 2);
+  assert.equal(exits1020.length, 1);
   assert.ok(exits1020.every(e => e.target_dte === 90 && e.roll_dte === 30 && e.exit_dte <= 35));
+
+  // Historical PIT 2020-03-09 vs 2020-03-12 vs 2020-03-16: V2 Strict ITM + 50/50 Split TP parity in historical OPRA!
+  const pit2020Early = loadCrisisObservatoryPitSnapshot({ date: '2020-03-09', window: '11y_opra' });
+  assert.equal(
+    pit2020Early.pit_history.events_on_date.filter(e => e.action === 'PUT_TP').length,
+    0,
+    '2020-03-09 must NEVER prematurely liquidate OTM puts under V2 Strict ITM guard',
+  );
+  const pit2020T1 = loadCrisisObservatoryPitSnapshot({ date: '2020-03-12', window: '11y_opra' });
+  const t1Events = pit2020T1.pit_history.events_on_date.filter(e => e.action === 'PUT_TP');
+  assert.equal(t1Events.length, 2, '2020-03-12 must harvest 50% Tranche 1 on BOTH Crisis & Base ITM puts');
+  assert.ok(t1Events.every(e => e.exit_frac === 0.5) && t1Events.some(e => e.roi_mult >= 10.9));
+  const pit2020T2 = loadCrisisObservatoryPitSnapshot({ date: '2020-03-16', window: '11y_opra' });
+  const t2Events = pit2020T2.pit_history.events_on_date.filter(e => e.action === 'PUT_TP');
+  assert.equal(t2Events.length, 2, '2020-03-16 VIX>=65 Climax must harvest remaining 50% Crash Runners');
+  assert.ok(t2Events.some(e => e.roi_mult >= 13.2));
 
   // Historical PIT 2022-06-06: CONT_2M >= 60d confirmed & DBMF/KMLM positive since ATH!
   const pitCta = loadCrisisObservatoryPitSnapshot({ date: '2022-06-06' });
@@ -169,7 +196,7 @@ test('computes real-time Dual-Track Stress vs M7G Slots, Natural-Drift Box Guard
   assert.equal(pitCta.live_cockpit.dual_cta_radar.cont_2m_timer.dbmf_positive_since_ath, true);
   assert.equal(pitCta.live_cockpit.dual_cta_radar.cont_2m_timer.kmlm_positive_since_ath, true);
 
-  // Historical PIT 2025-04-04: Real OPRA 2-Put T+0 Close Right-Tail TP Harvest (Strictly 1 M7G Crisis + 1 Base, ZERO stacking!)
+  // Historical PIT 2025-04-04: Real OPRA V2 Tranche-1 50% T+0 Close TP Harvest (1 M7G Crisis + 1 Base, ZERO stacking!)
   const pitOpraTp = loadCrisisObservatoryPitSnapshot({ date: '2025-04-04', window: '5y_live' });
   const op = pitOpraTp.live_cockpit.tp_and_microstructure.option_pricing;
   assert.equal(op.quote_source, 'real_opra');
@@ -178,8 +205,8 @@ test('computes real-time Dual-Track Stress vs M7G Slots, Natural-Drift Box Guard
   assert.ok(op.put_90d_15otm.put_to_lot_pct > 0.5 && op.put_90d_15otm.put_to_lot_pct < 10.0);
   assert.equal(pitOpraTp.pit_history.window_id, '5y_live');
   const tpEvents0404 = pitOpraTp.pit_history.events_on_date.filter(e => e.action === 'PUT_TP');
-  assert.equal(tpEvents0404.length, 2, 'Strictly 1 M7G single-slot + 1 Base slot must harvest T+0 on 2025-04-04 (ZERO stacking)');
-  assert.ok(tpEvents0404.some(e => e.roi_mult >= 5.2));
+  assert.equal(tpEvents0404.length, 2, 'Strictly 1 M7G + 1 Base Tranche-1 50% TP on 2025-04-04');
+  assert.ok(tpEvents0404.every(e => e.exit_frac === 0.5 && e.roi_mult >= 4.7));
   assert.ok(pitOpraTp.pit_history.tp_dates.some(t => t.date === '2025-04-04'));
 
   // Historical PIT 2025-02-20: Active open puts held prior to 2025-04-04 T+0 TP (1 Crisis + 1 Base)
@@ -187,11 +214,11 @@ test('computes real-time Dual-Track Stress vs M7G Slots, Natural-Drift Box Guard
   assert.equal(pitActive.pit_history.active_puts_on_date.length, 2);
   assert.ok(pitActive.pit_history.active_puts_on_date.some(p => p.eventual_exit_date === '2025-04-04'));
 
-  // Post-OPRA 2026 OPRA-Residual-Calibrated BSM Extension PIT replay (2026-11-05 T+0 Close Base Put TP!)
-  const pit2026Tp = loadCrisisObservatoryPitSnapshot({ date: '2026-11-05', window: '11y_opra' });
+  // Post-OPRA 2026 OPRA-Residual-Calibrated BSM Extension PIT replay (2026-11-20 V2 Strict ITM 50% Base Put TP!)
+  const pit2026Tp = loadCrisisObservatoryPitSnapshot({ date: '2026-11-20', window: '11y_opra' });
   assert.equal(pit2026Tp.pit_history.in_opra_window, true);
   assert.equal(pit2026Tp.pit_history.is_sim_extension, true);
-  assert.ok(pit2026Tp.pit_history.nav_snapshot && pit2026Tp.pit_history.nav_snapshot.nav_v2 > 850000);
+  assert.ok(pit2026Tp.pit_history.nav_snapshot && pit2026Tp.pit_history.nav_snapshot.nav_v2 > 800000);
   assert.ok(pit2026Tp.pit_history.events_on_date.some(e => e.action === 'PUT_TP' && e.quote_source === 'BSM_SIM_2026'));
 });
 

@@ -199,14 +199,14 @@ void main() {
       expect(find.byKey(const ValueKey('crisis-v2-backtest')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-v2-chart')), findsOneWidget);
 
-      // Verify live 2026-11-25 Dual-Track stress, CONT_2M, M7G Single-Slot Roll Audit & verified OPRA + 2026 Calibrated BSM numbers appear
+      // Verify live 2026-11-25 Dual-Track stress, CONT_2M, M7G Single-Slot + V2 Split TP verified OPRA + 2026 BSM numbers appear
       expect(find.textContaining('87 / 100'), findsWidgets);
-      expect(find.textContaining('\$890,579'), findsWidgets);
-      expect(find.textContaining('20.18%'), findsWidgets);
-      expect(find.textContaining('\$833,777'), findsWidgets);
-      expect(find.textContaining('21.37%'), findsWidgets);
-      expect(find.textContaining('1.259x'), findsWidgets);
-      expect(find.textContaining('1.82%'), findsWidgets);
+      expect(find.textContaining('\$880,870'), findsWidgets);
+      expect(find.textContaining('20.07%'), findsWidgets);
+      expect(find.textContaining('\$822,569'), findsWidgets);
+      expect(find.textContaining('21.22%'), findsWidgets);
+      expect(find.textContaining('1.258x'), findsWidgets);
+      expect(find.textContaining('1.46%'), findsWidgets);
       expect(find.textContaining('9 / 60'), findsWidgets);
       expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
 
@@ -255,9 +255,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(latestSel?['window'], '5y_live');
-      expect(find.textContaining('\$280,793'), findsWidgets);
-      expect(find.textContaining('18.86%'), findsWidgets);
-      expect(find.textContaining('21.18%'), findsWidgets);
+      expect(find.textContaining('\$271,904'), findsWidgets);
+      expect(find.textContaining('18.22%'), findsWidgets);
+      expect(find.textContaining('20.34%'), findsWidgets);
 
       // Expand real MIT OPRA forensic ledger
       final ledgerToggle = find.byKey(
@@ -335,17 +335,17 @@ void main() {
         return Offset(rect.left + 54.0 + frac * plotW, rect.top + 80.0);
       }
 
-      // Hover over 2026-11-05 (T+0 Close Put TP day in 5y_live 2026 slice: 223/237)
-      await mouse.moveTo(chartPointAtFrac(223 / 237));
+      // Hover over 2026-11-20 (V2 Strict ITM 50% T+0 Close Put TP day in 5y_live 2026 slice: 234/237)
+      await mouse.moveTo(chartPointAtFrac(234 / 237));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('crisis-v2-hover-tooltip')), findsOneWidget);
       expect(find.textContaining('◆ 止盈卖出'), findsWidgets);
       expect(find.textContaining('QQQ 27-02-19 \$646 Put'), findsOneWidget);
-      expect(find.textContaining('数量 0.63 张'), findsOneWidget);
-      expect(find.textContaining('卖出金额 \$2,509'), findsOneWidget);
+      expect(find.textContaining('数量 0.30 张'), findsOneWidget);
+      expect(find.textContaining('卖出金额 \$1,845'), findsOneWidget);
 
-      // Zoom into 2022 Slow-Bear -> hover Dual-CTA rotation (2022-06-07), Slow-Bear 30DTE Salvage (2022-10-20), & Put Open (2022-11-25)
+      // Zoom into 2022 Slow-Bear -> hover Dual-CTA rotation (2022-06-07), Slow-Bear 30DTE Salvage (2022-10-20), & Put Open (2022-12-01)
       final preset2022 = find.byKey(const ValueKey('crisis-v2-range-preset-2022'));
       await tester.ensureVisible(preset2022);
       await tester.tap(preset2022);
@@ -366,26 +366,27 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('crisis-v2-hover-tooltip')), findsOneWidget);
       expect(find.textContaining('▼ 30D 残值收回'), findsWidgets);
-      expect(find.textContaining('QQQ 22-11-18 \$275 Put'), findsWidgets);
-      expect(find.textContaining('数量 3.08 张'), findsOneWidget);
-      expect(find.textContaining('卖出金额 \$4,033'), findsOneWidget);
-      expect(find.textContaining('2.77x'), findsWidgets);
+      expect(find.textContaining('QQQ 22-11-18 \$280 Put'), findsWidgets);
+      expect(find.textContaining('数量 3.26 张'), findsOneWidget);
+      expect(find.textContaining('卖出金额 \$5,232'), findsOneWidget);
+      expect(find.textContaining('3.52x'), findsWidgets);
 
-      await mouse.moveTo(chartPointAtFrac(269 / 417));
+      await mouse.moveTo(chartPointAtFrac(273 / 417));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('crisis-v2-hover-tooltip')), findsOneWidget);
       expect(find.textContaining('▲ 买入开仓'), findsWidgets);
-      expect(find.textContaining('QQQ 23-02-17 \$245 Put'), findsOneWidget);
-      expect(find.textContaining('数量 4.19 张'), findsOneWidget);
-      expect(find.textContaining('买入金额 \$1,337'), findsOneWidget);
+      expect(find.textContaining('QQQ 23-03-17 \$250 Put'), findsOneWidget);
+      expect(find.textContaining('数量 3.23 张'), findsOneWidget);
+      expect(find.textContaining('买入金额 \$1,394'), findsOneWidget);
 
       // Move pointer off chart so hover cleanly dismisses
       await mouse.moveTo(Offset.zero);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('crisis-v2-hover-tooltip')), findsNothing);
 
-      // Click 2025-04-04 T+0 Put TP quick-jump badge -> verifies PIT operations, Put TP, Skew Ratio & 1-Put/100-QQQ %
+      // Verify V2 Strict ITM 50/50 Split TP chips: NO premature 2020-03-09; 2025-04-04 50% TP works cleanly
+      expect(find.textContaining('◆ 2020-03-09'), findsNothing);
       final tpChip = find.textContaining('◆ 2025-04-04').first;
       await tester.ensureVisible(tpChip);
       await tester.tap(tpChip);
@@ -397,7 +398,7 @@ void main() {
       expect(find.textContaining('1张 Put / 1手 QQQ'), findsWidgets);
       expect(find.textContaining('QQQ \$422.67'), findsWidgets);
       expect(find.textContaining('◆ PUT 止盈兑现'), findsWidgets);
-      expect(find.textContaining('5.30x'), findsWidgets);
+      expect(find.textContaining('4.74x'), findsWidgets);
 
       // Verify Live Volatility Surface V2 renders cleanly (2 modes + own-underlying tabs ONLY + basis-risk guardrail)
       expect(
@@ -508,8 +509,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('LIVE STRESS 87 / 100'), findsWidgets);
-      expect(find.textContaining('\$890,579'), findsWidgets);
-      expect(find.textContaining('21.37%'), findsWidgets);
+      expect(find.textContaining('\$880,870'), findsWidgets);
+      expect(find.textContaining('21.22%'), findsWidgets);
       expect(find.byKey(const ValueKey('crisis-v2-bsm-calibration-note')), findsOneWidget);
 
       // Zoom into 2025 Tariff via range brush preset on mobile EN -> verify hover tooltip zero overflow & zero CJK
@@ -537,9 +538,9 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('crisis-v2-hover-tooltip')), findsOneWidget);
       expect(find.textContaining('◆ SELL TP'), findsWidgets);
-      expect(find.textContaining('Qty 11.20 cts'), findsOneWidget);
-      expect(find.textContaining('Sell \$37,073'), findsOneWidget);
-      expect(find.textContaining('Sell \$6,590'), findsOneWidget);
+      expect(find.textContaining('Qty 5.76 cts'), findsOneWidget);
+      expect(find.textContaining('Sell \$19,054'), findsOneWidget);
+      expect(find.textContaining('Sell \$3,049'), findsOneWidget);
 
       // Click 2025-04-04 T+0 Put TP badge on mobile EN -> verify PIT inspector renders cleanly with zero overflow & zero CJK
       final enTpChip = find.textContaining('◆ 2025-04-04').first;

@@ -22,13 +22,13 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
            RESET (OFF) when QQQ > 200DMA for 10 consecutive trading days.
            M4 Trigger: Latch ON & QQQ < 200DMA & 3-Speed EWMAC < 0 & QQQ > EMA20 & VXN <= 28.0 & VIX/VIX3M <= 0.90
            -> 90D -> Hard 30D roll, UNIFORM -15% OTM (K = 0.85 * S) at 1.25% NAV (max 1 slot online)!
-     - Hard 75D / 30D Roll recovers approx 66.4% weighted salvage on non-TP rolls, keeping TRUE Net Roll Bleed
-       at only approx 1.82% NAV/yr (vs approx 4.97% NAV/yr gross premium turnover).
-  3. Right-Tail Take-Profit (`tp_near_itm_late5x`, T+0 Same-Day Close 15:45-16:00 ET) + 5D Post-TP Contango Lockout:
-     - Full TP: (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 * Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate at T+0 Close.
-     - Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.
-     - Proceeds: T+0 Close lump-sum 100% reinvestment into QQQ (avoids 24h T+1 dead-cat bounce slippage; signal-based entries/rolls stay strictly T+1 Close).
-     - 5D Contango Lockout: Lock BOTH books post-TP until VIX/VIX3M < 1.00 for 5 consecutive trading days.
+     - Hard 75D / 30D Roll recovers approx 70.5% weighted salvage on non-TP rolls, keeping TRUE Net Roll Bleed
+       at only approx 1.46% NAV/yr (vs approx 4.95% NAV/yr gross premium turnover).
+  3. V2 Strict ITM + Delayed VIX-Up 50/50 Split Take-Profit (`v2_strict_itm_vix_up_split50`, T+0 Close 15:55-16:00 ET) + 6D Contango Lockout:
+     - Tranche 1 (50% Split TP, T+0 Close): ((VIX/VIX3M > 1.10 AND DD_252 <= -15.0%) OR VIX > 45.0) AND (Spot <= Strike [Strict ITM]) AND (VIX_t > VIX_{t-1}) -> sell 50% at T+0 Close, reinvest 100% into QQQ, keep 50% as Crash Runner.
+     - Tranche 2 (50% Crash Runner): Exit T+0 Close on Climax (((VIX >= 65.0) OR (Spot <= 0.85 * Strike)) AND VIX_t > VIX_{t-1}) OR DTE <= 21 time guardrail; or Calm Recovery Roll (T+1 Close) when VIX/VIX3M < 0.90 for 6 consecutive trading days.
+     - Slow-Bear Late 5x Safeguard (T+0 Close): Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.
+     - 6D Contango Lockout: Lock BOTH books post-TP until VIX/VIX3M < 0.90 for 6 consecutive trading days.
   4. User's Improved Dual-CTA Slow-Bear Rotation (`CONT_2M` + 5-Tranche + 1-Year Mechanical LTCG Lock):
      - Trigger: QQQ stays DD_ATH <= -12.0% continuously for 60 calendar days AND per-ETF (DBMF / KMLM)
        return since QQQ ATH > 0% -> rotate into pure QQQ in 5 equal tranches spaced 5 trading days apart
@@ -37,8 +37,8 @@ Exact Locked Plan D Strategy ("Double-Champion · Full-Blooded Taleb Core + User
 
 Windows Verified on Real MIT OPRA Quotes (6,382,288 real 16:00 ET QQQ put quotes across 2,749 OPRA days)
 + OPRA-Residual-Calibrated Z-Surface BSM Extension through 2026-11-25:
-  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 21.37% CAGR / -23.07% MDD / 0.926 Calmar ($833,777)
-  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 21.18% CAGR / -23.07% MDD / 0.918 Calmar ($262,883)
+  - 11Y Real MIT OPRA (2015-01-02 -> 2025-12-15): 21.22% CAGR / -22.44% MDD / 0.945 Calmar ($822,569)
+  - 5Y Zero-Splice Live (2020-12-03 -> 2025-12-15): 20.34% CAGR / -21.82% MDD / 0.932 Calmar ($253,908)
   - Extended continuously through 2026-11-25 via OPRA-residual-calibrated Z-surface BSM + half-spread model.
 """
 from __future__ import annotations
@@ -326,9 +326,9 @@ def pearson_corr(xs: list[float], ys: list[float]) -> float:
 
 def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any]:
     re = roll_econ or {
-        "gross_turnover_pct_nav_yr": 4.97,
-        "roll_salvage_pct": 66.4,
-        "true_net_bleed_pct_nav_yr": 1.82,
+        "gross_turnover_pct_nav_yr": 4.95,
+        "roll_salvage_pct": 70.5,
+        "true_net_bleed_pct_nav_yr": 1.46,
     }
     gt = re["gross_turnover_pct_nav_yr"]
     sv = re["roll_salvage_pct"]
@@ -338,7 +338,7 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
         "put_engine_code": PUT_ENGINE_CODE,
         "tier_ladder": "M7G_single_1x125",
         "m4_mode": "M4_latch_v2_90d_m15",
-        "tp_mode": "tp_near_itm_late5x",
+        "tp_mode": "v2_strict_itm_vix_up_split50",
         "cta_rotation_mode": "CONT_2M_5tranche_365d_LTCG",
         "version": "v3.0",
         "locked": True,
@@ -369,8 +369,8 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
             "vix_max": 20.0,
             "vr_max": 1.02,
             "hard_roll": True,
-            "rule_en": "Baseline Floor (0.20% NAV): Enter -15% OTM Put when VIX <= 20.0 AND VIX/VIX3M < 1.02 AND not in 5D Lockout. Normal regime: 125D -> Hard 75D roll/salvage. During +8% Slow-Bear Latch: NEVER open 125D — strictly open 90D -15% OTM and hold to Hard 30D salvage/roll.",
-            "rule_zh": "常态底仓盾（0.20% NAV）：VIX <= 20.0 且 VIX/VIX3M < 1.02 且非 5 日锁仓期时买入 -15% OTM Put；常态买 125D -> 75D 强滚/回收残值；慢熊 +8% 锁存期内严禁开 125D，只能开 90D -15% OTM 且强行拿到 30DTE 收回残值/滚仓。",
+            "rule_en": "Baseline Floor (0.20% NAV): Enter -15% OTM Put when VIX <= 20.0 AND VIX/VIX3M < 1.02 AND not in 6D Post-TP Lockout. Normal regime: 125D -> Hard 75D roll/salvage. During +8% Slow-Bear Latch: NEVER open 125D — strictly open 90D -15% OTM and hold to Hard 30D salvage/roll.",
+            "rule_zh": "常态底仓盾（0.20% NAV）：VIX <= 20.0 且 VIX/VIX3M < 1.02 且非 6 日止盈锁仓期时买入 -15% OTM Put；常态买 125D -> 75D 强滚/回收残值；慢熊 +8% 锁存期内严禁开 125D，只能开 90D -15% OTM 且强行拿到 30DTE 收回残值/滚仓。",
         },
         "sleeve_b": {
             "code": "M125",
@@ -382,7 +382,8 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
             "tier_thresholds": {"slot1": 35},
             "vxn_max": 27.0,
             "vr_max": 1.02,
-            "lockout_contango_days": 5,
+            "lockout_contango_days": 6,
+            "lockout_vr_max": 0.90,
             "uniform_otm_pct": -15,
             "route1": {
                 "pillars": ["P1", "P2", "M3"],
@@ -418,19 +419,26 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
             "note_zh": f"75D/30D 强制早滚仓在非止盈滚仓中平均回收 {sv}% 残值，将名义流水 {gt}% NAV/yr 压缩至仅 {nb}% NAV/yr 的真实净损耗。",
         },
         "take_profit": {
-            "mode": "tp_near_itm_late5x",
-            "exec_timing": "t0_close_1545_1600_et",
+            "mode": "v2_strict_itm_vix_up_split50",
+            "exec_timing": "t0_close_1555_1600_et",
+            "split_pct": 50,
+            "strict_itm": True,
+            "vix_up_required": True,
             "full_vr_min": 1.10,
-            "near_itm_strike_mult": 1.05,
+            "dd252_max_pct": -15.0,
             "vix_panic_min": 45.0,
+            "runner_climax_vix_min": 65.0,
+            "runner_deep_itm_mult": 0.85,
+            "runner_dte_guard": 21,
             "late_5x_mult": 5.0,
             "late_5x_dte_base": 60,
             "late_5x_dte_crisis": 45,
             "reinvest_mode": "t0_close_lump_sum_100pct_qqq",
-            "lockout_contango_days": 5,
+            "lockout_contango_days": 6,
+            "lockout_vr_max": 0.90,
             "lockout_scope": "both_books",
-            "rule_en": "Full TP (T+0 Same-Day Close 15:45-16:00 ET Limit): (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0 -> 100% liquidate at T+0 Close (no 24h T+1 bounce delay). Late 5x TP: Remaining DTE <= 60D (Base 125D) / <= 45D (Crisis or 90D->30D) AND ROI >= 5.0x -> 100% liquidate at T+0 Close. Same-day T+0 Close lump-sum 100% reinvestment into QQQ + 5D Post-TP Contango Lockout (VIX/VIX3M < 1.00 for 5 consecutive days) on BOTH books.",
-            "rule_zh": "右尾全额止盈（T+0 当日尾盘 15:45-16:00 ET 限价成交，绝不等次日反抽）：（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 倍行权价 [近实值]）或 VIX >= 45.0 -> 当日尾盘 100% 清仓；晚段 5x 止盈：剩余到期 <= 60D（常态125D）/ <= 45D（危机或慢熊90D）且回报 >= 5.0x -> 当日尾盘 100% 清仓；T+0 尾盘一次性 100% 全额回买 QQQ，并对双账本启动止盈后 5 日正向期限结构锁仓（连续 5 日 VIX/3M < 1.00 解锁）。",
+            "rule_en": "V2 Strict ITM + Delayed VIX-Up 50/50 Split TP (T+0 Close 15:55-16:00 ET IBKR Limit): Tranche 1 (50%) fires on ((VIX/VIX3M > 1.10 AND DD252 <= -15%) OR VIX > 45.0) AND (Spot <= Strike [Strict ITM]) AND (VIX_t > VIX_{t-1}) -> sell 50%, reinvest 100% into QQQ same day, hold 50% Crash Runner. Tranche 2 (50% Runner) exits T+0 on Climax (((VIX >= 65.0) OR (Spot <= 0.85xStrike)) & VIX rising) or DTE <= 21, or Calm Recovery Roll (VIX/VIX3M < 0.90 x 6d). Slow-Bear Late 5x Safeguard (<=60D Base / <=45D Crisis & >=5.0x) liquidates 100% T+0. Post-TP Lockout: VIX/VIX3M < 0.90 for 6 consecutive trading days on BOTH books.",
+            "rule_zh": "V2 严格实值 + VIX上涨 50/50 分批止盈（T+0 尾盘 15:55-16:00 ET 限价）：第一批 50% 须同时满足（（VIX/VIX3M > 1.10 且 252日回撤 <= -15%）或 VIX > 45.0）且 严格实值（现价 <= 行权价）且 当日 VIX 上涨 -> 卖 50% 当日全额抄底 QQQ，留 50% 作暴跌主浪 Runner；第二批 50% Runner 满足极值（（VIX >= 65 或现价 <= 0.85x行权价）且 VIX 上涨）或 剩 <= 21D 时 T+0 退出，或连续 6 日 VIX/VIX3M < 0.90 平静复位滚仓；保留慢熊晚段 5x 兜底（<=60D 常态 / <=45D 危机且 >=5.0x 全平）；止盈后双账本锁仓至连续 6 日 VIX/VIX3M < 0.90 解锁。",
         },
         "cta_rotation": {
             "mode": "CONT_2M_5tranche_365d_LTCG",
@@ -447,17 +455,45 @@ def build_ruleset_spec(roll_econ: dict[str, Any] | None = None) -> dict[str, Any
     }
 
 
-def check_tp_near_itm_late5x(
-    vix: float, vix_r: float, cl: float, tr: dict[str, Any], rem_days: int, mid: float, is_base: bool
-) -> tuple[bool, str]:
+def check_tp_v2_split50(
+    vix: float,
+    vix_prev: float,
+    vix_r: float,
+    dd252_pct: float,
+    cl: float,
+    tr: dict[str, Any],
+    rem_days: int,
+    mid: float,
+    is_base: bool,
+) -> tuple[str, str]:
+    """Unified V2 Strict ITM + Delayed VIX-Up 50/50 Split Take-Profit engine.
+    Matches server/crisisObservatory.js evaluateV2SplitTakeProfit() line-for-line.
+    Returns (action, reason):
+      - ('split_50', reason): Sell 50% at T+0 Close, keep 50% as Crash Runner.
+      - ('exit_100', reason): Liquidate 100% of remaining tranche at T+0 Close.
+      - ('none', ''): No T+0 TP exit today.
+    """
+    vix_up = vix > vix_prev
+    strike = float(tr["strike"])
     mult = mid / max(float(tr["entry_fill"]), 1e-6)
-    near_itm = cl <= float(tr["strike"]) * 1.05
     dte_lim = 45 if (not is_base or int(tr.get("roll_dte", 75)) == 30) else 60
-    if (vix_r >= 1.10 and near_itm) or vix >= 45.0:
-        return True, "base_tp_near_itm" if is_base else "tp_near_itm"
-    if rem_days <= dte_lim and mult >= 5.0:
-        return True, "base_tp_5x_late" if is_base else "tp_5x_late"
-    return False, ""
+    if not tr.get("is_runner", False):
+        strict_itm = cl <= strike
+        panic_branch = (vix_r > 1.10 and dd252_pct <= -15.0) or (vix > 45.0)
+        if panic_branch and strict_itm and vix_up:
+            return "split_50", ("base_tp_v2_t1_50" if is_base else "tp_v2_t1_50")
+        if rem_days <= dte_lim and mult >= 5.0:
+            return "exit_100", ("base_tp_5x_late" if is_base else "tp_5x_late")
+        return "none", ""
+    # Tranche 2 (50% Crash Runner)
+    climax = ((vix >= 65.0) or (cl <= strike * 0.85)) and vix_up
+    if climax:
+        return "exit_100", ("base_tp_v2_runner_climax" if is_base else "tp_v2_runner_climax")
+    if rem_days <= 21:
+        if mult >= 2.0:
+            return "exit_100", ("base_tp_v2_runner_21d" if is_base else "tp_v2_runner_21d")
+        return "exit_100", ("base_runner_21d_guard" if is_base else "runner_21d_guard")
+    return "none", ""
 
 
 def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str, Any]:
@@ -667,13 +703,19 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
     ext_m7g: list[int] = []
     ext_m4: list[bool] = []
     ext_latch: list[bool] = []
-    for r_o in ext_rows:
+    ext_dd252_pct: list[float] = []
+    for idx_o, r_o in enumerate(ext_rows):
         ds_o = str(r_o["date"])
         pr_o = existing_pit_by_d.get(ds_o)
         sl_o, m4_o = _plan_d_slots_and_m4(ds_o, pr_o)
         ext_m7g.append(sl_o)
         ext_m4.append(m4_o)
         ext_latch.append(bool(pr_o.get("latch")) if pr_o is not None else False)
+        if pr_o is not None and pr_o.get("dd252") is not None:
+            ext_dd252_pct.append(float(pr_o["dd252"]))
+        else:
+            hi252 = max(float(ext_rows[j]["close"]) for j in range(max(0, idx_o - 251), idx_o + 1))
+            ext_dd252_pct.append((float(r_o["close"]) / max(hi252, 1e-6) - 1.0) * 100.0)
 
     last_opra_d = str(ext_rows[-1]["date"])
     last_cl = float(ext_rows[-1]["close"])
@@ -711,6 +753,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
         ext_m7g.append(sl_e)
         ext_m4.append(m4_e)
         ext_latch.append(bool(pr.get("latch")))
+        ext_dd252_pct.append(float(pr["dd252"]) if pr.get("dd252") is not None else 0.0)
 
     # Extract +8% Slow-Bear Hysteresis Latch episodes across ext_dates from existing_pit_rows
     all_latch_episodes: list[dict[str, Any]] = []
@@ -774,6 +817,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
         m7g_w = ext_m7g[s_idx:]
         m4_w = ext_m4[s_idx:]
         latch_w = ext_latch[s_idx:]
+        dd252_w = ext_dd252_pct[s_idx:]
 
         effr_w = effr_ext[s_idx:]
         px_qqq_w = px_q_ext[s_idx:]
@@ -947,21 +991,40 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 "quote_source": q_src,
                 "last_iv": float(tgt_c["iv"]) if np.isfinite(tgt_c["iv"]) else None,
                 "hedged_shares": hedged_sh,
+                "orig_hedged_shares": hedged_sh,
                 "entry_cost_usd": bud_usd,
+                "orig_entry_cost_usd": bud_usd,
                 "nav_at_entry": cur_nav,
                 "last_mtm_usd": bud_usd,
                 "last_mid": float(tgt_c["mid"]),
                 "last_rem_days": int(tgt_c["dte"]),
                 "pending_exit": False,
                 "exit_reason": "",
+                "is_runner": False,
+                "runner_unlock_streak": 0,
             }
 
-        def _record_exit(tr: dict[str, Any], i: int, rem_d: int, bid: float, ask: float, mid: float, sell_px: float, trade_qsrc: str):
+        def _record_exit(
+            tr: dict[str, Any],
+            i: int,
+            rem_d: int,
+            bid: float,
+            ask: float,
+            mid: float,
+            sell_px: float,
+            trade_qsrc: str,
+            frac: float = 1.0,
+            override_reason: str | None = None,
+        ):
             d = dates[i]
             row_i = sim_rows_w[i]
             cl = float(row_i["close"])
-            cp = float(tr["entry_cost_usd"])
-            ex = float(tr["hedged_shares"]) * sell_px
+            cp = float(tr["entry_cost_usd"]) * frac
+            sh_sold = float(tr["hedged_shares"]) * frac
+            ex = sh_sold * sell_px
+            orig_sh = float(tr.get("orig_hedged_shares", tr["hedged_shares"]))
+            orig_cp = float(tr.get("orig_entry_cost_usd", tr["entry_cost_usd"]))
+            leg_frac = round(sh_sold / max(orig_sh, 1e-8), 2)
             put_ledger.append({
                 "tranche_id": tr["tranche_id"],
                 "sleeve": tr["sleeve"],
@@ -994,14 +1057,16 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 "exit_vr": round(float(row_i["vix_ratio"]), 3),
                 "exit_dd_pct": round(float(dd_ath_w[i]) * 100.0, 2),
                 "exit_lot_pct": round(float(sell_px) / max(cl, 1.0) * 100.0, 3),
-                "contracts": round(float(tr["hedged_shares"]) / 100.0, 2),
-                "exit_frac": 1.0,
+                "contracts": round(sh_sold / 100.0, 2),
+                "orig_contracts": round(orig_sh / 100.0, 2),
+                "exit_frac": leg_frac,
                 "cost_usd": round(cp, 2),
+                "orig_cost_usd": round(orig_cp, 2),
                 "exit_usd": round(ex, 2),
                 "net_pnl_usd": round(ex - cp, 2),
                 "roi_mult": round(ex / cp, 2) if cp > 1e-6 else 0.0,
                 "nav_at_entry": round(float(tr["nav_at_entry"]), 2),
-                "exit_reason": tr["exit_reason"],
+                "exit_reason": override_reason if override_reason is not None else tr["exit_reason"],
                 "quote_source": trade_qsrc,
             })
             return ex
@@ -1149,6 +1214,8 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
             gate_ok_today = bool(base_gate_w[i])
             any_tp_today = False
             tp_triggers_today: list[str] = []
+            vix_prev_cl = float(sim_rows_w[i - 1]["vix"]) if i > 0 else vix_cl
+            dd252_today_pct = float(dd252_w[i])
 
             m7_mtm_tot = 0.0
             m7_surviving: list[dict[str, Any]] = []
@@ -1162,22 +1229,43 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 tr["last_mid"] = mid
                 tr["last_rem_days"] = rem_d
                 if not tr["pending_exit"]:
-                    trig, rsn = (
-                        check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=False)
+                    tp_act, rsn = (
+                        check_tp_v2_split50(vix_cl, vix_prev_cl, vix_r, dd252_today_pct, cl, tr, rem_d, mid, is_base=False)
                         if tr["entry_date"] != d
-                        else (False, "")
+                        else ("none", "")
                     )
-                    if trig:
+                    if tp_act == "split_50":
+                        if d <= OPRA_CUTOFF_DATE and src != "exact":
+                            exec_fallbacks_opra += 1
+                        sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc, frac=0.5, override_reason=rsn)
+                        if ex_usd > 1e-10:
+                            core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
+                        tr["hedged_shares"] *= 0.5
+                        tr["entry_cost_usd"] *= 0.5
+                        tr["is_runner"] = True
+                        tr["runner_unlock_streak"] = 0
+                        val_u = tr["hedged_shares"] * mid
+                        tr["last_mtm_usd"] = val_u
+                        any_tp_today = True
+                        tp_triggers_today.append(f"m7:{rsn}")
+                    elif tp_act == "exit_100":
                         if d <= OPRA_CUTOFF_DATE and src != "exact":
                             exec_fallbacks_opra += 1
                         tr["exit_reason"] = rsn
                         sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
-                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc, frac=1.0, override_reason=rsn)
                         if ex_usd > 1e-10:
                             core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
-                        any_tp_today = True
-                        tp_triggers_today.append(f"m7:{rsn}")
+                        if "tp_" in rsn:
+                            any_tp_today = True
+                            tp_triggers_today.append(f"m7:{rsn}")
                         continue
+                    elif tr.get("is_runner", False):
+                        tr["runner_unlock_streak"] = (int(tr.get("runner_unlock_streak", 0)) + 1) if vix_r < 0.90 else 0
+                        if tr["runner_unlock_streak"] >= 6:
+                            tr["pending_exit"] = True
+                            tr["exit_reason"] = "roll_v2_runner_calm"
                     elif rem_d <= tr["roll_dte"]:
                         tr["pending_exit"] = True
                         tr["exit_reason"] = f"roll_{tr['roll_dte']}d"
@@ -1197,22 +1285,43 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 tr["last_mid"] = mid
                 tr["last_rem_days"] = rem_d
                 if not tr["pending_exit"]:
-                    trig, rsn = (
-                        check_tp_near_itm_late5x(vix_cl, vix_r, cl, tr, rem_d, mid, is_base=True)
+                    tp_act, rsn = (
+                        check_tp_v2_split50(vix_cl, vix_prev_cl, vix_r, dd252_today_pct, cl, tr, rem_d, mid, is_base=True)
                         if tr["entry_date"] != d
-                        else (False, "")
+                        else ("none", "")
                     )
-                    if trig:
+                    if tp_act == "split_50":
+                        if d <= OPRA_CUTOFF_DATE and src != "exact":
+                            exec_fallbacks_opra += 1
+                        sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc, frac=0.5, override_reason=rsn)
+                        if ex_usd > 1e-10:
+                            core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
+                        tr["hedged_shares"] *= 0.5
+                        tr["entry_cost_usd"] *= 0.5
+                        tr["is_runner"] = True
+                        tr["runner_unlock_streak"] = 0
+                        val_u = tr["hedged_shares"] * mid
+                        tr["last_mtm_usd"] = val_u
+                        any_tp_today = True
+                        tp_triggers_today.append(f"base:{rsn}")
+                    elif tp_act == "exit_100":
                         if d <= OPRA_CUTOFF_DATE and src != "exact":
                             exec_fallbacks_opra += 1
                         tr["exit_reason"] = rsn
                         sell_px = rb.exec_sell_price(bid, ask, mid, exec_mode)
-                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc)
+                        ex_usd = _record_exit(tr, i, rem_d, bid, ask, mid, sell_px, trade_qsrc, frac=1.0, override_reason=rsn)
                         if ex_usd > 1e-10:
                             core_shares += ex_usd / (cl * (1.0 + STOCK_REBAL_FEE))
-                        any_tp_today = True
-                        tp_triggers_today.append(f"base:{rsn}")
+                        if "tp_" in rsn:
+                            any_tp_today = True
+                            tp_triggers_today.append(f"base:{rsn}")
                         continue
+                    elif tr.get("is_runner", False):
+                        tr["runner_unlock_streak"] = (int(tr.get("runner_unlock_streak", 0)) + 1) if vix_r < 0.90 else 0
+                        if tr["runner_unlock_streak"] >= 6:
+                            tr["pending_exit"] = True
+                            tr["exit_reason"] = "roll_v2_runner_calm"
                     elif rem_d <= tr["roll_dte"]:
                         tr["pending_exit"] = True
                         if gate_ok_today:
@@ -1228,7 +1337,7 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
             core_nav_list.append(core_shares * cl + m7_mtm_tot + base_mtm_tot)
             active_puts_cnt_by_day[i] = len(m7_active) + len(base_active)
 
-            # 5.5 Strictly Causal 5D Post-TP Contango Lockout (BOTH books)
+            # 5.5 Strictly Causal V2 6D Post-TP Contango Lockout (TS < 0.90 x 6 consecutive trading days on BOTH books)
             if any_tp_today:
                 last_tp_d_seen = d
                 if not post_tp_lockout:
@@ -1252,9 +1361,9 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 if cur_ep is not None:
                     cur_ep["trading_days_locked"] += 1
             elif post_tp_lockout:
-                if vix_r < 1.00:
+                if vix_r < 0.90:
                     non_inv_streak += 1
-                    if non_inv_streak >= 5:
+                    if non_inv_streak >= 6:
                         post_tp_lockout = False
                         non_inv_streak = 0
                         if cur_ep is not None:
@@ -1317,8 +1426,11 @@ def run_full_opra_build(output_path: Path, fetch_live: bool = False) -> dict[str
                 "entry_vix": tr["entry_vix"],
                 "entry_vr": tr["entry_vr"],
                 "cost_usd": round(float(tr["entry_cost_usd"]), 2),
+                "orig_cost_usd": round(float(tr.get("orig_entry_cost_usd", tr["entry_cost_usd"])), 2),
                 "last_mtm_usd": round(float(tr["last_mtm_usd"]), 2),
                 "contracts": round(float(tr["hedged_shares"]) / 100.0, 2),
+                "orig_contracts": round(float(tr.get("orig_hedged_shares", tr["hedged_shares"])) / 100.0, 2),
+                "is_runner": bool(tr.get("is_runner", False)),
                 "quote_source": tr["quote_source"],
             })
 

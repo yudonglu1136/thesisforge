@@ -2851,9 +2851,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final actSlots = _n(tp['actionable_m7g_slots'])?.round() ?? 0;
     final actBud = _n(tp['actionable_m7g_budget_pct']) ?? (actSlots * 1.25);
     final m7Info = asMap(tp['m7g_ladder_and_bleed']);
-    final grossTurn = _n(m7Info['gross_turnover_pct_nav_yr']) ?? 4.97;
-    final salvPct = _n(m7Info['roll_salvage_pct']) ?? 66.4;
-    final netBleed = _n(m7Info['true_net_bleed_pct_nav_yr']) ?? 1.82;
+    final grossTurn = _n(m7Info['gross_turnover_pct_nav_yr']) ?? 4.95;
+    final salvPct = _n(m7Info['roll_salvage_pct']) ?? 70.5;
+    final netBleed = _n(m7Info['true_net_bleed_pct_nav_yr']) ?? 1.46;
     final vgStatus = text(tp['vol_gate_status']);
     final vgColor = vgStatus == 'ENTRY_ALLOWED'
         ? _mint
@@ -3897,9 +3897,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             Builder(
               builder: (_) {
                 final kOp = asMap(win['kpi_opra_verified_primary']);
-                final gTurn = _n(kOp['put_gross_turnover_pct_nav_yr']) ?? 4.97;
-                final rSalv = _n(kOp['put_roll_salvage_pct']) ?? 66.4;
-                final nBld = _n(kOp['put_true_net_bleed_pct_nav_yr']) ?? 1.82;
+                final gTurn = _n(kOp['put_gross_turnover_pct_nav_yr']) ?? 4.95;
+                final rSalv = _n(kOp['put_roll_salvage_pct']) ?? 70.5;
+                final nBld = _n(kOp['put_true_net_bleed_pct_nav_yr']) ?? 1.46;
                 return Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -4139,6 +4139,34 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
 
   String _pitReasonLabel(String r) {
     return switch (r) {
+      'tp_v2_t1_50' => w(
+        'V2 Split TP · Tranche 1 (50% Strict ITM & VIX↑)',
+        'V2 分批止盈 · 第一批 50%（严格实值且 VIX↑）',
+      ),
+      'base_tp_v2_t1_50' => w(
+        'Base V2 Split TP · Tranche 1 (50% Strict ITM & VIX↑)',
+        '常态盾 V2 分批止盈 · 第一批 50%（严格实值且 VIX↑）',
+      ),
+      'tp_v2_runner_climax' => w(
+        'V2 Crash Runner · Tranche 2 Climax (50%)',
+        'V2 暴跌主浪 Runner · 第二批极值全平 (50%)',
+      ),
+      'base_tp_v2_runner_climax' => w(
+        'Base V2 Runner · Tranche 2 Climax (50%)',
+        '常态盾 V2 Runner · 第二批极值全平 (50%)',
+      ),
+      'tp_v2_runner_21d' || 'base_tp_v2_runner_21d' => w(
+        'V2 Runner 21D Guardrail TP (50%)',
+        'V2 Runner 21D 时间护栏止盈 (50%)',
+      ),
+      'runner_21d_guard' || 'base_runner_21d_guard' => w(
+        'V2 Runner 21D Time Guardrail Exit (50%)',
+        'V2 Runner 21D 时间护栏退出 (50%)',
+      ),
+      'roll_v2_runner_calm' => w(
+        'V2 Runner Calm Recovery Roll (VR<0.90x6d)',
+        'V2 Runner 平静复位滚仓（连续6日 VR<0.90）',
+      ),
       'tp_near_itm' => w(
         'Right-Tail Full TP (Near-ITM / VIX>=45)',
         '右尾全额止盈（近实值 / VIX>=45）',
@@ -4250,9 +4278,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
         'strike': _n(t['strike']),
         'target_dte': _n(t['target_dte']),
         'roll_dte': _n(t['roll_dte']),
-        'contracts': _n(t['contracts']),
+        'contracts': _n(t['orig_contracts']) ?? _n(t['contracts']),
         'fill': _n(t['entry_fill']),
-        'amount_usd': _n(t['cost_usd']),
+        'amount_usd': _n(t['orig_cost_usd']) ?? _n(t['cost_usd']),
         'dte': _n(t['entry_dte']),
         'lot_pct': _n(t['entry_lot_pct']),
         'quote_source': text(t['quote_source']),
@@ -6714,8 +6742,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             const SizedBox(height: 12),
             Text(
               w(
-                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 21.37% CAGR / -23.07% MDD / 0.926 Calmar, \$833,777), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 21.18% CAGR / -23.07% MDD / 0.918 Calmar), and extended through 2026-11-25 (\$890,579 / 20.18% CAGR).',
-                '全站唯一锁定实盘规则集（单槽防过拟合版）：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 21.37% 年化 / -23.07% 最大回撤 / 0.926 Calmar（终值 \$833,777）；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）21.18% 年化 / -23.07% 最大回撤 / 0.918 Calmar；平滑延伸至 2026-11-25 净值达 \$890,579（20.18% 年化）。',
+                'Single locked production ruleset verified on 11Y MIT Real OPRA (2015-01-02 to 2025-12-15: 21.22% CAGR / -22.44% MDD / 0.945 Calmar, \$822,569), 5Y Zero-Splice OPRA (2020-12-03 to 2025-12-15: 20.34% CAGR / -21.82% MDD / 0.932 Calmar), and extended through 2026-11-25 (\$880,870 / 20.07% CAGR).',
+                '全站唯一锁定实盘规则集（单槽防过拟合 + V2 严格实值 50/50 分批止盈）：11年纯真实 MIT OPRA（2015-01-02 至 2025-12-15）实证 21.22% 年化 / -22.44% 最大回撤 / 0.945 Calmar（终值 \$822,569）；5年零拼接纯实盘窗口（2020-12-03 至 2025-12-15）20.34% 年化 / -21.82% 最大回撤 / 0.932 Calmar；平滑延伸至 2026-11-25 净值达 \$880,870（20.07% 年化）。',
               ),
               style: const TextStyle(
                 color: _fgMuted,
@@ -6756,8 +6784,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               ),
               bullets: [
                 w(
-                  'Sleeve A — B020 Baseline Floor (0.20% NAV): Active entry when VIX <= 20.0 AND VIX/VIX3M < 1.02 AND not in 5D Post-TP Lockout. Normal regime: buy 125 DTE -15% OTM QQQ Put (Hard 75D roll). Slow-Bear Latch override: NEVER open 125D — strictly open 90 DTE -15% OTM and hold to Hard 30 DTE salvage/roll.',
-                  'A 轨 · B020 常态基底盾（0.20% NAV）：当 VIX <= 20.0 且 VIX/VIX3M < 1.02 且未处 5日止盈冷冻期时建仓。常态买入 125 DTE、-15% OTM Put（剩 75 DTE 强滚）；一旦进入 +8% 慢熊锁存期严禁开 125D，只能开 90 DTE -15% OTM 并强行拿到 30 DTE 收回残值/滚仓。',
+                  'Sleeve A — B020 Baseline Floor (0.20% NAV): Active entry when VIX <= 20.0 AND VIX/VIX3M < 1.02 AND not in 6D Post-TP Lockout. Normal regime: buy 125 DTE -15% OTM QQQ Put (Hard 75D roll). Slow-Bear Latch override: NEVER open 125D — strictly open 90 DTE -15% OTM and hold to Hard 30 DTE salvage/roll.',
+                  'A 轨 · B020 常态基底盾（0.20% NAV）：当 VIX <= 20.0 且 VIX/VIX3M < 1.02 且未处 6日止盈冷冻期时建仓。常态买入 125 DTE、-15% OTM Put（剩 75 DTE 强滚）；一旦进入 +8% 慢熊锁存期严禁开 125D，只能开 90 DTE -15% OTM 并强行拿到 30 DTE 收回残值/滚仓。',
                 ),
                 w(
                   'Sleeve B — M7G Single-Slot Anti-Overfit Crisis Shield (Max 1 Slot x 1.25% NAV, ZERO Stacking): Composite Score = min(100, Pillar1_Top + Pillar2_Shock + 10 if M3 + 35 if M4_Latch_v2). Binary single-slot gate: Score >= 35 opens max 1 slot (1.25% NAV) — multi-slot stacking and extra score tiers are permanently disabled to prevent overfitting.',
@@ -6797,21 +6825,21 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               badge: '04',
               accent: _amber,
               title: w(
-                'Hard 75D/30D Roll Salvage Audit + Right-Tail Take-Profit (tp_near_itm_late5x) & 5D Lockout',
-                '四、75D/30D 强滚残值审计 + 右尾止盈（tp_near_itm_late5x）与 5日冷冻期',
+                'Hard 75D/30D Roll Salvage Audit + V2 Strict ITM 50/50 Split Take-Profit & 6D Lockout',
+                '四、75D/30D 强滚残值审计 + V2 严格实值 50/50 分批止盈与 6日冷冻期',
               ),
               bullets: [
                 w(
-                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 4.97% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 66.4% salvage on non-TP rolls so True Net Roll Bleed is ONLY 1.82% NAV/yr — while net put PnL with T+0 Close TP is +\$53,539 (1.34x payout ratio across 99 OPRA trades).',
-                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 4.97% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 66.4% 残值，真实年化净滚仓成本仅 1.82% NAV/yr；配合 T+0 尾盘止盈全期权账本净赚 +\$53,539（99 笔 OPRA 交易总赔付比 1.34x）。',
+                  'True Roll Cost vs Gross Turnover: Gross annual put turnover is 4.95% NAV/yr (11Y OPRA), NOT net bleed! Hard rolling at 75D (normal) and holding to 30D (Slow-Bear Latch 90D->30D) recovers 70.5% salvage on non-TP rolls so True Net Roll Bleed is ONLY 1.46% NAV/yr — while net put PnL with V2 50/50 Split TP is +\$40,802 (1.26x payout ratio across 103 OPRA legs).',
+                  '真实净磨损审计（勿把总换手误读为亏损）：11年总期权名义换手 4.95% NAV/yr，凭借常态 75D 硬滚与慢熊锁存期统一 90D->30D 强行收回，非止盈滚仓平均回收 70.5% 残值，真实年化净滚仓成本仅 1.46% NAV/yr；配合 V2 50/50 分批止盈全期权账本净赚 +\$40,802（103 笔 OPRA 腿总赔付比 1.26x）。',
                 ),
                 w(
-                  'Full Take-Profit (T+0 Same-Day Close 15:45-16:00 ET, 100% Liquidate): Triggered when (VIX/VIX3M >= 1.10 AND QQQ <= 1.05 x Strike [Near-ITM]) OR VIX >= 45.0. Late 5x Take-Profit: Remaining DTE <= 60D (Base 125D) or <= 45D (Crisis or 90D->30D) AND option ROI >= 5.0x -> 100% liquidate at T+0 Close.',
-                  '右尾全额止盈（T+0 当日尾盘 15:45-16:00 ET 限价全平）：满足（VIX/VIX3M >= 1.10 且 QQQ <= 1.05 x 行权价 [近实值]）或 VIX >= 45.0 即当日尾盘全平；末段 5x 止盈：剩 <= 60D（常态125D）或 <= 45D（危机/慢熊90D）且期权倍数 >= 5.0x 即当日尾盘全平。',
+                  'V2 Strict ITM + VIX-Up 50/50 Split TP (T+0 Close 15:55-16:00 ET): Tranche 1 (50%) fires strictly on ((VIX/VIX3M > 1.10 AND DD252 <= -15%) OR VIX > 45.0) AND (Spot <= Strike [Strict ITM]) AND (VIX_t > VIX_{t-1}) -> sell 50%, keep 50% Crash Runner. Tranche 2 (50% Runner) exits T+0 on Climax (((VIX >= 65.0) OR (Spot <= 0.85xStrike)) & VIX rising) or DTE <= 21, or Calm Recovery Roll (VIX/VIX3M < 0.90 x 6d). Retains Slow-Bear Late 5x Safeguard (<=60D Base / <=45D Crisis & >=5.0x -> 100% T+0).',
+                  'V2 严格实值 + VIX上涨 50/50 分批止盈（T+0 尾盘 15:55-16:00 ET 限价）：第一批 50% 严格要求（（VIX/VIX3M > 1.10 且 252日回撤 <= -15%）或 VIX > 45.0）且 严格实值（现价 <= 行权价）且 当日 VIX 上涨 -> 卖 50%，保留 50% 暴跌主浪 Runner（2020-03-09 不提前卖飞，03-12 卖 50% 10.93x、03-16 极值卖 50% 13.29x）；第二批 50% Runner 于极值（VIX >= 65 或深实值 <= 0.85x行权价且 VIX 上涨）、或剩 <= 21D 时退出，或连续 6 日 VR < 0.90 滚回常态护甲；保留慢熊末段 5x 兜底（<=60D 常态 / <=45D 危机且 >=5.0x 全平）。',
                 ),
                 w(
-                  'T+0 Close Lump-Sum QQQ Reinvestment & 5D Contango Lockout: 100% of harvested put cash buys QQQ lump-sum at T+0 Close (avoids 24h T+1 dead-cat bounce slippage). Both Base and Crisis books immediately lock out new entries until VIX/VIX3M < 1.00 for 5 consecutive trading days (eliminates post-crash IV-crush overpaying).',
-                  'T+0 尾盘一次性复投 QQQ 与 5日升水冷冻期：止盈现金在 T+0 当日尾盘 100% 一次性回买 QQQ（绝不等次日反抽吞噬溢价）；同时锁定 A/B 两轨新开仓，直到 VIX/VIX3M 连续 5 个交易日回到 < 1.00 升水区才解冻（杜绝暴跌后高 IV 追高挨双打）。',
+                  'T+0 Close Lump-Sum QQQ Reinvestment & 6D Contango Lockout: 100% of harvested put cash buys QQQ lump-sum at T+0 Close (avoids 24h T+1 dead-cat bounce slippage). Both Base and Crisis books lock out new entries until VIX/VIX3M < 0.90 for 6 consecutive trading days (eliminates post-crash IV-crush overpaying).',
+                  'T+0 尾盘一次性复投 QQQ 与 6日深度升水冷冻期：每批止盈现金均在 T+0 当日尾盘 100% 一次性回买 QQQ；同时锁定 A/B 两轨新开仓，直到 VIX/VIX3M 连续 6 个交易日回到 < 0.90 升水区才解冻（杜绝暴跌后高 IV 追高挨双打）。',
                 ),
               ],
             ),

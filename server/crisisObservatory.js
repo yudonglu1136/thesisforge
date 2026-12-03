@@ -959,22 +959,25 @@ export function extendV2LiveFromFeed(artifactObj, liveFeed, requestedAsOf) {
       contDays = 0;
     }
 
-    // Contango streak & Post-TP 5D Lockout (Plan D tp_near_itm_late5x: (VR>=1.10 & Near-ITM) OR VIX>=45.0)
+    // Contango streak & V2 Post-TP 6D Lockout (TS < 0.90 x 6d; V2 Strict ITM + VIX-Up 50/50 Split TP)
     contangoStreak = vr < 1.0 ? contangoStreak + 1 : 0;
     const openStrikes = Array.isArray(tail.put_gate_state?.open_puts_strikes)
       ? tail.put_gate_state.open_puts_strikes
       : [];
-    const nearItmLive = openStrikes.length
-      ? openStrikes.some(k => cl <= Number(k) * 1.05)
-      : ddAth <= -0.11;
-    if ((vr >= 1.1 && nearItmLive) || vix >= 45.0) {
+    const strictItmLive = openStrikes.length
+      ? openStrikes.some(k => cl <= Number(k))
+      : dd252 <= -0.15;
+    const prevVixLive = idx > 0 ? Number(yf.VIX[idx - 1]) : vix;
+    const vixUpLive = vix > prevVixLive;
+    const panicBranchLive = (vr > 1.1 && dd252 <= -0.15) || vix > 45.0;
+    if (panicBranchLive && strictItmLive && vixUpLive) {
       postTpLock = true;
       lockStreak = 0;
       lastTpDate = d;
     } else if (postTpLock) {
-      if (vr < 1.0) {
+      if (vr < 0.9) {
         lockStreak += 1;
-        if (lockStreak >= 5) {
+        if (lockStreak >= 6) {
           postTpLock = false;
           lockStreak = 0;
         }
@@ -1525,8 +1528,8 @@ export function buildLiveCockpit(
   let volGateReasonZh = '中低波窗口（VXN <= 27 且 VR < 1.02）：三支柱得分 >= 35 即可开单槽危机盾（严格最多 1 x 1.25% NAV，零叠加）。';
   if (postTpLock) {
     volGateStatus = 'POST_TP_LOCKOUT';
-    volGateReasonEn = `Post-TP 5D contango lockout active (${tpLockStreak}/5 consecutive days VIX/VIX3M < 1.00 since ${lastTpDate ?? 'last TP'}). BOTH Base & M7G books locked.`;
-    volGateReasonZh = `止盈后 5 日正向期限结构锁仓中（自 ${lastTpDate ?? '上次止盈'} 起连续 VIX/VIX3M < 1.00：${tpLockStreak}/5 天），常态与危机双账本均暂停追买新 Put。`;
+    volGateReasonEn = `V2 Post-TP 6D contango lockout active (${tpLockStreak}/6 consecutive days VIX/VIX3M < 0.90 since ${lastTpDate ?? 'last TP'}). BOTH Base & M7G books locked.`;
+    volGateReasonZh = `V2 止盈后 6 日深度升水锁仓中（自 ${lastTpDate ?? '上次止盈'} 起连续 VIX/VIX3M < 0.90：${tpLockStreak}/6 天），常态与危机双账本均暂停追买新 Put。`;
   } else if (vr >= 1.02 || vxn > (m4Ent ? 28.0 : 27.0)) {
     volGateStatus = 'HIGH_VOL_NO_CHASE';
     volGateReasonEn = `High-vol no-chase guard active (VXN ${vxn.toFixed(1)}, VIX/VIX3M ${vr.toFixed(3)}): Track A raw alert (${rawCrisisProb} / ${rawTargetSlots}/1 slot) reflects live stress, while Track B blocks paying panic IV.`;
@@ -1552,17 +1555,17 @@ export function buildLiveCockpit(
   if (postTpLock) {
     sleeveAStatus = 'POST_TP_LOCKOUT';
     sleeveATone = 'coral';
-    sleeveAValEn = `LOCKED ${tpLockStreak}/5D`;
-    sleeveAValZh = `止盈锁仓 ${tpLockStreak}/5 天`;
-    sleeveADetEn = `5D post-TP contango lockout blocks new 0.20% entries (${tpLockStreak}/5D VR < 1.00).`;
-    sleeveADetZh = `止盈后 5 日正向锁仓中（${tpLockStreak}/5 天），暂不重开 0.20% 常态盾。`;
+    sleeveAValEn = `LOCKED ${tpLockStreak}/6D`;
+    sleeveAValZh = `止盈锁仓 ${tpLockStreak}/6 天`;
+    sleeveADetEn = `V2 6D post-TP contango lockout blocks new 0.20% entries (${tpLockStreak}/6D VR < 0.90).`;
+    sleeveADetZh = `V2 止盈后 6 日锁仓中（${tpLockStreak}/6 天 VR < 0.90），暂不重开 0.20% 常态盾。`;
   } else if (vr >= 1.02) {
     sleeveAStatus = 'PAUSED_INVERTED';
     sleeveATone = 'coral';
     sleeveAValEn = `INVERTED (${vr.toFixed(2)}) · WATCH TP`;
     sleeveAValZh = `倒挂 (${vr.toFixed(2)}) · 盯止盈`;
-    sleeveADetEn = `VIX/VIX3M >= 1.02 inverted: no new 0.20% buys; existing put watches Near-ITM / VIX>=45 TP or Hard ${activeRollDte}D salvage.`;
-    sleeveADetZh = `期限结构倒挂 >= 1.02：暂停新开 0.20% 常态盾；已有仓位盯紧近实值/VIX>=45 止盈或 ${activeRollDte}D 回收。`;
+    sleeveADetEn = `VIX/VIX3M >= 1.02 inverted: no new 0.20% buys; existing put watches V2 Strict ITM & VIX-Up 50/50 TP or Hard ${activeRollDte}D salvage.`;
+    sleeveADetZh = `期限结构倒挂 >= 1.02：暂停新开 0.20% 常态盾；已有仓位盯紧 V2 严格实值且 VIX 上涨 50/50 止盈或 ${activeRollDte}D 回收。`;
   } else if (vix > 20.0) {
     sleeveAStatus = 'PAUSED_VIX_GT_20';
     sleeveATone = 'amber';
@@ -1606,10 +1609,10 @@ export function buildLiveCockpit(
   } else if (postTpLock) {
     sleeveBStatus = 'POST_TP_LOCKOUT';
     sleeveBTone = 'coral';
-    sleeveBValEn = `LOCKED ${tpLockStreak}/5D (RAW ${rawTargetSlots}/1)`;
-    sleeveBValZh = `止盈锁仓 ${tpLockStreak}/5 天（原 ${rawTargetSlots}/1）`;
-    sleeveBDetEn = `Raw alert ${rawCrisisProb} (${rawTargetSlots}/1 slot) lit, but 5D post-TP contango lockout blocks re-entry until 5D VR < 1.00.`;
-    sleeveBDetZh = `原始结构预警 ${rawCrisisProb}（对应 ${rawTargetSlots}/1 槽）已亮，但处于止盈后 5 日锁仓期，须待连续 5 日 VIX/3M < 1.00 解锁。`;
+    sleeveBValEn = `LOCKED ${tpLockStreak}/6D (RAW ${rawTargetSlots}/1)`;
+    sleeveBValZh = `止盈锁仓 ${tpLockStreak}/6 天（原 ${rawTargetSlots}/1）`;
+    sleeveBDetEn = `Raw alert ${rawCrisisProb} (${rawTargetSlots}/1 slot) lit, but V2 6D post-TP contango lockout blocks re-entry until 6D VR < 0.90.`;
+    sleeveBDetZh = `原始结构预警 ${rawCrisisProb}（对应 ${rawTargetSlots}/1 槽）已亮，但处于 V2 止盈后 6 日锁仓期，须待连续 6 日 VIX/3M < 0.90 解锁。`;
   } else if (rawCrisisProb >= 35 || stressPack.live_stress_index >= 50) {
     sleeveBStatus = 'RAW_ALERT_HIGH_VOL';
     sleeveBTone = 'amber';
@@ -1663,11 +1666,11 @@ export function buildLiveCockpit(
   const boxAnnualDragPct = r2(0.2 * boxRatePct);
 
   const rollStats = {
-    gross_turnover_pct_nav_yr: Number(rollEcon?.put_gross_turnover_pct_nav_yr ?? 4.97),
-    roll_salvage_pct: Number(rollEcon?.put_roll_salvage_pct ?? 66.4),
-    true_net_bleed_pct_nav_yr: Number(rollEcon?.put_true_net_bleed_pct_nav_yr ?? 1.82),
-    put_net_pnl_usd: Number(rollEcon?.put_net_pnl_usd ?? 145277.93),
-    put_payoff_mult: Number(rollEcon?.put_payoff_mult ?? 1.71),
+    gross_turnover_pct_nav_yr: Number(rollEcon?.put_gross_turnover_pct_nav_yr ?? 4.95),
+    roll_salvage_pct: Number(rollEcon?.put_roll_salvage_pct ?? 70.5),
+    true_net_bleed_pct_nav_yr: Number(rollEcon?.put_true_net_bleed_pct_nav_yr ?? 1.46),
+    put_net_pnl_usd: Number(rollEcon?.put_net_pnl_usd ?? 40802.17),
+    put_payoff_mult: Number(rollEcon?.put_payoff_mult ?? 1.26),
   };
 
   // Master Command Center Action Directive (Plan D Double-Champion)
@@ -1682,13 +1685,13 @@ export function buildLiveCockpit(
     actionCode = 'TRIGGER_FULL_TP';
     severity = 'action';
     headlineEn = tpVixPanicOk
-      ? `RIGHT-TAIL FULL TP ARMED · VIX Panic (${vix.toFixed(1)} >= 45.0) -> T+0 Close 100% Liquidate Active Puts`
-      : `RIGHT-TAIL FULL TP ARMED · Inverted (${vr.toFixed(3)} >= 1.10) & Near-ITM (QQQ <= $${nearItmThresholdSpot.toFixed(1)}) -> T+0 Close 100% Liquidate`;
+      ? `V2 50/50 SPLIT TP · Tranche 1 FIRED (Strict ITM & VIX ${vix.toFixed(1)} > 45 Rising) -> T+0 Close Sell 50%, Hold 50% Runner`
+      : `V2 50/50 SPLIT TP · Tranche 1 FIRED (Strict ITM <= $${refStrikeForTp} & VR ${vr.toFixed(3)} > 1.10, VIX Rising) -> T+0 Close Sell 50%`;
     headlineZh = tpVixPanicOk
-      ? `右尾全额止盈触发 · VIX 恐慌爆表（${vix.toFixed(1)} >= 45.0）-> T+0 当日尾盘 100% 清仓活跃 Put`
-      : `右尾全额止盈触发 · 期限倒挂（${vr.toFixed(3)} >= 1.10）且近实值（QQQ <= $${nearItmThresholdSpot.toFixed(1)}）-> T+0 当日尾盘 100% 清仓`;
-    summaryEn = 'Liquidate 100% of active Base & M7G puts at T+0 Close (15:45-16:00 ET IBKR Limit — do NOT wait for T+1 bounce), reinvest proceeds 100% lump-sum into QQQ at T+0 Close, and lock BOTH books for 5 consecutive contango days (VIX/VIX3M < 1.00).';
-    summaryZh = 'T+0 当日尾盘（美东 15:45-16:00 IBKR 限价单，绝不等次日反抽）100% 清仓全部活跃 Put，所得收益当日尾盘一次性 100% 全额回买 QQQ，并对常态/危机双账本开启止盈后 5 日正向期限结构锁仓。';
+      ? `V2 50/50 分批止盈 · 第一批触发（严格实值且 VIX ${vix.toFixed(1)} > 45 上涨）-> T+0 尾盘卖 50%，留 50% 主浪 Runner`
+      : `V2 50/50 分批止盈 · 第一批触发（严格实值 <= $${refStrikeForTp} 且倒挂 ${vr.toFixed(3)} > 1.10、VIX 上涨）-> T+0 尾盘卖 50%`;
+    summaryEn = 'T+0 Close (15:55-16:00 ET IBKR Limit): Sell 50% of active ITM puts, reinvest 100% of cash into QQQ same day, keep 50% Crash Runner for climax (VIX >= 65 or Spot <= 0.85xK & VIX rising) or DTE <= 21, and lock BOTH books until VIX/VIX3M < 0.90 for 6 consecutive trading days.';
+    summaryZh = 'T+0 当日尾盘（美东 15:55-16:00 IBKR 限价单）：卖出 50% 活跃实值 Put 并当日全额抄底 QQQ，保留剩余 50% 作为暴跌主浪 Runner（等 VIX >= 65 或深实值 <= 0.85xK 且 VIX 上涨，或剩 <= 21D 退出），同时开启双账本连续 6 日 VIX/VIX3M < 0.90 锁仓。';
   } else if (c2mConfirmed && (dbAthPct > 0 || kmAthPct > 0)) {
     actionCode = 'TRIGGER_CTA_ROTATION';
     severity = 'action';
@@ -1722,13 +1725,13 @@ export function buildLiveCockpit(
     actionCode = 'HOLD_HIGH_VOL_WATCH_TP';
     severity = stressPack.live_stress_index >= 75 ? 'crisis' : 'elevated';
     headlineEn = postTpLock
-      ? `ACTIVE STRESS (${stressPack.live_stress_index}/100) · 5D Post-TP Lockout (${tpLockStreak}/5D) · Natural Drift ${liveLev.toFixed(2)}x (No Forced Sell)`
-      : `HIGH-VOL STRESS (${stressPack.live_stress_index}/100) · Raw ${rawCrisisProb} (${rawTargetSlots}/1 Slot) · No IV Chasing, Watch Right-Tail TP`;
+      ? `ACTIVE STRESS (${stressPack.live_stress_index}/100) · V2 6D Post-TP Lockout (${tpLockStreak}/6D VR<0.90) · Natural Drift ${liveLev.toFixed(2)}x (No Forced Sell)`
+      : `HIGH-VOL STRESS (${stressPack.live_stress_index}/100) · Raw ${rawCrisisProb} (${rawTargetSlots}/1 Slot) · No IV Chasing, Watch V2 Split TP`;
     headlineZh = postTpLock
-      ? `高压危机态（压力 ${stressPack.live_stress_index}/100）· 止盈后 5D 锁仓（${tpLockStreak}/5 天）· 允许自然漂移 ${liveLev.toFixed(2)}x 绝不底部砍仓`
-      : `高压警戒态（压力 ${stressPack.live_stress_index}/100）· 原始预警 ${rawCrisisProb}（${rawTargetSlots}/1 槽）· 高波禁追，盯紧右尾止盈`;
-    summaryEn = `QQQ ${fmtSigned(ddAthPct, 2)}% from ATH, VIX ${vix.toFixed(2)}, VXN ${vxn.toFixed(2)}, VIX/VIX3M ${vr.toFixed(3)}. Natural leverage ${liveLev.toFixed(2)}x (PM cushion ${pmCrashLivePct}%). ${c2mActive ? `CONT_2M timer running: ${c2mDays}/60d.` : `Watch Full TP (VR>=1.10 & Near-ITM <=$${nearItmThresholdSpot.toFixed(0)} OR VIX>=45).`}`;
-    summaryZh = `QQQ 距前高 ${fmtSigned(ddAthPct, 2)}%，VIX ${vix.toFixed(2)}，VXN ${vxn.toFixed(2)}，VIX/VIX3M ${vr.toFixed(3)}。当前杠杆 ${liveLev.toFixed(2)}x（IBKR PM 强平垫 ${pmCrashLivePct}%）。${c2mActive ? `双CTA CONT_2M 计时运行中：连续 ${c2mDays}/60 天。` : `盯防右尾止盈（VR>=1.10 且近实值 <=$${nearItmThresholdSpot.toFixed(0)} 或 VIX>=45）。`}`;
+      ? `高压危机态（压力 ${stressPack.live_stress_index}/100）· V2 止盈后 6D 锁仓（${tpLockStreak}/6 天）· 允许自然漂移 ${liveLev.toFixed(2)}x 绝不底部砍仓`
+      : `高压警戒态（压力 ${stressPack.live_stress_index}/100）· 原始预警 ${rawCrisisProb}（${rawTargetSlots}/1 槽）· 高波禁追，盯紧 V2 分批止盈`;
+    summaryEn = `QQQ ${fmtSigned(ddAthPct, 2)}% from ATH, VIX ${vix.toFixed(2)}, VXN ${vxn.toFixed(2)}, VIX/VIX3M ${vr.toFixed(3)}. Natural leverage ${liveLev.toFixed(2)}x (PM cushion ${pmCrashLivePct}%). ${c2mActive ? `CONT_2M timer running: ${c2mDays}/60d.` : `Watch V2 50/50 TP (Strict ITM <=$${refStrikeForTp} & VIX rising).`}`;
+    summaryZh = `QQQ 距前高 ${fmtSigned(ddAthPct, 2)}%，VIX ${vix.toFixed(2)}，VXN ${vxn.toFixed(2)}，VIX/VIX3M ${vr.toFixed(3)}。当前杠杆 ${liveLev.toFixed(2)}x（IBKR PM 强平垫 ${pmCrashLivePct}%）。${c2mActive ? `双CTA CONT_2M 计时运行中：连续 ${c2mDays}/60 天。` : `盯防 V2 50/50 止盈（严格实值 <=$${refStrikeForTp} 且 VIX 上涨）。`}`;
   } else if (sleeveAStatus === 'OPEN_READY') {
     actionCode = 'OPEN_SLEEVE_A';
     severity = 'calm';
@@ -2253,7 +2256,8 @@ export function buildLiveCockpit(
       post_tp_lockout: {
         active: postTpLock,
         non_inv_streak: tpLockStreak,
-        target_days: 5,
+        target_days: 6,
+        lockout_vr_max: 0.9,
         last_tp_trigger_date: lastTpDate,
       },
       sleeve_a_gate: {
@@ -2657,8 +2661,8 @@ function buildPitHistoryForWindow(activeWin, targetDate) {
         entry_sk20_10: t.entry_sk20_10 ?? null,
         entry_vix: t.entry_vix ?? null,
         entry_vr: t.entry_vr ?? null,
-        contracts: t.contracts ?? null,
-        cost_usd: t.cost_usd,
+        contracts: t.orig_contracts ?? t.contracts ?? null,
+        cost_usd: t.orig_cost_usd ?? t.cost_usd,
         eventual_exit_date: t.exit_date,
         eventual_roi_mult: t.roi_mult,
         eventual_reason: t.exit_reason,
@@ -2694,8 +2698,8 @@ function buildPitHistoryForWindow(activeWin, targetDate) {
         entry_sk20_10: op.entry_sk20_10 ?? null,
         entry_vix: op.entry_vix ?? null,
         entry_vr: op.entry_vr ?? null,
-        contracts: op.contracts ?? null,
-        cost_usd: op.cost_usd,
+        contracts: op.orig_contracts ?? op.contracts ?? null,
+        cost_usd: op.orig_cost_usd ?? op.cost_usd,
         reason: 'open_ibkr_limit_35pct',
         quote_source: op.quote_source ?? (op.entry_date > (activeWin.opra_cutoff_date ?? '2025-12-15') ? 'BSM_SIM_2026' : 'REAL_OPRA'),
       });
