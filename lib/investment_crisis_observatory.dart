@@ -1138,6 +1138,11 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
 
           const SizedBox(height: 12),
 
+          // Compact Three-Pillar Live Status Strip (P1 / P2 / P3 + all 6 sensors visible immediately)
+          _buildCompactThreePillarStrip(pillars, isCompact: isCompact),
+
+          const SizedBox(height: 12),
+
           // Compact Inline Position Calculator Strip
           Container(
             key: const ValueKey('crisis-v2-sizer'),
@@ -1234,6 +1239,246 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCompactThreePillarStrip(
+    Map<String, dynamic> tp, {
+    required bool isCompact,
+  }) {
+    final pillars = asList(tp['pillars']);
+    if (pillars.isEmpty) return const SizedBox.shrink();
+    final rawProb = _n(tp['raw_crisis_prob'])?.round() ?? 0;
+    final actSlots = _n(tp['actionable_m7g_slots'])?.round() ?? 0;
+    final vgStatus = text(tp['vol_gate_status']);
+    final vgColor = vgStatus == 'OPEN_LOW_VOL' || vgStatus == 'M4_DEADCAT_OPEN'
+        ? _mint
+        : (vgStatus == 'POST_TP_LOCKOUT' ? _coral : _amber);
+
+    return Container(
+      key: const ValueKey('crisis-v2-pillars-strip'),
+      padding: EdgeInsets.all(isCompact ? 10 : 12),
+      decoration: BoxDecoration(
+        color: _bgInset,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _borderLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 5,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                w(
+                  'Three-Pillar Live Status (6 Sensors)',
+                  '三大支柱实时状态（6 传感器明细）',
+                ),
+                style: const TextStyle(
+                  color: _fgPrimary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  _pillBadge(
+                    w(
+                      'Structure $rawProb/100 (>=35 -> 1 Slot)',
+                      '结构总分 $rawProb/100 (>=35 触发单槽)',
+                    ),
+                    rawProb >= 35 ? _amber : _sky,
+                  ),
+                  _pillBadge(
+                    w(
+                      'Actionable $actSlots/1 Slot',
+                      '当前可开 $actSlots/1 槽',
+                    ),
+                    actSlots > 0 ? _mint : vgColor,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          LayoutBuilder(
+            builder: (_, c) {
+              final cols = c.maxWidth >= 840 ? 3 : 1;
+              final cardW = (c.maxWidth - (cols - 1) * 10) / cols;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  for (final rawP in pillars)
+                    Builder(
+                      builder: (_) {
+                        final pil = asMap(rawP);
+                        final pid = text(pil['id']);
+                        final pRaw = _n(pil['raw_score'])?.round() ?? 0;
+                        final pMax = _n(pil['max_score'])?.round() ?? 45;
+                        final pEntryLit = pil['entry_lit'] == true;
+                        final pRawLit = pil['raw_alert_lit'] == true;
+                        final pCol = pEntryLit
+                            ? _mint
+                            : (pRawLit ? _amber : _slate);
+                        final sensors = asList(pil['sensors']);
+
+                        return Container(
+                          key: ValueKey('crisis-pillar-card-$pid'),
+                          width: cardW,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _bgObsidian,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: (pEntryLit || pRawLit)
+                                  ? pCol.withValues(alpha: 0.55)
+                                  : _borderLine,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      w(text(pil['title_en']), text(pil['title_zh'])),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: (pEntryLit || pRawLit)
+                                            ? _fgPrimary
+                                            : _fgMuted,
+                                        fontSize: 11.4,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  _pillBadge('$pRaw / $pMax', pCol),
+                                ],
+                              ),
+                              const SizedBox(height: 7),
+                              for (var si = 0; si < sensors.length; si++) ...[
+                                if (si > 0)
+                                  const Divider(
+                                    height: 10,
+                                    thickness: 0.6,
+                                    color: _borderLine,
+                                  ),
+                                _buildCompactSensorLine(asMap(sensors[si])),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactSensorLine(Map<String, dynamic> s) {
+    final sid = text(s['id']);
+    final pts = _n(s['points'])?.round() ?? 0;
+    final st = text(s['status_code']);
+    final ent = s['entry_triggered'] == true;
+    final raw = s['raw_alert'] == true;
+    final Color col;
+    final String tag;
+    if (ent) {
+      col = _mint;
+      tag = w('OPEN +$pts', '可开 +$pts');
+    } else if (raw || st == 'RAW_ALERT_HIGH_VOL') {
+      col = _amber;
+      tag = w('LIT · NO CHASE', '已亮·禁追');
+    } else if (st == 'LATCH_OFF') {
+      col = _slate;
+      tag = w('LATCH OFF', '锁存关');
+    } else {
+      col = _slate;
+      tag = w('CALM', '平静');
+    }
+
+    final metrics = asList(s['metrics']);
+    String metricHint = '';
+    if (metrics.isNotEmpty) {
+      final m0 = asMap(metrics.first);
+      metricHint =
+          '${w(text(m0['label_en']), text(m0['label_zh']))}: ${text(m0['value'])}';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: (ent || raw) ? col : _slate.withValues(alpha: 0.55),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${w(text(s['name_en']), text(s['name_zh']))} (+$pts)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: (ent || raw) ? _fgPrimary : _fgMuted,
+                  fontSize: 10.8,
+                  fontWeight: (ent || raw) ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              key: ValueKey('crisis-sensor-status-$sid'),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: col.withValues(alpha: (ent || raw) ? 0.16 : 0.10),
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: col.withValues(alpha: (ent || raw) ? 0.55 : 0.30),
+                ),
+              ),
+              child: Text(
+                tag,
+                style: TextStyle(
+                  color: (ent || raw) ? col : _fgMuted,
+                  fontSize: 9.6,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (metricHint.isNotEmpty) ...[
+          const SizedBox(height: 2.5),
+          Padding(
+            padding: const EdgeInsets.only(left: 13),
+            child: Text(
+              metricHint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _fgMuted, fontSize: 9.9),
+            ),
+          ),
+        ],
+      ],
     );
   }
 

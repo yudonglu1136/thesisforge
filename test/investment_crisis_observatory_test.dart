@@ -195,6 +195,13 @@ void main() {
       expect(find.byKey(const ValueKey('crisis-wf-crisis')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-wf-tp')), findsOneWidget);
       expect(find.byKey(const ValueKey('crisis-wf-cta')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-pillars-strip')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-pillar-card-P1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-pillar-card-P2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-pillar-card-P3')), findsOneWidget);
+      for (final sid in ['M0', 'M6', 'M2', 'M5', 'M4', 'M3']) {
+        expect(find.byKey(ValueKey('crisis-sensor-status-$sid')), findsOneWidget);
+      }
       expect(find.byKey(const ValueKey('crisis-v2-sizer')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('crisis-tail-surface-section')),
@@ -523,6 +530,7 @@ void main() {
       expect(find.textContaining('PLAN D'), findsNothing);
       expect(find.textContaining('LambdaClass'), findsNothing);
       expect(find.byKey(const ValueKey('crisis-v2-workflow-grid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('crisis-v2-pillars-strip')), findsOneWidget);
       expect(find.byKey(const ValueKey('qqq-put-valuation-grid')), findsOneWidget);
       expect(find.byKey(const ValueKey('qqq-125d-contracts-table')), findsOneWidget);
       expect(find.textContaining('9D 18.3 -> 30D 18.7 -> 3M 20.6 -> 6M 22.1'), findsOneWidget);
