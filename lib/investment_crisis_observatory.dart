@@ -1692,7 +1692,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final liqTier = text(c['liquidityTier']);
     final liqColor = liqTier == 'tight'
         ? _mint
-        : (liqTier == 'limitable' ? _amber : _coral);
+        : (liqTier == 'clean'
+            ? _sky
+            : (liqTier == 'limitable' ? _amber : _coral));
     final accent = _toneColor(text(c['badgeAccent']).isNotEmpty
         ? text(c['badgeAccent'])
         : (rank == 1 ? 'mint' : (rank == 2 ? 'sky' : 'amber')));
