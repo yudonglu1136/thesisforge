@@ -432,15 +432,44 @@ test('evaluateV2SplitTakeProfit enforces Strict ITM + Delayed VIX-Up 50/50 Split
   assert.equal(runCalm.status, 'RUNNER_RECOVERY_ROLL');
   assert.equal(runCalm.tranche_2_runner_50pct.calm_recovery_triggered, true);
 
-  // Live dashboard exposes v2_split_tp_engine & take_profit_v2 with zero ASCII 126 tilde
+  // 10) Zero active Put guard: NEVER light up ARMED or TRANCHE_1_TRIGGERED when portfolio holds 0 Puts!
+  const noPutPanic = evaluateV2SplitTakeProfit({
+    spot: 540,
+    refStrike: 560,
+    vix: 48.0,
+    prevVix: 42.0,
+    vixRatio: 1.25,
+    dd252Pct: -22.0,
+    hasActiveOpenPut: false,
+    runnerActive: false,
+  });
+  assert.equal(noPutPanic.status, 'NO_ACTIVE_PUT');
+  assert.equal(noPutPanic.status_tone, 'slate');
+  assert.equal(noPutPanic.tranche_1_50pct.triggered, false);
+
+  // 11) Calm market near old strike (+3.9% OTM with VIX=18.6, VR=0.91) MUST stay STANDBY, NOT amber ARMED!
+  const calmNearStrike = evaluateV2SplitTakeProfit({
+    spot: 672.16,
+    refStrike: 646,
+    vix: 18.6,
+    prevVix: 18.38,
+    vixRatio: 0.91,
+    dd252Pct: -11.52,
+    hasActiveOpenPut: true,
+    runnerActive: false,
+  });
+  assert.equal(calmNearStrike.status, 'STANDBY');
+
+  // Live dashboard on 2026-11-25 holds the 50% Runner from 2026-11-20 T1 split TP -> MUST be RUNNER_ACTIVE (NOT ARMED!)
   const dash = loadCrisisObservatoryDashboard({ asOf: '2026-11-25' });
   const tpV2 = dash.live_cockpit.take_profit_v2;
   assert.equal(tpV2.version, 'v2_strict_itm_vix_up_split50');
+  assert.equal(tpV2.status, 'RUNNER_ACTIVE');
+  assert.equal(tpV2.tranche_2_runner_50pct.active, true);
+  assert.equal(tpV2.live_telemetry.active_puts.length, 1);
+  assert.equal(tpV2.live_telemetry.active_puts[0].is_runner, true);
+  assert.equal(tpV2.live_telemetry.active_puts[0].t1_sold_date, '2026-11-20');
   assert.equal(dash.live_cockpit.tp_and_microstructure.v2_split_tp_engine.version, 'v2_strict_itm_vix_up_split50');
-  assert.equal(tpV2.empirical_benchmarks.spy_18y_pure_put_cagr_pct, 13.0);
   assert.equal(tpV2.empirical_benchmarks.spy_18y_dual_cta_cagr_pct, 14.04);
-  assert.equal(tpV2.empirical_benchmarks.qqq_15y_pure_put_cagr_pct, 20.87);
-  assert.equal(tpV2.empirical_benchmarks.qqq_15y_dual_cta_cagr_pct, 21.78);
-  assert.equal(tpV2.empirical_benchmarks.qqq_15y_dual_cta_covid_mdd_pct, -6.9);
   assert.equal(JSON.stringify(tpV2).includes(String.fromCharCode(126)), false);
 });

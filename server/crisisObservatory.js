@@ -1157,7 +1157,8 @@ export function evaluateV2SplitTakeProfit({
   lockoutActive = false,
   unlockStreak = 0,
   slowBearLatch = false,
-  hasActiveOpenPut = false,
+  hasActiveOpenPut = true,
+  activePuts = [],
 } = {}) {
   const s = Number(spot);
   const k15 = Number.isFinite(Number(refStrike)) && Number(refStrike) > 0 ? Number(refStrike) : Math.round(s * 0.85);
@@ -1167,6 +1168,7 @@ export function evaluateV2SplitTakeProfit({
   const pv = Number.isFinite(Number(prevVix)) ? Number(prevVix) : v;
   const vr = Number(vixRatio);
   const dd252 = Number(dd252Pct);
+  const hasAnyPut = Boolean(hasActiveOpenPut) || Boolean(runnerActive);
 
   const vixDelta = r2(v - pv);
   const vixUp = v > pv;
@@ -1181,9 +1183,9 @@ export function evaluateV2SplitTakeProfit({
   const branchTermDd = vr > 1.1 && dd252 <= -15.0;
   const branchVix45 = v > 45.0;
   const panicBranchLit = branchTermDd || branchVix45;
-  const tranche1Triggered = panicBranchLit && strictItm && vixUp;
-  const blockedByOtmGuard = panicBranchLit && !strictItm;
-  const blockedByVixDownGuard = panicBranchLit && strictItm && !vixUp;
+  const tranche1Triggered = hasAnyPut && !runnerActive && panicBranchLit && strictItm && vixUp;
+  const blockedByOtmGuard = hasAnyPut && !runnerActive && panicBranchLit && !strictItm;
+  const blockedByVixDownGuard = hasAnyPut && !runnerActive && panicBranchLit && strictItm && !vixUp;
 
   // Exact Tranche-2 (50% Crash Runner) Exit Paths:
   // Climax: ((VIX >= 65.0) OR (Spot <= 0.85 * Strike)) AND (VIX_t > VIX_{t-1})
@@ -1192,18 +1194,20 @@ export function evaluateV2SplitTakeProfit({
   const deepItmTargetSpot = r2(k15 * 0.85);
   const runnerVix65Hit = v >= 65.0;
   const runnerDeepItmHit = s <= k15 * 0.85;
-  const runnerClimaxTriggered = (runnerVix65Hit || runnerDeepItmHit) && vixUp;
-  const runnerDteExit = runnerRemDte !== null && runnerRemDte !== undefined && Number(runnerRemDte) <= 21;
-  const runnerCalmRecovery = !runnerClimaxTriggered && !runnerDteExit && vr < 0.9 && Number(unlockStreak) >= 6;
+  const runnerClimaxTriggered = Boolean(runnerActive) && (runnerVix65Hit || runnerDeepItmHit) && vixUp;
+  const runnerDteExit =
+    Boolean(runnerActive) && runnerRemDte !== null && runnerRemDte !== undefined && Number(runnerRemDte) <= 21;
+  const runnerCalmRecovery =
+    Boolean(runnerActive) && !runnerClimaxTriggered && !runnerDteExit && vr < 0.9 && Number(unlockStreak) >= 6;
 
   // Roll anchor: 75 DTE normal (30 DTE under Slow-Bear Latch 90D->30D mandate)
   const rollDte = slowBearLatch ? 30 : 75;
   const entryAnchorEn = slowBearLatch
     ? 'Slow-Bear Latch Active: 90D -> 30D Hard Roll (-15% OTM)'
-    : '3-Pillar: 125–155D / -15%..-18% OTM | Always-On: 150D / -18% OTM | Hard 75D Roll';
+    : 'Static QQQ 125D -15% OTM · Hard 75D Roll';
   const entryAnchorZh = slowBearLatch
     ? '慢熊锁存激活：强制 90D -> 30D 强滚（-15% OTM）'
-    : '三支柱开仓：125–155D / -15%..-18% OTM | 常态护甲：150D / -18% OTM | 75D 硬滚';
+    : '静态 QQQ 125D -15% OTM · 75D 硬滚';
 
   let statusCode = 'STANDBY';
   let statusLabelEn = 'STANDBY';
@@ -1214,7 +1218,16 @@ export function evaluateV2SplitTakeProfit({
   let actionOrderZh =
     `平稳持有并按 ${rollDte} DTE 纪律滚仓。每日 15:55 ET 核查：第一批 50% 止盈须严格满足现价 <= $${k15.toFixed(0)}（距严格实值尚差 ${distanceToItmPct > 0 ? `${distanceToItmPct.toFixed(1)}%` : '已入实值'}）且当日 VIX 上涨。`;
 
-  if (runnerActive) {
+  if (!hasAnyPut) {
+    statusCode = 'NO_ACTIVE_PUT';
+    statusLabelEn = 'NO ACTIVE PUT · IDLE';
+    statusLabelZh = '无活跃 Put · 休眠';
+    statusTone = 'slate';
+    actionOrderEn =
+      'Strategy book currently holds 0 open Put contracts. V2 50/50 take-profit monitoring is idle until a new Base (0.20%) or Crisis Single-Slot (1.25%) Put is opened.';
+    actionOrderZh =
+      '策略账本当前未持有活跃 Put 合约，V2 50/50 止盈监控自动休眠，待新开常态底盾（0.20%）或危机单槽（1.25%）后重新启用。';
+  } else if (runnerActive) {
     if (runnerClimaxTriggered || runnerDteExit) {
       statusCode = 'RUNNER_EXIT_TRIGGERED';
       statusLabelEn = 'RUNNER EXIT (SELL 50%)';
@@ -1271,8 +1284,7 @@ export function evaluateV2SplitTakeProfit({
     blockedByVixDownGuard ||
     vr >= 1.02 ||
     v >= 30.0 ||
-    dd252 <= -12.0 ||
-    distanceToItmPct <= 5.0
+    (dd252 <= -12.0 && vr >= 0.98)
   ) {
     statusCode = 'ARMED';
     statusLabelEn = blockedByOtmGuard
@@ -1320,7 +1332,10 @@ export function evaluateV2SplitTakeProfit({
       spy_spot: Number.isFinite(Number(spySpot)) ? r2(Number(spySpot)) : null,
       ref_strike_15: r2(k15),
       ref_strike_18: r2(k18),
-      has_active_open_put: Boolean(hasActiveOpenPut),
+      has_active_open_put: hasAnyPut,
+      active_put_count: Array.isArray(activePuts) ? activePuts.length : hasAnyPut ? 1 : 0,
+      active_puts: Array.isArray(activePuts) ? activePuts : [],
+      runner_rem_dte: runnerRemDte !== null && runnerRemDte !== undefined ? Number(runnerRemDte) : null,
       distance_to_itm_pct: distanceToItmPct,
       distance_to_itm_18_pct: distanceToItm18Pct,
       strict_itm_ok: strictItm,
@@ -1420,6 +1435,7 @@ export function buildLiveCockpit(
     isPitReplay = false,
     rollEcon = null,
     openStrikes = null,
+    openPuts = null,
     liveGrossLev = null,
     peakDriftLev = 1.257,
     prevVix = null,
@@ -1627,7 +1643,32 @@ export function buildLiveCockpit(
   const strike15Round = Math.round(qqq * 0.85);
 
   // Right-Tail Take-Profit: V2 Strict ITM + Delayed VIX-Up 50/50 Split Engine (plus legacy near-ITM indicators)
-  const activeStrikesArr = Array.isArray(openStrikes) && openStrikes.length ? openStrikes.map(Number).filter(Number.isFinite) : [];
+  const openPutsArr = Array.isArray(openPuts)
+    ? openPuts
+        .filter(p => p && Number.isFinite(Number(p.strike)) && (p.rem_dte === undefined || Number(p.rem_dte) > 0))
+        .map(p => ({
+          tranche_id: p.tranche_id ?? null,
+          sleeve: p.sleeve ?? 'base',
+          exp: p.exp ?? null,
+          strike: r2(Number(p.strike)),
+          rem_dte: p.rem_dte !== undefined && p.rem_dte !== null ? Number(p.rem_dte) : null,
+          entry_date: p.entry_date ?? null,
+          t1_sold_date: p.t1_sold_date ?? null,
+          is_runner: Boolean(p.is_runner),
+        }))
+    : null;
+  const activeStrikesArr =
+    openPutsArr !== null
+      ? openPutsArr.map(p => Number(p.strike)).filter(Number.isFinite)
+      : Array.isArray(openStrikes) && openStrikes.length
+        ? openStrikes.map(Number).filter(Number.isFinite)
+        : [];
+  const runnerPutsArr = openPutsArr ? openPutsArr.filter(p => p.is_runner) : [];
+  const nonRunnerPutsArr = openPutsArr ? openPutsArr.filter(p => !p.is_runner) : [];
+  const runnerActiveNow = runnerPutsArr.length > 0 && nonRunnerPutsArr.length === 0;
+  const runnerRemDteNow = runnerPutsArr.length
+    ? Math.min(...runnerPutsArr.map(p => (p.rem_dte !== null ? p.rem_dte : 999)))
+    : null;
   const refStrikeForTp = activeStrikesArr.length ? Math.max(...activeStrikesArr) : strike15Round;
   const strike18Round = Math.round(qqq * 0.82);
   const resolvedPrevVix = Number.isFinite(Number(prevVix))
@@ -1644,10 +1685,13 @@ export function buildLiveCockpit(
     prevVix: resolvedPrevVix,
     vixRatio: vr,
     dd252Pct,
+    runnerActive: runnerActiveNow,
+    runnerRemDte: runnerRemDteNow !== null && runnerRemDteNow < 999 ? runnerRemDteNow : null,
     lockoutActive: postTpLock,
     unlockStreak: tpLockStreak,
     slowBearLatch: latchArmed,
     hasActiveOpenPut: activeStrikesArr.length > 0,
+    activePuts: openPutsArr ?? [],
   });
   const nearItmThresholdSpot = r2(refStrikeForTp * 1.05);
   const nearItmOk = activeStrikesArr.length ? qqq <= nearItmThresholdSpot : ddAthPct <= -11.0;
@@ -2465,8 +2509,33 @@ export function loadCrisisObservatoryDashboard({
   const rollEconRef = win11?.kpi_opra_verified_primary ?? win11?.kpi_primary ?? null;
   const peakDriftLev = Number(win11?.kpi_primary?.peak_gross_leverage ?? 1.257);
   const pitHistNow = buildPitHistoryForWindow(activeWin, effectiveAsOf);
-  const openStrikesNow = (pitHistNow?.active_puts_on_date ?? []).map(p => Number(p.strike)).filter(Number.isFinite);
-  const openStrikesFallback = (activeWin?.open_puts_at_end ?? []).map(p => Number(p.strike)).filter(Number.isFinite);
+  const winEndDate = activeWin?.end_date ?? '2025-12-15';
+  const t1DateByTranche = new Map();
+  for (const t of activeWin?.put_ledger ?? []) {
+    if (String(t.exit_reason ?? '').includes('t1_50') && t.tranche_id != null) {
+      t1DateByTranche.set(t.tranche_id, t.exit_date);
+    }
+  }
+  const openPutsNow =
+    effectiveAsOf <= winEndDate
+      ? (pitHistNow?.active_puts_on_date ?? [])
+      : (activeWin?.open_puts_at_end ?? [])
+          .map(op => {
+            const remDte = Math.max(0, diffCalendarDaysIso(op.exp, effectiveAsOf));
+            return {
+              ...op,
+              rem_dte: remDte,
+              is_runner: Boolean(op.is_runner),
+              t1_sold_date: t1DateByTranche.get(op.tranche_id) ?? null,
+            };
+          })
+          .filter(op => {
+            if (op.rem_dte <= 0) return false;
+            // If this 50% Runner's post-TP lockout already unlocked (6d VR<0.90) after window end, it has rolled off
+            if (op.is_runner && !selectedRow.tp_lock) return false;
+            return true;
+          });
+  const openStrikesNow = openPutsNow.map(p => Number(p.strike)).filter(Number.isFinite);
   const liveGrossLevNow = pitHistNow?.nav_snapshot?.lev ?? null;
 
   const freshness = {
@@ -2506,7 +2575,8 @@ export function loadCrisisObservatoryDashboard({
     live_cockpit: buildLiveCockpit(selectedRow, {
       isPitReplay,
       rollEcon: rollEconRef,
-      openStrikes: openStrikesNow.length ? openStrikesNow : openStrikesFallback,
+      openStrikes: openStrikesNow,
+      openPuts: openPutsNow,
       liveGrossLev: liveGrossLevNow,
       peakDriftLev,
       prevVix: prevVixForRow,
@@ -2741,12 +2811,20 @@ function buildPitHistoryForWindow(activeWin, targetDate) {
   // Active open Put tranches held on targetDate (entry_date <= targetDate < exit_date)
   const activePuts = [];
   const seenActive = new Set();
+  const t1SoldDateByTranche = new Map();
+  for (const t of putLedger) {
+    if (String(t.exit_reason ?? '').includes('t1_50') && t.tranche_id != null && t.exit_date < targetDate) {
+      t1SoldDateByTranche.set(t.tranche_id, t.exit_date);
+    }
+  }
   const winEnd = activeWin.end_date ?? '2025-12-15';
   const winStart = activeWin.start_date ?? '2015-01-02';
   if (targetDate >= winStart && targetDate <= winEnd) {
     for (const t of putLedger) {
       if (t.entry_date <= targetDate && targetDate < t.exit_date && !seenActive.has(t.tranche_id)) {
         seenActive.add(t.tranche_id);
+        const t1Date = t1SoldDateByTranche.get(t.tranche_id) ?? null;
+        const isRunner = Boolean(t1Date) || String(t.exit_reason ?? '').includes('runner');
         activePuts.push({
           tranche_id: t.tranche_id,
           sleeve: t.sleeve,
@@ -2758,15 +2836,19 @@ function buildPitHistoryForWindow(activeWin, targetDate) {
           entry_lot_pct: t.entry_lot_pct ?? null,
           cost_usd: t.cost_usd,
           contracts: t.contracts ?? null,
+          is_runner: Boolean(t1Date),
+          t1_sold_date: t1Date,
           eventual_exit_date: t.exit_date,
           eventual_roi_mult: t.roi_mult,
           eventual_reason: t.exit_reason,
+          _runner_leg: isRunner,
         });
       }
     }
     for (const op of openEnd) {
       if (op.entry_date <= targetDate && !seenActive.has(op.tranche_id)) {
         seenActive.add(op.tranche_id);
+        const t1Date = t1SoldDateByTranche.get(op.tranche_id) ?? null;
         activePuts.push({
           tranche_id: op.tranche_id,
           sleeve: op.sleeve,
@@ -2778,6 +2860,8 @@ function buildPitHistoryForWindow(activeWin, targetDate) {
           entry_lot_pct: op.entry_lot_pct ?? null,
           cost_usd: op.cost_usd,
           contracts: op.contracts ?? null,
+          is_runner: Boolean(t1Date) || (Boolean(op.is_runner) && targetDate > (op.entry_date ?? '')),
+          t1_sold_date: t1Date,
           eventual_exit_date: null,
           eventual_roi_mult: null,
           eventual_reason: 'open_at_window_end',
@@ -2852,7 +2936,26 @@ export function loadCrisisObservatoryPitSnapshot({
   const rollEconRef = win11?.kpi_opra_verified_primary ?? win11?.kpi_primary ?? null;
   const peakDriftLev = Number(win11?.kpi_primary?.peak_gross_leverage ?? 1.257);
   const pitHistory = buildPitHistoryForWindow(activeWin, row.date);
-  const openStrikesOnDate = (pitHistory?.active_puts_on_date ?? []).map(p => Number(p.strike)).filter(Number.isFinite);
+  const openPutsOnDate = [...(pitHistory?.active_puts_on_date ?? [])];
+  // Include puts that exited via T+0 TP on this exact PIT date so the 15:55 ET cockpit accurately reflects that day's TP signal
+  const seenPitTranches = new Set(openPutsOnDate.map(p => p.tranche_id));
+  for (const ev of pitHistory?.events_on_date ?? []) {
+    if (ev.action === 'PUT_TP' && !seenPitTranches.has(ev.tranche_id)) {
+      seenPitTranches.add(ev.tranche_id);
+      const isRunnerExit = String(ev.reason ?? '').includes('runner');
+      openPutsOnDate.push({
+        tranche_id: ev.tranche_id,
+        sleeve: ev.sleeve,
+        entry_date: ev.entry_date,
+        exp: ev.exp,
+        strike: ev.strike,
+        rem_dte: ev.exit_dte ?? Math.max(0, diffCalendarDaysIso(ev.exp, row.date)),
+        is_runner: isRunnerExit,
+        t1_sold_date: null,
+      });
+    }
+  }
+  const openStrikesOnDate = openPutsOnDate.map(p => Number(p.strike)).filter(Number.isFinite);
   const liveGrossLevOnDate = pitHistory?.nav_snapshot?.lev ?? null;
 
   return {
@@ -2868,6 +2971,7 @@ export function loadCrisisObservatoryPitSnapshot({
       isPitReplay: row.date < latestDate,
       rollEcon: rollEconRef,
       openStrikes: openStrikesOnDate,
+      openPuts: openPutsOnDate,
       liveGrossLev: liveGrossLevOnDate,
       peakDriftLev,
       prevVix: prevVixOnDate,

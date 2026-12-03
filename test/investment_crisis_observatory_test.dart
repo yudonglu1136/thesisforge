@@ -246,6 +246,10 @@ void main() {
       expect(find.textContaining('21.22%'), findsWidgets);
       expect(find.textContaining('1.46%'), findsWidgets);
       expect(find.textContaining('9 / 60'), findsWidgets);
+      // On 2026-11-25, 2026-11-20 already sold 50% T1 leaving the 50% Runner (27-02-19 $646P) -> MUST show RUNNER_ACTIVE, NOT amber ARMED!
+      expect(find.textContaining('第二批 Runner 持有中 (50%)'), findsWidgets);
+      expect(find.textContaining('27-02-19 \$646 P'), findsOneWidget);
+      expect(find.textContaining('警戒 ARMED'), findsNothing);
 
       // Verify ZERO Wheel / Covered Call / Short Put / Plan D / Multi-Slot / unrelated LambdaClass clutter
       for (final banned in [

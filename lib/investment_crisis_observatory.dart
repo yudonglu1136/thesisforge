@@ -622,7 +622,6 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final strictItmOk = v2Tel['strict_itm_ok'] == true;
     final distItmPct = _n(v2Tel['distance_to_itm_pct']) ?? 0;
     final refK15 = _n(v2Tel['ref_strike_15'])?.round() ?? sugK;
-    final vixDelta = _n(v2Tel['vix_delta']) ?? 0;
     final vixUpOk = v2Tel['vix_up_ok'] == true;
     final lockStreak = _n(asMap(pillars['post_tp_lockout'])['non_inv_streak'])?.round() ?? 0;
     final lockActive = asMap(pillars['post_tp_lockout'])['active'] == true;
@@ -774,6 +773,29 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 ? w('HIGH IV · NO CHASE', '高波禁追')
                 : w('STANDBY (0/1)', '待命 (0/1)')));
 
+    final activePutsList = asList(v2Tel['active_puts'])
+        .map((e) => asMap(e))
+        .where((m) => m.isNotEmpty)
+        .toList();
+    final primaryPut = activePutsList.isNotEmpty ? activePutsList.first : null;
+    final primaryPutExp = primaryPut != null ? _shortExp(text(primaryPut['exp'])) : '';
+    final primaryPutK = primaryPut != null ? (_n(primaryPut['strike'])?.round() ?? refK15) : refK15;
+    final primaryPutRem =
+        primaryPut != null ? _n(primaryPut['rem_dte'])?.toInt() : _n(v2Tel['runner_rem_dte'])?.toInt();
+    final primaryT1Date = primaryPut != null ? text(primaryPut['t1_sold_date']) : '';
+    final shortT1 = primaryT1Date.length >= 10 ? primaryT1Date.substring(5) : primaryT1Date;
+    final putTag = primaryPutExp.isNotEmpty
+        ? '$primaryPutExp \$$primaryPutK P${primaryPutRem != null ? ' (${primaryPutRem}D)' : ''}'
+        : 'K \$$refK15${primaryPutRem != null ? ' (${primaryPutRem}D)' : ''}';
+    final deepItmSpot =
+        _n(asMap(v2Tp['tranche_2_runner_50pct'])['deep_itm_target_spot']) ??
+        (refK15 * 0.85);
+    final isNoPut = v2Status == 'NO_ACTIVE_PUT';
+    final isRunnerStage =
+        v2Status == 'RUNNER_ACTIVE' ||
+        v2Status == 'RUNNER_EXIT_TRIGGERED' ||
+        v2Status == 'RUNNER_RECOVERY_ROLL';
+
     final tpTriggered =
         v2Status == 'TRANCHE_1_TRIGGERED' || v2Status == 'RUNNER_EXIT_TRIGGERED';
     final tpBadge = w(
@@ -784,6 +806,39 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
           ? text(v2Tp['status_label_zh'])
           : '待命 STANDBY',
     );
+    final tpPrimaryLine = isNoPut
+        ? w(
+            '0 open Puts in strategy book — TP monitor idle',
+            '策略账本当前无活跃 Put，止盈监控休眠',
+          )
+        : isRunnerStage
+            ? w(
+                '50% Runner: $putTag${shortT1.isNotEmpty ? ' (T1 sold $shortT1)' : ''}',
+                '仅余 50% Runner：$putTag${shortT1.isNotEmpty ? '（$shortT1 已卖半仓）' : ''}',
+              )
+            : (strictItmOk
+                ? w(
+                    '$putTag · Strict ITM HIT (\$${qqqClose.toStringAsFixed(1)} <= \$$refK15)',
+                    '$putTag · 已入严格实值（\$${qqqClose.toStringAsFixed(1)} <= \$$refK15）',
+                  )
+                : w(
+                    '$putTag · +${distItmPct.toStringAsFixed(1)}% OTM · VIX ${vixUpOk ? 'Up' : 'Down'}',
+                    '$putTag · 距严格实值还差 +${distItmPct.toStringAsFixed(1)}% · VIX ${vixUpOk ? '上涨' : '回落'}',
+                  ));
+    final tpSecondaryLine = isNoPut
+        ? w(
+            'Auto-arms once Base (0.20%) or Crisis (1.25%) Put opens',
+            '待新开常态盾（0.20%）或危机单槽（1.25%）后自动启用',
+          )
+        : isRunnerStage
+            ? w(
+                'Exit: VIX>=65 or <=\$${deepItmSpot.toStringAsFixed(0)} · <=21D · VR<0.90×6d ($lockStreak/6)',
+                '退出：VIX>=65 或 <=\$${deepItmSpot.toStringAsFixed(0)} · <=21D · VR<0.90×6日 ($lockStreak/6)',
+              )
+            : w(
+                'T+0 15:55 ET: sell 50% -> QQQ, keep 50% Runner',
+                'T+0 15:55 ET：卖 50% 抄底 QQQ，留 50% 主浪 Runner',
+              );
 
     final ctaBadge = c2mConfirmed
         ? w('ROTATE 5 TRANCHES', '启动 5 批换仓')
@@ -1046,20 +1101,9 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                       stepNum: '3',
                       title: w('V2 50/50 Take-Profit', 'V2 50/50 分批止盈'),
                       badge: tpBadge,
-                      accent: v2Tone,
-                      primaryLine: strictItmOk
-                          ? w(
-                              'Strict ITM HIT (\$${qqqClose.toStringAsFixed(1)} <= K \$$refK15) · VIX ${vixDelta >= 0 ? '+' : ''}${vixDelta.toStringAsFixed(1)}',
-                              '已入严格实值（\$${qqqClose.toStringAsFixed(1)} <= K \$$refK15）· VIX ${vixDelta >= 0 ? '+' : ''}${vixDelta.toStringAsFixed(1)}',
-                            )
-                          : w(
-                              '${distItmPct.toStringAsFixed(1)}% above K \$$refK15 (OTM) · VIX ${vixUpOk ? 'Rising' : 'Down'}',
-                              '距严格实值 K \$$refK15 还差 +${distItmPct.toStringAsFixed(1)}% · VIX ${vixUpOk ? '上涨' : '回落'}',
-                            ),
-                      secondaryLine: w(
-                        'T+0 15:55 ET: sell 50% -> QQQ, keep 50% Runner',
-                        'T+0 15:55 ET：卖 50% 抄底 QQQ，留 50% 主浪 Runner',
-                      ),
+                      accent: isNoPut ? _slate : v2Tone,
+                      primaryLine: tpPrimaryLine,
+                      secondaryLine: tpSecondaryLine,
                       highlighted: tpTriggered,
                     ),
                   ),
