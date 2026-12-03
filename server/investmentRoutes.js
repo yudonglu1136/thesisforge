@@ -35,6 +35,7 @@ import {
   loadCrisisObservatoryDashboardLive,
   loadCrisisObservatoryPitSnapshotLive,
 } from './crisisObservatory.js';
+import { loadTailVolSurfaceLive } from './tailVolSurface.js';
 import { researchInsiders } from './researchInsiders.js';
 import { withInvestmentMarketFacts } from './investmentMarketRoutes.js';
 import { factOsEnabled } from './factRepository.js';
@@ -181,6 +182,23 @@ export function registerInvestmentRoutes(app,service) {
     if(!req.user?.id)return res.status(401).json({error:'unauthorized'});
     try {
       res.json(await readCrisisObservatoryPit(req.user.id,req));
+    } catch(e) {
+      res.setHeader('Cache-Control','private, no-store');
+      res.status(e.status??500).json({error:e.status?e.message:'investment_request_failed'});
+    }
+  });
+  const readTailVolSurface=(_,r)=>loadTailVolSurfaceLive({
+    symbols:r.query.symbols??undefined,
+    force:r.query.force==='1'||r.query.force==='true'||r.query.refresh==='1',
+  });
+  route('get','/tail-surface',readTailVolSurface,
+    {cacheControl:'private, max-age=120, stale-while-revalidate=600'});
+  app.get('/api/discover/tail-surface',async (req,res)=>{
+    res.setHeader('Cache-Control',service.source?.canonicalMarket
+      ?'private, no-cache':'private, max-age=120, stale-while-revalidate=600');
+    if(!req.user?.id)return res.status(401).json({error:'unauthorized'});
+    try {
+      res.json(await readTailVolSurface(req.user.id,req));
     } catch(e) {
       res.setHeader('Cache-Control','private, no-store');
       res.status(e.status??500).json({error:e.status?e.message:'investment_request_failed'});

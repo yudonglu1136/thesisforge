@@ -75,6 +75,17 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   String _hoverEventsCacheKey = '';
   Map<String, List<Map<String, dynamic>>> _hoverEventsByDate = const {};
 
+  // Live Volatility Surface Optimizer state (CBOE delayed chains: QQQ / SPY / XSP)
+  Map<String, dynamic>? tailSurfaceData;
+  bool loadingTailSurface = true;
+  bool refreshingTailSurface = false;
+  String? tailSurfaceError;
+  int tailSurfaceSerial = 0;
+  String selectedTailSymbol = 'ALL';
+  String selectedMatrixSymbol = 'SPY';
+  bool showTailSurface = true;
+  Map<String, dynamic>? selectedSurfaceCell;
+
   Palette get p => widget.palette;
   String w(String en, String zh) => context.tr(zh, en);
 
@@ -96,6 +107,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     );
     selectedWindow = _normalizeWindow(initWin);
     unawaited(_loadDashboard());
+    unawaited(_loadTailSurface());
   }
 
   @override
@@ -326,6 +338,47 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     });
   }
 
+  Future<void> _loadTailSurface({bool force = false}) async {
+    final serial = ++tailSurfaceSerial;
+    setState(() {
+      if (tailSurfaceData != null) {
+        refreshingTailSurface = true;
+      } else {
+        loadingTailSurface = true;
+      }
+      tailSurfaceError = null;
+    });
+    try {
+      final uri = Uri(
+        path: '/api/investment/tail-surface',
+        queryParameters: force ? const {'force': '1'} : null,
+      );
+      final resp = await widget.api.getJson(uri.toString());
+      if (!mounted || serial != tailSurfaceSerial) return;
+      final map = asMap(resp);
+      final top3 = asList(map['overallTop3']);
+      final firstSym = top3.isNotEmpty ? text(asMap(top3.first)['symbol']) : '';
+      setState(() {
+        tailSurfaceData = map;
+        loadingTailSurface = false;
+        refreshingTailSurface = false;
+        tailSurfaceError = null;
+        if (selectedTailSymbol == 'ALL' &&
+            (firstSym == 'QQQ' || firstSym == 'SPY' || firstSym == 'XSP')) {
+          selectedMatrixSymbol = firstSym;
+        }
+        selectedSurfaceCell = null;
+      });
+    } catch (e) {
+      if (!mounted || serial != tailSurfaceSerial) return;
+      setState(() {
+        tailSurfaceError = e.toString();
+        loadingTailSurface = false;
+        refreshingTailSurface = false;
+      });
+    }
+  }
+
   Color _toneColor(String tone) {
     return switch (tone) {
       'mint' => _mint,
@@ -469,6 +522,13 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               _buildSection1CommandCenter(
                 activeCockpit,
                 freshness,
+                isCompact: isCompact,
+                isWide: isWide,
+              ),
+              const SizedBox(height: 16),
+
+              // Section 1B: Live Tail Put Volatility Surface Optimizer (QQQ / SPY / XSP)
+              _buildSectionTailVolSurface(
                 isCompact: isCompact,
                 isWide: isWide,
               ),
@@ -1008,6 +1068,1169 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // SECTION 1B: LIVE VOLATILITY SURFACE OPTIMIZER (QQQ / SPY / XSP)
+  // ---------------------------------------------------------------------------
+  Widget _buildSectionTailVolSurface({
+    required bool isCompact,
+    required bool isWide,
+  }) {
+    final surf = tailSurfaceData;
+    final status = text(surf?['status']);
+    final isStale = surf?['stale'] == true;
+    final effrPct = _n(surf?['effrPct']);
+    final vixLevel = _n(surf?['vixLevel']);
+    final spots = asMap(surf?['spotPrices']);
+    final perSymbol = asMap(surf?['perSymbol']);
+    final overallTop3 = asList(surf?['overallTop3']);
+    final generatedAt = text(surf?['generatedAt']);
+
+    // Resolve quote timestamp display (prefer QQQ or SPY CBOE timestamp)
+    String quoteStamp = '';
+    for (final sym in const ['SPY', 'QQQ', 'XSP']) {
+      final ts = text(asMap(perSymbol[sym])['quoteTimestamp']);
+      if (ts.isNotEmpty) {
+        quoteStamp = ts.length > 16 ? ts.substring(0, 16) : ts;
+        break;
+      }
+    }
+    if (quoteStamp.isEmpty && generatedAt.length >= 16) {
+      quoteStamp = generatedAt.substring(0, 16).replaceFirst('T', ' ');
+    }
+
+    // Determine active Top-3 cards list based on selected symbol filter pill
+    final List<Map<String, dynamic>> visibleCards;
+    if (selectedTailSymbol == 'ALL') {
+      visibleCards = overallTop3.map((e) => asMap(e)).toList();
+    } else {
+      final symBlock = asMap(perSymbol[selectedTailSymbol]);
+      final symTop = asList(symBlock['topContracts']);
+      visibleCards = <Map<String, dynamic>>[];
+      for (var i = 0; i < symTop.length && i < 3; i++) {
+        final item = Map<String, dynamic>.from(asMap(symTop[i]));
+        item['rank'] = i + 1;
+        if (i == 0) {
+          item['badgeEn'] = selectedTailSymbol == 'XSP'
+              ? 'Best Sec. 1256 XSP'
+              : '$selectedTailSymbol #1 Convexity';
+          item['badgeZh'] = selectedTailSymbol == 'XSP'
+              ? 'XSP 1256 首选'
+              : '$selectedTailSymbol 最优凸性';
+          item['badgeAccent'] = 'mint';
+        } else if (i == 1) {
+          item['badgeEn'] = 'Runner-Up Value';
+          item['badgeZh'] = '次优曲面选单';
+          item['badgeAccent'] = 'sky';
+        } else {
+          item['badgeEn'] = 'Alt Strike/Expiry';
+          item['badgeZh'] = '备选行权/期限';
+          item['badgeAccent'] = 'lilac';
+        }
+        visibleCards.add(item);
+      }
+    }
+
+    // Active matrix symbol: follows filter pill when specific symbol chosen, else user-selectable
+    final activeMatrixSym = selectedTailSymbol == 'ALL'
+        ? (perSymbol.containsKey(selectedMatrixSymbol)
+            ? selectedMatrixSymbol
+            : 'SPY')
+        : selectedTailSymbol;
+    final matrixBlock = asMap(perSymbol[activeMatrixSym]);
+
+    return Container(
+      key: const ValueKey('crisis-tail-surface-section'),
+      padding: EdgeInsets.all(isCompact ? 13 : 16),
+      decoration: BoxDecoration(
+        color: _bgCard,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: (isStale ? _amber : _mint).withValues(alpha: 0.45),
+          width: 1.1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header Strip
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _mint.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: _mint.withValues(alpha: 0.55)),
+                    ),
+                    child: Text(
+                      w('LIVE VOL SURFACE', '实时曲面选单'),
+                      style: const TextStyle(
+                        color: _mint,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    w(
+                      "Today's Optimal Tail Put Surface Picks · Live Volatility Surface Optimizer (QQQ / SPY / XSP)",
+                      '今日最优尾部 Put 曲面选单 · Live Volatility Surface Optimizer (QQQ / SPY / XSP)',
+                    ),
+                    style: const TextStyle(
+                      color: _fgPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 7,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _pillBadge(
+                    isStale
+                        ? w(
+                            'CBOE Delayed · Stale Cache',
+                            'CBOE 延迟链 · 缓存降级',
+                          )
+                        : w(
+                            'CBOE Full Delayed Chain · 15m · \$0/mo',
+                            'CBOE 全量延迟链 · 15m 延迟 · \$0/月',
+                          ),
+                    isStale ? _amber : _sky,
+                  ),
+                  if (quoteStamp.isNotEmpty)
+                    _pillBadge(
+                      w('Quote $quoteStamp ET', '报价 $quoteStamp'),
+                      _fgMuted,
+                    ),
+                  if (effrPct != null)
+                    _pillBadge(
+                      'EFFR ${effrPct.toStringAsFixed(2)}%${vixLevel != null ? ' · VIX ${vixLevel.toStringAsFixed(1)}' : ''}',
+                      _lilac,
+                    ),
+                  InkWell(
+                    key: const ValueKey('tail-surface-refresh-btn'),
+                    onTap: refreshingTailSurface
+                        ? null
+                        : () => unawaited(_loadTailSurface(force: true)),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _sky.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: _sky.withValues(alpha: 0.5)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (refreshingTailSurface)
+                            const SizedBox(
+                              width: 11,
+                              height: 11,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.6,
+                                color: _sky,
+                              ),
+                            )
+                          else
+                            const Icon(Icons.refresh, size: 13, color: _sky),
+                          const SizedBox(width: 4),
+                          Text(
+                            w('Refresh', '刷新曲面'),
+                            style: const TextStyle(
+                              color: _sky,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    key: const ValueKey('tail-surface-collapse-btn'),
+                    onTap: () =>
+                        setState(() => showTailSurface = !showTailSurface),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _bgInset,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: _borderLine),
+                      ),
+                      child: Text(
+                        showTailSurface
+                            ? w('Hide', '收起')
+                            : w('Expand', '展开'),
+                        style: const TextStyle(
+                          color: _fgMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+
+          if (showTailSurface) ...[
+            const SizedBox(height: 12),
+
+            if (loadingTailSurface && surf == null) ...[
+              const LinearProgressIndicator(minHeight: 2, color: _mint),
+              const SizedBox(height: 8),
+              Text(
+                w(
+                  'Scanning live CBOE full-greeks option chains for QQQ, SPY, and XSP...',
+                  '正在扫描 QQQ / SPY / XSP 全量 CBOE 期权链并计算曲面凸性...',
+                ),
+                style: const TextStyle(color: _fgMuted, fontSize: 12),
+              ),
+            ] else if ((tailSurfaceError != null && surf == null) ||
+                (status == 'degraded' && visibleCards.isEmpty)) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _bgInset,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _amber.withValues(alpha: 0.45)),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      w(
+                        'Live CBOE delayed chains are temporarily unavailable. Core Crisis Observatory signals remain active.',
+                        'CBOE 实时延迟期权链暂时不可达，核心危机观测信号不受影响，可稍后点击重试。',
+                      ),
+                      style: const TextStyle(color: _fgMuted, fontSize: 12),
+                    ),
+                    _miniBtn(
+                      w('Retry', '重试'),
+                      () => unawaited(_loadTailSurface(force: true)),
+                      accent: _amber,
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              // Spot Price Bar + Symbol Filter Pills
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _tailFilterPill(
+                        'ALL',
+                        w('Cross-Asset Top-3', '全部跨标的 Top-3'),
+                      ),
+                      _tailFilterPill('QQQ', 'QQQ'),
+                      _tailFilterPill('SPY', 'SPY'),
+                      _tailFilterPill(
+                        'XSP',
+                        w('XSP Mini-SPX (1256)', 'XSP 迷你标普'),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final sym in const ['QQQ', 'SPY', 'XSP'])
+                        if (_n(spots[sym]) != null)
+                          _tailSpotPill(
+                            sym,
+                            _n(spots[sym])!,
+                            _n(asMap(perSymbol[sym])['iv30']),
+                            sym == 'XSP',
+                          ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Hero Grid: Top-3 Recommended Contracts Cards
+              if (visibleCards.isNotEmpty)
+                Container(
+                  key: const ValueKey('tail-surface-top3-grid'),
+                  child: isWide && visibleCards.length == 3
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < visibleCards.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 10),
+                              Expanded(
+                                child: _buildTailTopContractCard(
+                                  visibleCards[i],
+                                  isCompact: false,
+                                ),
+                              ),
+                            ],
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < visibleCards.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 10),
+                              _buildTailTopContractCard(
+                                visibleCards[i],
+                                isCompact: isCompact,
+                              ),
+                            ],
+                          ],
+                        ),
+                ),
+              const SizedBox(height: 14),
+
+              // Surface Comparison Matrix (95-155 DTE x -12% to -18% OTM)
+              _buildTailSurfaceMatrix(
+                activeMatrixSym,
+                matrixBlock,
+                isCompact: isCompact,
+              ),
+              const SizedBox(height: 12),
+
+              // Risk & Execution Discipline Footer
+              Container(
+                key: const ValueKey('tail-surface-discipline-footer'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: _bgObsidian,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _borderLine),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1.5),
+                      child: Icon(
+                        Icons.shield_outlined,
+                        size: 14,
+                        color: _amber,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        w(
+                          'Execution Discipline: XSP is European cash-settled (1/10 SPX, Section 1256 60/40 tax treatment, zero early-assignment risk). Strictly use 3rd-Friday standard monthly contracts (avoid illiquid weeklies), never sell naked puts or ratio spreads to fund tails, and pair with the 0.25%–0.30% permanent base floor + three-pillar throttle + V2 50/50 / Near-ITM right-tail take-profit discipline.',
+                          '执行与风控纪律：XSP 为欧式现金交割迷你标普期权（1/10 SPX，Section 1256 60/40 税优且无提前指派风险）。严格只选第 3 个周五标准月度合约（回避周度合约），严禁裸卖 Put 或比率价差为尾部对冲融资；须配合 0.25%–0.30% 常态底盾 + 三支柱节流阀 + V2 50/50 及右尾止盈纪律执行。',
+                        ),
+                        style: const TextStyle(
+                          color: _fgMuted,
+                          fontSize: 11,
+                          height: 1.42,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tailFilterPill(String id, String label) {
+    final active = selectedTailSymbol == id;
+    final col = id == 'XSP' ? _lilac : (id == 'ALL' ? _mint : _sky);
+    return InkWell(
+      key: ValueKey('tail-surface-filter-$id'),
+      onTap: () => setState(() {
+        selectedTailSymbol = id;
+        if (id != 'ALL') selectedMatrixSymbol = id;
+        selectedSurfaceCell = null;
+      }),
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+        decoration: BoxDecoration(
+          color: active ? col.withValues(alpha: 0.16) : _bgInset,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: active ? col : _borderLine),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? col : _fgMuted,
+            fontSize: 11.2,
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tailSpotPill(String sym, num spot, num? iv30, bool is1256) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: _bgObsidian,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: _borderLine),
+      ),
+      child: Text(
+        '$sym \$${spot.toStringAsFixed(2)}${iv30 != null ? ' · IV30 ${iv30.toStringAsFixed(1)}%' : ''}${is1256 ? ' · 1256' : ''}',
+        style: const TextStyle(
+          color: _fgMuted,
+          fontSize: 10.6,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTailTopContractCard(
+    Map<String, dynamic> c, {
+    required bool isCompact,
+  }) {
+    final rank = _n(c['rank'])?.toInt() ?? 1;
+    final sym = text(c['symbol']);
+    final expiry = text(c['expiry']);
+    final strike = _n(c['strike']) ?? 0;
+    final dte = _n(c['dte'])?.toInt() ?? 0;
+    final otmPct = _n(c['otmPct']) ?? 0;
+    final bid = _n(c['bid']) ?? 0;
+    final ask = _n(c['ask']) ?? 0;
+    final spreadPct = _n(c['spreadPct']) ?? 0;
+    final limitPx = _n(c['ibkrLimitPrice']) ?? 0;
+    final contractUsd = _n(c['contractCostUsd']) ?? (limitPx * 100);
+    final ivPct = _n(c['ivPct']) ?? 0;
+    final atmIvPct = _n(c['atmIvPct']) ?? 0;
+    final skewPts = _n(c['skewPremiumPts']) ?? 0;
+    final salvage50 = _n(c['expected50dSalvagePct']) ?? 0;
+    final netCost50 = _n(c['expected50dNetCostPct']) ?? 0;
+    final crashOwn = _n(c['crashScenarioMultiple']) ?? 0;
+    final crashBeta = _n(c['betaAdjustedCrashMultiple']) ?? crashOwn;
+    final betaShock = _n(c['betaAdjustedSpotShockPct']) ?? -25;
+    final score = _n(c['convexityScore']) ?? 0;
+    final oi = _n(c['openInterest'])?.toInt() ?? 0;
+    final liqTier = text(c['liquidityTier']);
+    final liqColor = liqTier == 'tight'
+        ? _mint
+        : (liqTier == 'limitable' ? _amber : _coral);
+    final accent = _toneColor(text(c['badgeAccent']).isNotEmpty
+        ? text(c['badgeAccent'])
+        : (rank == 1 ? 'mint' : (rank == 2 ? 'sky' : 'lilac')));
+    final strikeLabel = strike == strike.roundToDouble()
+        ? strike.toStringAsFixed(0)
+        : strike.toStringAsFixed(1);
+
+    return Container(
+      key: ValueKey('tail-surface-card-$rank-$sym'),
+      padding: EdgeInsets.all(isCompact ? 11 : 13),
+      decoration: BoxDecoration(
+        color: _bgInset,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: rank == 1
+              ? accent.withValues(alpha: 0.7)
+              : accent.withValues(alpha: 0.38),
+          width: rank == 1 ? 1.3 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Top Header: Rank + Badge + Score
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.18),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: accent, width: 1.2),
+                ),
+                child: Text(
+                  '#$rank',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _pillBadge(
+                      w(text(c['badgeEn']), text(c['badgeZh'])),
+                      accent,
+                    ),
+                    _pillBadge(
+                      '● ${w(text(c['liquidityLabelEn']), text(c['liquidityLabelZh']))}',
+                      liqColor,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: _bgObsidian,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: accent.withValues(alpha: 0.55)),
+                ),
+                child: Text(
+                  '${score.toStringAsFixed(1)}/100',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Contract Headline
+          Text(
+            '$sym $expiry \$$strikeLabel P · ${dte}D · ${otmPct.toStringAsFixed(1)}% OTM',
+            style: const TextStyle(
+              color: _fgPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${text(c['optionSymbol'])} · ${w(text(c['settlementEn']), text(c['settlementZh']))}',
+            style: const TextStyle(color: _fgMuted, fontSize: 10.5),
+          ),
+          const SizedBox(height: 9),
+
+          // Highlighted IBKR Limit Price Strip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: _bgObsidian,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _borderLine),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      w('IBKR Limit Bid (Mid+15%)', '建议 IBKR 限价 (Mid+15%)'),
+                      style: const TextStyle(color: _fgMuted, fontSize: 10),
+                    ),
+                    Text(
+                      '\$${limitPx.toStringAsFixed(2)}  (${_fmtUsd(contractUsd)}/${w('ct', '张')})',
+                      style: const TextStyle(
+                        color: _mint,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      w('Bid / Ask (Spread)', '买一 / 卖一（价差）'),
+                      style: const TextStyle(color: _fgMuted, fontSize: 10),
+                    ),
+                    Text(
+                      '\$${bid.toStringAsFixed(2)} / \$${ask.toStringAsFixed(2)} (${spreadPct.toStringAsFixed(2)}%)',
+                      style: TextStyle(
+                        color: liqColor,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 9),
+
+          // 4-Metric Institutional Grid
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              _tailCardMetric(
+                w('IV & Wing Skew', 'IV 与左翼 Skew'),
+                '${ivPct.toStringAsFixed(1)}%',
+                w(
+                  'ATM ${atmIvPct.toStringAsFixed(1)}% · +${skewPts.toStringAsFixed(1)} pts',
+                  '平值 ${atmIvPct.toStringAsFixed(1)}% · 溢价 +${skewPts.toStringAsFixed(1)}',
+                ),
+                _sky,
+              ),
+              _tailCardMetric(
+                w('50D Roll Salvage', '50天预计残值率'),
+                '${salvage50.toStringAsFixed(1)}%',
+                w(
+                  '50D Net Cost ${netCost50.toStringAsFixed(1)}%',
+                  '50天净磨损 ${netCost50.toStringAsFixed(1)}%',
+                ),
+                salvage50 >= 48 ? _mint : _amber,
+              ),
+              _tailCardMetric(
+                sym == 'QQQ'
+                    ? w('Crash -25% Shock', '-25% 暴跌倍率')
+                    : w(
+                        'Beta Crash (${betaShock.toStringAsFixed(0)}%)',
+                        '等Beta暴跌(${betaShock.toStringAsFixed(0)}%)',
+                      ),
+                '${crashBeta.toStringAsFixed(2)}x',
+                sym == 'QQQ'
+                    ? w('IV +25 pts / 15D', 'IV +25点 / 15交易日')
+                    : w(
+                        'Own -25%: ${crashOwn.toStringAsFixed(1)}x · OI $oi',
+                        '本标的 -25%: ${crashOwn.toStringAsFixed(1)}x · OI $oi',
+                      ),
+                _amber,
+              ),
+              if (sym == 'QQQ')
+                _tailCardMetric(
+                  w('Open Interest', '未平仓量 OI'),
+                  '$oi',
+                  w(
+                    '1 Put / 100 Sh: ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
+                    '1张/100股成本 ${(_n(c['costPer100SharesPct']) ?? 0).toStringAsFixed(2)}%',
+                  ),
+                  _fgPrimary,
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Convexity Score Progress Bar
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: (score / 100.0).clamp(0.0, 1.0),
+              minHeight: 4.5,
+              backgroundColor: _bgObsidian,
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // One-line IBKR Execution Guidance
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6.5),
+            decoration: BoxDecoration(
+              color: _bgObsidian,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(color: _borderLine.withValues(alpha: 0.85)),
+            ),
+            child: Text(
+              w(text(c['ibkrExecutionTipEn']), text(c['ibkrExecutionTipZh'])),
+              style: const TextStyle(
+                color: _fgMuted,
+                fontSize: 10.6,
+                height: 1.38,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tailCardMetric(String label, String value, String sub, Color color) {
+    return SizedBox(
+      width: 148,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: _fgMuted,
+              fontSize: 10.2,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 1.5),
+          Text(
+            value,
+            style: TextStyle(
+              color: color,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          Text(
+            sub,
+            style: const TextStyle(color: _fgMuted, fontSize: 9.8),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTailSurfaceMatrix(
+    String sym,
+    Map<String, dynamic> block, {
+    required bool isCompact,
+  }) {
+    final term = asMap(block['termStructureSummary']);
+    final grid = asMap(block['surfaceGrid']);
+    final buckets = asList(grid['otmBuckets']);
+    final rows = asList(grid['rows']);
+    final termFlag = text(term['flag']);
+    final termColor = termFlag == 'near_hump'
+        ? _amber
+        : (termFlag == 'contango_steep' ? _sky : _mint);
+
+    return Container(
+      key: const ValueKey('tail-surface-matrix'),
+      padding: EdgeInsets.all(isCompact ? 10 : 12),
+      decoration: BoxDecoration(
+        color: _bgObsidian,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _borderLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Matrix Title + Symbol Quick Switcher (when ALL selected)
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                w(
+                  'Surface Comparison Matrix · $sym (95–155 DTE × -12% to -18% OTM · Click cell to inspect)',
+                  '波动率曲面对比矩阵 · $sym（95–155 DTE × -12% 至 -18% OTM · 点击格子查看详情）',
+                ),
+                style: const TextStyle(
+                  color: _fgPrimary,
+                  fontSize: 12.2,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              if (selectedTailSymbol == 'ALL')
+                Wrap(
+                  spacing: 5,
+                  children: [
+                    for (final s in const ['QQQ', 'SPY', 'XSP'])
+                      InkWell(
+                        key: ValueKey('tail-surface-matrix-tab-$s'),
+                        onTap: () => setState(() {
+                          selectedMatrixSymbol = s;
+                          selectedSurfaceCell = null;
+                        }),
+                        borderRadius: BorderRadius.circular(5),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: sym == s
+                                ? _sky.withValues(alpha: 0.16)
+                                : _bgInset,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: sym == s ? _sky : _borderLine,
+                            ),
+                          ),
+                          child: Text(
+                            s,
+                            style: TextStyle(
+                              color: sym == s ? _sky : _fgMuted,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+
+          // Term Structure Insight Strip
+          if (text(term['noteEn']).isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                color: termColor.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: termColor.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                w(text(term['noteEn']), text(term['noteZh'])),
+                style: TextStyle(
+                  color: termColor,
+                  fontSize: 10.8,
+                  height: 1.35,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+
+          if (rows.isEmpty)
+            Text(
+              w(
+                'No standard monthly surface grid available for $sym.',
+                '$sym 暂无可用标准月度曲面网格。',
+              ),
+              style: const TextStyle(color: _fgMuted, fontSize: 11.5),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Column Header Row
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 146,
+                        child: Text(
+                          w('Monthly Expiry / ATM IV', '标准月度到期 / 平值IV'),
+                          style: _thStyle,
+                        ),
+                      ),
+                      for (final b in buckets)
+                        Container(
+                          width: 146,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$b% OTM',
+                            style: TextStyle(
+                              color: _n(b) == -15 ? _mint : _fgMuted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+
+                  // Expiry Rows
+                  for (final rawRow in rows) ...[
+                    Builder(
+                      builder: (_) {
+                        final row = asMap(rawRow);
+                        final exp = text(row['expiry']);
+                        final dte = _n(row['dte'])?.toInt() ?? 0;
+                        final inWin = row['inTargetWindow'] == true;
+                        final atmIv = _n(row['atmIvPct']);
+                        final cells = asList(row['cells']);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 146,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _bgInset,
+                                  borderRadius: BorderRadius.circular(7),
+                                  border: Border.all(
+                                    color: inWin
+                                        ? _mint.withValues(alpha: 0.45)
+                                        : _borderLine,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Text(
+                                          exp,
+                                          style: const TextStyle(
+                                            color: _fgPrimary,
+                                            fontSize: 11.2,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        if (inWin)
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: const BoxDecoration(
+                                              color: _mint,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${dte}D · ATM ${atmIv != null ? '${atmIv.toStringAsFixed(1)}%' : '--'}',
+                                      style: TextStyle(
+                                        color: inWin ? _mint : _fgMuted,
+                                        fontSize: 10.2,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              for (final rawCell in cells) ...[
+                                const SizedBox(width: 6),
+                                _buildSurfaceGridCell(
+                                  asMap(rawCell),
+                                  exp,
+                                  dte,
+                                  sym,
+                                  inWin,
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+          // Clicked Cell Microstructure Inspector Bar
+          if (selectedSurfaceCell != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const ValueKey('tail-surface-cell-inspector'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: _bgInset,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: _sky.withValues(alpha: 0.55)),
+              ),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${text(selectedSurfaceCell!['optionSymbol'])} (${text(selectedSurfaceCell!['expiry'])} · ${_n(selectedSurfaceCell!['dte'])?.toInt() ?? 0}D · ${_fmtNum(_n(selectedSurfaceCell!['otmPct']), dec: 1)}% OTM)',
+                    style: const TextStyle(
+                      color: _sky,
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    'Bid/Ask \$${_fmtNum(_n(selectedSurfaceCell!['bid']))} / \$${_fmtNum(_n(selectedSurfaceCell!['ask']))} · ${w('Limit', '限价')} \$${_fmtNum(_n(selectedSurfaceCell!['ibkrLimitPrice']))}',
+                    style: const TextStyle(color: _fgPrimary, fontSize: 11),
+                  ),
+                  Text(
+                    'IV ${_fmtNum(_n(selectedSurfaceCell!['ivPct']), dec: 1)}% (Skew +${_fmtNum(_n(selectedSurfaceCell!['skewPremiumPts']), dec: 1)}) · ${w('50D Salvage', '50天残值')} ${_fmtNum(_n(selectedSurfaceCell!['expected50dSalvagePct']), dec: 1)}% · OI ${_n(selectedSurfaceCell!['openInterest'])?.toInt() ?? 0}',
+                    style: const TextStyle(color: _fgMuted, fontSize: 10.8),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSurfaceGridCell(
+    Map<String, dynamic> cell,
+    String expiry,
+    int dte,
+    String sym,
+    bool inTargetWindow,
+  ) {
+    if (cell['available'] != true) {
+      return Container(
+        width: 140,
+        height: 56,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: _bgCard,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: _borderLine.withValues(alpha: 0.6)),
+        ),
+        child: const Text('--', style: TextStyle(color: _slate, fontSize: 11)),
+      );
+    }
+
+    final score = _n(cell['convexityScore']) ?? 0;
+    final ivPct = _n(cell['ivPct']) ?? 0;
+    final sprPct = _n(cell['spreadPct']) ?? 0;
+    final crashX = _n(cell['betaAdjustedCrashMultiple']) ?? 0;
+    final strike = _n(cell['strike']) ?? 0;
+    final isTop = cell['isTopPick'] == true;
+    final optSym = text(cell['optionSymbol']);
+    final isSelected =
+        selectedSurfaceCell != null &&
+        text(selectedSurfaceCell!['optionSymbol']) == optSym;
+
+    final Color bgTint;
+    final Color borderCol;
+    if (isSelected) {
+      bgTint = _sky.withValues(alpha: 0.22);
+      borderCol = _sky;
+    } else if (isTop || (inTargetWindow && score >= 74)) {
+      bgTint = _mint.withValues(alpha: 0.14);
+      borderCol = _mint.withValues(alpha: 0.65);
+    } else if (inTargetWindow && score >= 66) {
+      bgTint = _sky.withValues(alpha: 0.1);
+      borderCol = _sky.withValues(alpha: 0.42);
+    } else {
+      bgTint = _bgInset;
+      borderCol = _borderLine;
+    }
+
+    final sprColor = sprPct <= 4.0
+        ? _mint
+        : (sprPct <= 8.0 ? _amber : _coral);
+    final kLabel = strike == strike.roundToDouble()
+        ? strike.toStringAsFixed(0)
+        : strike.toStringAsFixed(1);
+
+    return InkWell(
+      onTap: () => setState(() {
+        selectedSurfaceCell = {
+          ...cell,
+          'expiry': expiry,
+          'dte': dte,
+          'symbol': sym,
+        };
+      }),
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        width: 140,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5.5),
+        decoration: BoxDecoration(
+          color: bgTint,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: borderCol, width: isTop || isSelected ? 1.2 : 0.9),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    '\$$kLabel${isTop ? ' ★' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isTop ? _mint : _fgPrimary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  score.toStringAsFixed(1),
+                  style: TextStyle(
+                    color: score >= 74
+                        ? _mint
+                        : (score >= 66 ? _sky : _fgMuted),
+                    fontSize: 10.8,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'IV ${ivPct.toStringAsFixed(1)}% · ${crashX.toStringAsFixed(1)}x',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: _fgPrimary, fontSize: 10),
+            ),
+            Text(
+              '${w('Spr', '价差')} ${sprPct.toStringAsFixed(1)}% · \$${(_n(cell['ibkrLimitPrice']) ?? 0).toStringAsFixed(2)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: sprColor, fontSize: 9.6, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
       ),
     );
   }

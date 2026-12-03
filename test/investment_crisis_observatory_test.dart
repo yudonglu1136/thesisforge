@@ -15,11 +15,78 @@ class CrisisObservatoryFixtureApi extends ApiClient {
   static Map<String, dynamic> _callBackend(String path) {
     final uri = Uri.parse(path);
     final isPit = uri.path.endsWith('/pit');
-    final cacheKey = path;
+    final isTailSurface = uri.path.endsWith('/tail-surface');
+    final cacheKey = isTailSurface ? '/api/investment/tail-surface' : path;
     final cached = _nodeCache[cacheKey];
     if (cached != null) return cached;
 
-    final script = isPit
+    final script = isTailSurface
+        ? '''
+import {
+  TAIL_SURFACE_SYMBOLS,
+  TAIL_SURFACE_VERSION,
+  bsmPutPrice,
+  bsmPutGreeks,
+  computeDteCalendarDays,
+  analyzeSymbolOptionChain,
+  buildOverallTop3,
+} from './server/tailVolSurface.js';
+function mk(symbol, root, spot, atmIv, spr, oi) {
+  const options = [];
+  const ref = '2026-12-03';
+  for (const exp of ['2027-03-19', '2027-04-16', '2027-05-21']) {
+    const yy = exp.slice(2,4), mm = exp.slice(5,7), dd = exp.slice(8,10);
+    const dte = computeDteCalendarDays(exp, ref);
+    const t = dte / 365;
+    for (let k = Math.floor((spot*0.8)/5)*5; k <= Math.ceil(spot/5)*5; k += 5) {
+      const otm = k / spot - 1;
+      const iv = atmIv + Math.max(0, -otm) * 0.48 + (dte < 115 ? 0.012 : 0);
+      const mid = bsmPutPrice(spot, k, t, 0.04, 0.01, iv);
+      if (mid < 0.2) continue;
+      const half = Math.max(0.02, mid * spr / 2);
+      const g = bsmPutGreeks(spot, k, t, 0.04, 0.01, iv);
+      options.push({
+        option: root + yy + mm + dd + 'P' + String(Math.round(k*1000)).padStart(8,'0'),
+        bid: Math.round((mid - half)*100)/100,
+        ask: Math.round((mid + half)*100)/100,
+        iv: Math.round(iv*10000)/10000,
+        delta: Math.round(g.delta*10000)/10000,
+        gamma: Math.round(g.gamma*10000)/10000,
+        vega: Math.round(g.vega*10000)/10000,
+        theta: Math.round(g.theta*10000)/10000,
+        open_interest: oi,
+        volume: 85,
+      });
+    }
+  }
+  return analyzeSymbolOptionChain(
+    { spot, regularClose: spot, iv30: atmIv*100, quoteTimestamp: '2026-12-03 15:45:00', source: 'CBOE Delayed Quotes (15m)', options },
+    TAIL_SURFACE_SYMBOLS[symbol],
+    { effrPct: 4.0, refDateIso: ref }
+  );
+}
+const perSymbol = {
+  QQQ: mk('QQQ', 'QQQ', 663.09, 0.23, 0.025, 1400),
+  SPY: mk('SPY', 'SPY', 736.23, 0.165, 0.016, 3200),
+  XSP: mk('XSP', 'XSP', 740.13, 0.164, 0.034, 2037),
+};
+process.stdout.write(JSON.stringify({
+  version: TAIL_SURFACE_VERSION,
+  status: 'ok',
+  stale: false,
+  generatedAt: '2026-12-03T15:45:00Z',
+  source: 'CBOE Delayed Quotes (15m)',
+  provider: 'cboe',
+  cacheTtlMinutes: 10,
+  effrPct: 4.0,
+  vixLevel: 14.5,
+  spotPrices: { QQQ: 663.09, SPY: 736.23, XSP: 740.13 },
+  symbols: ['QQQ', 'SPY', 'XSP'],
+  perSymbol,
+  overallTop3: buildOverallTop3(perSymbol),
+}));
+'''
+        : isPit
         ? '''
 import { loadCrisisObservatoryPitSnapshot } from './server/crisisObservatory.js';
 const date = process.env.TF_PIT_DATE || '2022-03-18';
@@ -313,6 +380,47 @@ void main() {
       expect(find.textContaining('QQQ \$423.69'), findsWidgets);
       expect(find.textContaining('◆ PUT 止盈兑现'), findsWidgets);
       expect(find.textContaining('6.35x'), findsWidgets);
+
+      // Verify Live Volatility Surface Optimizer renders cleanly (Top-3 cards + filters + matrix + discipline footer)
+      expect(
+        find.byKey(const ValueKey('crisis-tail-surface-section')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tail-surface-top3-grid')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tail-surface-matrix')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tail-surface-discipline-footer')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('今日最优尾部 Put 曲面选单'), findsOneWidget);
+      expect(find.textContaining('1256 欧式税优 XSP'), findsOneWidget);
+
+      // Filter to QQQ and verify QQQ-only cards + matrix switch cleanly
+      final qqqFilter = find.byKey(const ValueKey('tail-surface-filter-QQQ'));
+      await tester.ensureVisible(qqqFilter);
+      await tester.tap(qqqFilter);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('QQQ 最优凸性'), findsOneWidget);
+
+      // Switch back to Cross-Asset Top-3 and click Refresh
+      final allFilter = find.byKey(const ValueKey('tail-surface-filter-ALL'));
+      await tester.ensureVisible(allFilter);
+      await tester.tap(allFilter);
+      await tester.pumpAndSettle();
+      final refreshBtn = find.byKey(const ValueKey('tail-surface-refresh-btn'));
+      await tester.ensureVisible(refreshBtn);
+      await tester.tap(refreshBtn);
+      await tester.pumpAndSettle();
+      expect(
+        api.calls.any((p) => p.contains('/api/investment/tail-surface?force=1')),
+        isTrue,
+      );
 
       // Expand v3.0 Double-Champion full strategy operating manual
       final manualToggle = find.byKey(
