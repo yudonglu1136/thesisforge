@@ -1,5 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import {reportAnalysisAccounts} from './portfolioReport.js';
+import {extractCusipFromIdentifiers, isBondAssetCategory} from './tipsCatalog.js';
 import {ibkrReportRange} from './ibkrReportRange.js';
 import { AsyncUserCache } from './asyncUserCache.js';
 import {
@@ -995,6 +996,7 @@ export async function loadIbkrFlexXml(queryId = ibkrFlexQueryId, connection = {}
 
 function normalizeIbkrPosition(row) {
   const assetCategory = textValue(pick(row, ["assetCategory", "category", "type"], "Security"));
+  const isBond = isBondAssetCategory(assetCategory);
   const rawSymbol = pick(row, [
     "symbol",
     "underlyingSymbol",
@@ -1004,23 +1006,25 @@ function normalizeIbkrPosition(row) {
     "cusip",
     "description"
   ]);
-  const symbol = normalizeTicker(
-    rawSymbol
-  );
+  const symbol = isBond
+    ? textValue(rawSymbol || row.cusip || row.isin || row.description || "").toUpperCase()
+    : normalizeTicker(rawSymbol);
   if (!symbol) return null;
   const name = textValue(pick(row, ["description", "name", "issuer"], symbol), symbol);
   const currency = textValue(pick(row, ["currency", "currencyPrimary"], "USD"), "USD");
-  const displayTicker = portfolioDisplayTicker(symbol, { currency, companyName: name });
-  const underlyingTicker = normalizeTicker(
-    pick(row, ["underlyingSymbol", "underlying", "rootSymbol"], "")
-  );
-  const logoTicker = underlyingTicker || canonicalTicker(displayTicker) || displayTicker || symbol;
+  const displayTicker = isBond
+    ? symbol
+    : portfolioDisplayTicker(symbol, { currency, companyName: name });
+  const underlyingTicker = isBond
+    ? ""
+    : normalizeTicker(pick(row, ["underlyingSymbol", "underlying", "rootSymbol"], ""));
+  const logoTicker = isBond ? "" : (underlyingTicker || canonicalTicker(displayTicker) || displayTicker || symbol);
   const quantity = finiteNumber(pick(row, ["quantity", "position", "shares", "units"]));
   const price = finiteNumber(pick(row, ["markPrice", "price", "closePrice", "reportDatePrice"]));
   const fxRateToBase = finiteNumber(pick(row, ["fxRateToBase", "fxRate"], 1), 1);
   const localValue = finiteNumber(
     pick(row, ["positionValue", "marketValue", "value", "currentValue", "notionalValue"]),
-    quantity * price
+    isBond ? (quantity * price) / 100 : quantity * price
   );
   const localCostBasis = finiteNumber(
     pick(row, ["costBasisMoney", "costBasis", "fifoPnlUnrealizedStart", "costBasisValue"])
@@ -1032,10 +1036,19 @@ function normalizeIbkrPosition(row) {
   const value = localValue * fxRateToBase;
   const costBasis = localCostBasis * fxRateToBase;
   const unrealizedPnl = localUnrealizedPnl * fxRateToBase;
+  const resolvedCusip = extractCusipFromIdentifiers({
+    cusip: row.cusip,
+    isin: row.isin,
+    securityID: row.securityID,
+    securityIDType: row.securityIDType,
+    ticker: symbol,
+    name
+  }) || textValue(row.cusip || "");
   return {
     ticker: displayTicker,
     name,
     sector: assetCategory,
+    assetCategory,
     quantity,
     price,
     value,
@@ -1043,13 +1056,20 @@ function normalizeIbkrPosition(row) {
     unrealizedPnl,
     fxRateToBase,
     currency,
-    logoUrl: logoUrlForTicker(logoTicker, name),
+    logoUrl: isBond ? "" : logoUrlForTicker(logoTicker, name),
     dayChange: 0,
     analysisPosition: {
       // Preserve reported inputs separately from legacy display heuristics.
       ticker: displayTicker, name, assetCategory,
       currency: textValue(pick(row, ["currency", "currencyPrimary"], "")),
-      cusip: textValue(row.cusip || ""),
+      cusip: resolvedCusip,
+      isin: textValue(row.isin || ""),
+      subCategory: textValue(row.subCategory || ""),
+      maturity: textValue(row.maturity || row.maturityDate || ""),
+      principalAdjustFactor: finiteNumber(row.principalAdjustFactor, NaN),
+      accruedInterest: finiteNumber(row.accruedInt ?? row.accruedInterest, NaN),
+      couponRate: finiteNumber(row.coupon ?? row.interestRate, NaN),
+      fifoPnlUnrealized: finiteNumber(row.fifoPnlUnrealized ?? row.unrealizedPnl, NaN),
       quantity: finiteNumber(pick(row, ["quantity", "position", "shares", "units"]), NaN),
       price: finiteNumber(pick(row, ["markPrice", "price", "closePrice", "reportDatePrice"]), NaN),
       fxRateToBase: finiteNumber(pick(row, ["fxRateToBase", "fxRate"]), NaN),
@@ -1114,6 +1134,9 @@ function combineHoldings(rows) {
 
 function safeHoldingQuantity(holding = {}) {
   const quantity = finiteNumber(holding.quantity ?? holding.shares ?? holding.units ?? holding.position, NaN);
+  if (isBondAssetCategory(holding.assetCategory || holding.sector)) {
+    return Number.isFinite(quantity) ? quantity : 0;
+  }
   const rawPrice = finiteNumber(holding.price ?? holding.markPrice ?? holding.closePrice ?? holding.reportDatePrice, NaN);
   const currency = textValue(holding.currency || holding.currencyPrimary || "USD", "USD");
   const ticker = normalizeTicker(holding.ticker || holding.symbol || holding.underlyingSymbol);
@@ -1756,16 +1779,19 @@ function normalizePortfolio({
   );
   const normalizedHoldings = holdings
     .map((holding) => {
+      const isBond = isBondAssetCategory(holding.assetCategory || holding.sector);
       const cleanQuantity = safeHoldingQuantity(holding);
-      const displayTicker = portfolioDisplayTicker(holding.ticker, {
-        currency: holding.currency,
-        companyName: holding.name || holding.companyName
-      }) || "N/A";
+      const displayTicker = isBond
+        ? (textValue(holding.ticker) || "BOND")
+        : (portfolioDisplayTicker(holding.ticker, {
+            currency: holding.currency,
+            companyName: holding.name || holding.companyName
+          }) || "N/A");
       return {
         ...holding,
         quantity: cleanQuantity,
         ticker: displayTicker,
-        logoUrl: holding.logoUrl || logoUrlForTicker(displayTicker, holding.name),
+        logoUrl: isBond ? "" : (holding.logoUrl || logoUrlForTicker(displayTicker, holding.name)),
         weight: totalValue > 0 ? finiteNumber(holding.value) / totalValue : 0
       };
     })

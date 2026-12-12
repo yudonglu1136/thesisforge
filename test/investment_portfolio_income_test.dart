@@ -824,4 +824,200 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'confirmed passive income includes net bond coupons alongside dividends and options',
+    (t) async {
+      final bondFixture = <String, dynamic>{
+        'status': 'ready',
+        'fromDate': '2026-01-01',
+        'toDate': '2026-03-31',
+        'totalConfirmed': 566,
+        'dividends': {
+          'status': 'ready',
+          'grossAmount': 115,
+          'withholdingTax': -15,
+          'netAmount': 100,
+          'eventCount': 2,
+        },
+        'bondInterest': {
+          'status': 'ready',
+          'amount': 76,
+          'receivedAmount': 80,
+          'paidAmount': -4,
+          'netOfAccruedPaid': true,
+          'eventCount': 2,
+          'receivedCount': 1,
+          'paidCount': 1,
+        },
+        'options': {
+          'status': 'ready',
+          'amount': 375,
+          'callAmount': 315,
+          'putAmount': 60,
+          'settlementCount': 5,
+          'contractCount': 7,
+          'winCount': 3,
+          'lossCount': 2,
+        },
+        'monthly': [
+          {
+            'month': '2026-01',
+            'dividends': 115,
+            'bondInterest': 76,
+            'callPnl': 225,
+            'putPnl': 180,
+            'optionsPnl': 405,
+            'total': 596,
+            'dividendCount': 2,
+            'bondInterestCount': 2,
+            'callCount': 2,
+            'putCount': 1,
+            'optionCount': 3,
+          },
+          {
+            'month': '2026-02',
+            'dividends': 0,
+            'bondInterest': 0,
+            'callPnl': 90,
+            'putPnl': -120,
+            'optionsPnl': -30,
+            'total': -30,
+            'dividendCount': 0,
+            'bondInterestCount': 0,
+            'callCount': 1,
+            'putCount': 1,
+            'optionCount': 2,
+          },
+        ],
+        'byTicker': [
+          {
+            'ticker': 'TII 2 3/8 02/15/55',
+            'dividends': 0,
+            'bondInterest': 76,
+            'callPnl': 0,
+            'putPnl': 0,
+            'optionsPnl': 0,
+            'total': 76,
+          },
+        ],
+        'recentEvents': [
+          {
+            'date': '2026-02-15',
+            'ticker': 'TII 2 3/8 02/15/55',
+            'kind': 'bond_interest',
+            'amount': 80,
+          },
+          {
+            'date': '2026-01-10',
+            'ticker': 'TII 2 3/8 02/15/55',
+            'kind': 'bond_interest_paid',
+            'amount': -4,
+          },
+        ],
+        'pendingShortCalls': {'count': 0, 'rows': []},
+        'pendingShortPuts': {'count': 0, 'rows': []},
+      };
+
+      await mount(
+        t,
+        PortfolioPassiveIncomeCard(
+          passiveIncome: bondFixture,
+          currency: 'USD',
+          palette: Palette(false),
+          hideAmounts: false,
+        ),
+        lang: AppLanguage.zh,
+      );
+
+      expect(find.text('股息与债券票息'), findsOneWidget);
+      expect(find.text('USD 566'), findsOneWidget);
+      expect(find.text('USD 191'), findsOneWidget);
+      expect(find.textContaining('债券票息'), findsWidgets);
+      expect(find.textContaining('债息 USD 76'), findsWidgets);
+
+      await tap(t, find.byKey(const ValueKey('passive-income-ledger-toggle')));
+      expect(find.text('债息'), findsOneWidget);
+      expect(find.text('应计息'), findsOneWidget);
+      expect(find.text('+USD 80'), findsOneWidget);
+      expect(find.text('-USD 4'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TIPS bond schedule renders projected passive coupons on desktop ZH and mobile 390x844 EN with zero CJK leak',
+    (t) async {
+      final tipsScheduleFixture = <String, dynamic>{
+        'status': 'history_required',
+        'pendingShortCalls': {'count': 0, 'rows': []},
+        'pendingShortPuts': {'count': 0, 'rows': []},
+        'bondSchedule': {
+          'count': 1,
+          'tipsCount': 1,
+          'totalParValue': 50000,
+          'totalAdjustedPrincipal': 53379,
+          'totalMarketValue': 54046,
+          'totalInflationAccretion': 3379,
+          'annualEstimatedCoupon': 1267.75,
+          'monthlyEquivalent': 105.65,
+          'weightedRealCoupon': 0.02375,
+          'weightedRealYtm': 0.0235,
+          'nextPayout': {'date': '2027-02-15', 'amount': 633.88, 'count': 1},
+          'rows': [
+            {
+              'ticker': 'TIPS 2.375% 2055-02',
+              'displayLabel': 'TIPS 2.375% 2055-02',
+              'cusip': '912810UH9',
+              'isTips': true,
+              'indexRatio': 1.06758,
+              'realYieldToMaturity': 0.0235,
+              'nextCouponDate': '2027-02-15',
+              'semiannualCoupon': 633.88,
+              'annualEstimatedCoupon': 1267.75,
+            },
+          ],
+        },
+      };
+
+      // Desktop ZH
+      await mount(
+        t,
+        PortfolioPassiveIncomeCard(
+          passiveIncome: tipsScheduleFixture,
+          currency: 'USD',
+          palette: Palette(false),
+          hideAmounts: false,
+        ),
+        size: const Size(1280, 900),
+        lang: AppLanguage.zh,
+      );
+      expect(find.byKey(const ValueKey('passive-bond-schedule')), findsOneWidget);
+      expect(find.textContaining('TIPS / 债券预估被动票息'), findsOneWidget);
+      expect(find.textContaining('CPI ×1.0676'), findsOneWidget);
+      expect(find.textContaining('2027-02-15'), findsWidgets);
+      expect(t.takeException(), isNull);
+
+      // Mobile 390x844 EN — assert zero overflow & zero CJK characters
+      await mount(
+        t,
+        PortfolioPassiveIncomeCard(
+          passiveIncome: tipsScheduleFixture,
+          currency: 'USD',
+          palette: Palette(false),
+          hideAmounts: false,
+        ),
+        size: const Size(390, 844),
+        lang: AppLanguage.en,
+      );
+      expect(find.byKey(const ValueKey('passive-bond-schedule')), findsOneWidget);
+      expect(find.textContaining('TIPS & bond coupon schedule'), findsOneWidget);
+      final cjk = RegExp(r'[\u4e00-\u9fff]');
+      for (final widget in t.widgetList<Text>(find.byType(Text))) {
+        final s = widget.data ?? '';
+        expect(cjk.hasMatch(s), isFalse, reason: 'Unexpected CJK in EN mode: $s');
+      }
+      expect(t.takeException(), isNull);
+    },
+  );
 }

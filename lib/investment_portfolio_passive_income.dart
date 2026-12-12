@@ -1,7 +1,7 @@
 part of 'main.dart';
 
 // Calm, low-glare institutional dark-mode palette:
-// Steel-sky blue for Calls, lilac for Puts, sage-teal for cash dividends, coral-rose for realized option losses.
+// Steel-sky blue for Calls, lilac for Puts, sage-teal for cash dividends, amber-gold for bond coupons, coral-rose for realized losses.
 Color passiveCallColor(Palette p) =>
     p.colorBlind ? const Color(0xFF6BA3E8) : const Color(0xFF6B9FD4);
 
@@ -10,6 +10,9 @@ Color passivePutColor(Palette p) =>
 
 Color passiveDividendColor(Palette p) =>
     p.colorBlind ? const Color(0xFF9F8FEF) : const Color(0xFF4CA98E);
+
+Color passiveBondColor(Palette p) =>
+    p.colorBlind ? const Color(0xFF56B4E9) : const Color(0xFFE2B466);
 
 Color passiveLossColor(Palette p) =>
     p.colorBlind ? const Color(0xFFE5865E) : const Color(0xFFE06C75);
@@ -99,8 +102,8 @@ class _PortfolioPassiveIncomeCardState
       '0',
     );
     final monthly12 = <Map<String, dynamic>>[];
-    var divSum = 0.0, callSum = 0.0, putSum = 0.0, optSum = 0.0;
-    var divCount = 0, callCount = 0, putCount = 0, optCount = 0;
+    var divSum = 0.0, bondSum = 0.0, callSum = 0.0, putSum = 0.0, optSum = 0.0;
+    var divCount = 0, bondCount = 0, callCount = 0, putCount = 0, optCount = 0;
     for (var m = 1; m <= 12; m++) {
       final mm = m.toString().padLeft(2, '0');
       final ym = '$year-$mm';
@@ -108,6 +111,7 @@ class _PortfolioPassiveIncomeCardState
       final cur = monthByYm[ym];
       final prev = monthByYm[priorYm];
       final d = number(cur?['dividends']);
+      final b = number(cur?['bondInterest']);
       final hasSplit = cur != null &&
           (cur.containsKey('callPnl') || cur.containsKey('putPnl'));
       final c = hasSplit ? number(cur['callPnl']) : number(cur?['expiredCalls']);
@@ -127,10 +131,12 @@ class _PortfolioPassiveIncomeCardState
           ? number(prev['optionsPnl'])
           : pCall + pPut;
       divSum += d;
+      bondSum += b;
       callSum += c;
       putSum += pt;
       optSum += o;
       divCount += number(cur?['dividendCount']).round();
+      bondCount += number(cur?['bondInterestCount']).round();
       callCount += number(cur?['callCount']).round();
       putCount += number(cur?['putCount']).round();
       optCount += cur != null && cur.containsKey('optionCount')
@@ -141,12 +147,14 @@ class _PortfolioPassiveIncomeCardState
         'month': ym,
         'covered': cur != null,
         'dividends': d,
+        'bondInterest': b,
         'callPnl': c,
         'putPnl': pt,
         'optionsPnl': o,
         'expiredCalls': o,
-        'total': d + o,
+        'total': d + b + o,
         'dividendCount': number(cur?['dividendCount']).round(),
+        'bondInterestCount': number(cur?['bondInterestCount']).round(),
         'callCount': number(cur?['callCount']).round(),
         'putCount': number(cur?['putCount']).round(),
         'optionCount': cur != null && cur.containsKey('optionCount')
@@ -156,6 +164,7 @@ class _PortfolioPassiveIncomeCardState
         'priorYearMonth': priorYm,
         'priorYearCovered': prev != null,
         'priorYearDividends': number(prev?['dividends']),
+        'priorYearBondInterest': number(prev?['bondInterest']),
         'priorYearCallPnl': pCall,
         'priorYearPutPnl': pPut,
         'priorYearOptions': pOpt,
@@ -192,6 +201,14 @@ class _PortfolioPassiveIncomeCardState
         0,
         (s, m) => s + number(m['priorYearDividends']),
       );
+      final currBonds = overlapMonths.fold<double>(
+        0,
+        (s, m) => s + number(m['bondInterest']),
+      );
+      final priorBonds = overlapMonths.fold<double>(
+        0,
+        (s, m) => s + number(m['priorYearBondInterest']),
+      );
       yoy = {
         'status': overlapMonths.length == yrMonths.length
             ? 'full_same_period'
@@ -217,6 +234,10 @@ class _PortfolioPassiveIncomeCardState
         'priorDividends': priorDivs,
         'deltaDividends': currDivs - priorDivs,
         'pctDividends': priorDivs > 0 ? (currDivs - priorDivs) / priorDivs : null,
+        'currentBondInterest': currBonds,
+        'priorBondInterest': priorBonds,
+        'deltaBondInterest': currBonds - priorBonds,
+        'pctBondInterest': priorBonds > 0 ? (currBonds - priorBonds) / priorBonds : null,
       };
     } else {
       yoy = {'status': 'prior_year_unavailable', 'priorYear': priorYear};
@@ -236,7 +257,7 @@ class _PortfolioPassiveIncomeCardState
           : '$year-12-31',
       'isFullYear': yrMonths.length == 12,
       'isYtd': yrMonths.length < 12,
-      'totalConfirmed': divSum + optSum,
+      'totalConfirmed': divSum + bondSum + optSum,
       'dividends': {
         'grossAmount': divSum,
         'withholdingTax': yrsSingle(data, year)
@@ -246,6 +267,10 @@ class _PortfolioPassiveIncomeCardState
             ? asMap(data['dividends'])['netAmount']
             : null,
         'eventCount': divCount,
+      },
+      'bondInterest': {
+        'amount': bondSum,
+        'eventCount': bondCount,
       },
       'options': {
         'amount': optSum,
@@ -280,6 +305,7 @@ class _PortfolioPassiveIncomeCardState
     final callColor = passiveCallColor(p);
     final putColor = passivePutColor(p);
     final divColor = passiveDividendColor(p);
+    final bondColor = passiveBondColor(p);
     final lossColor = passiveLossColor(p);
     final data = widget.passiveIncome;
     final ready = data['status'] == 'ready';
@@ -287,7 +313,12 @@ class _PortfolioPassiveIncomeCardState
     final pendingRows = asList(pending['rows']);
     final pendingPuts = asMap(data['pendingShortPuts']);
     final pendingPutRows = asList(pendingPuts['rows']);
-    if (!ready && pendingRows.isEmpty && pendingPutRows.isEmpty) {
+    final bondSchedule = asMap(data['bondSchedule']);
+    final bondScheduleRows = asList(bondSchedule['rows']);
+    if (!ready &&
+        pendingRows.isEmpty &&
+        pendingPutRows.isEmpty &&
+        bondScheduleRows.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -307,10 +338,12 @@ class _PortfolioPassiveIncomeCardState
 
     late final List<Map<String, dynamic>> displayMonths;
     late final double windowDivs;
+    late final double windowBond;
     late final double windowOptions;
     late final double windowCalls;
     late final double windowPuts;
     late final int windowDivCount;
+    late final int windowBondCount;
     late final int windowOptCount;
     late final double? taxAmount;
     late final double? netDividends;
@@ -322,10 +355,13 @@ class _PortfolioPassiveIncomeCardState
     if (isYearScope) {
       final yrData = _resolveYearData(activeScope, data, allMonths);
       final yrDivInfo = asMap(yrData['dividends']);
+      final yrBondInfo = asMap(yrData['bondInterest']);
       final yrOptInfo = asMap(yrData['options']);
       final yrCallInfo = asMap(yrData['expiredCalls']);
       displayMonths = asList(yrData['monthly']);
       windowDivs = number(yrDivInfo['grossAmount']);
+      windowBond = number(yrBondInfo['amount']);
+      windowBondCount = number(yrBondInfo['eventCount']).round();
       if (yrOptInfo.isNotEmpty) {
         windowOptions = number(yrOptInfo['amount']);
         windowCalls = yrOptInfo.containsKey('callAmount')
@@ -357,6 +393,14 @@ class _PortfolioPassiveIncomeCardState
       windowDivs = displayMonths.fold<double>(
         0,
         (s, m) => s + number(m['dividends']),
+      );
+      windowBond = displayMonths.fold<double>(
+        0,
+        (s, m) => s + number(m['bondInterest']),
+      );
+      windowBondCount = displayMonths.fold<int>(
+        0,
+        (s, m) => s + number(m['bondInterestCount']).round(),
       );
       windowCalls = displayMonths.fold<double>(
         0,
@@ -406,10 +450,13 @@ class _PortfolioPassiveIncomeCardState
           : '—';
     } else {
       final divInfo = asMap(data['dividends']);
+      final bondInfo = asMap(data['bondInterest']);
       final optInfo = asMap(data['options']);
       final callInfo = asMap(data['expiredCalls']);
       displayMonths = allMonths;
       windowDivs = number(divInfo['grossAmount']);
+      windowBond = number(bondInfo['amount']);
+      windowBondCount = number(bondInfo['eventCount']).round();
       if (optInfo.isNotEmpty) {
         windowOptions = number(optInfo['amount']);
         windowCalls = optInfo.containsKey('callAmount')
@@ -435,7 +482,7 @@ class _PortfolioPassiveIncomeCardState
           '${text(data['fromDate'], '—')} → ${text(data['toDate'], '—')}';
     }
 
-    final windowTotal = windowDivs + windowOptions;
+    final windowTotal = windowDivs + windowBond + windowOptions;
     final allTimeTotal = number(data['totalConfirmed']);
 
     // Default active month on chart: latest covered month
@@ -490,6 +537,7 @@ class _PortfolioPassiveIncomeCardState
                 callColor: callColor,
                 putColor: putColor,
                 divColor: divColor,
+                bondColor: bondColor,
                 lossColor: lossColor,
                 activeScope: activeScope,
                 isYearScope: isYearScope,
@@ -502,8 +550,10 @@ class _PortfolioPassiveIncomeCardState
                 windowCalls: windowCalls,
                 windowPuts: windowPuts,
                 windowDivs: windowDivs,
+                windowBond: windowBond,
                 windowOptCount: windowOptCount,
                 windowDivCount: windowDivCount,
+                windowBondCount: windowBondCount,
                 taxAmount: taxAmount,
                 netDividends: netDividends,
                 yoyInfo: yoyInfo,
@@ -516,6 +566,7 @@ class _PortfolioPassiveIncomeCardState
                     callColor: callColor,
                     putColor: putColor,
                     divColor: divColor,
+                    bondColor: bondColor,
                     lossColor: lossColor,
                     months: displayMonths,
                     hoveredIdx: hoveredIndex,
@@ -528,6 +579,7 @@ class _PortfolioPassiveIncomeCardState
                     callColor: callColor,
                     putColor: putColor,
                     divColor: divColor,
+                    bondColor: bondColor,
                     lossColor: lossColor,
                     rows: scopedByTicker,
                     scopeTotal: windowTotal > 0 ? windowTotal : allTimeTotal,
@@ -560,6 +612,10 @@ class _PortfolioPassiveIncomeCardState
                   );
                 },
               ),
+            ],
+            if (bondScheduleRows.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _buildBondSchedule(p, bondColor, bondSchedule, bondScheduleRows),
             ],
             if (pendingRows.isNotEmpty) ...[
               const SizedBox(height: 16),
@@ -599,6 +655,7 @@ class _PortfolioPassiveIncomeCardState
                   callColor,
                   putColor,
                   divColor,
+                  bondColor,
                   lossColor,
                   scopedEvents,
                 ),
@@ -689,8 +746,8 @@ class _PortfolioPassiveIncomeCardState
                   const SizedBox(height: 3),
                   Text(
                     w(
-                      'Cash dividends + realized Call/Put P&L (expiry, TP & SL) · $periodLabel',
-                      '实际到账股息 + Call/Put 期权已实现盈亏（含到期、止盈、止损） · $periodLabel',
+                      'Cash dividends + bond coupons + realized Call/Put P&L (expiry, TP & SL) · $periodLabel',
+                      '实际到账股息 + 债券票息净额 + Call/Put 期权已实现盈亏（含到期、止盈、止损） · $periodLabel',
                     ),
                     style: TextStyle(color: p.muted, fontSize: 12, height: 1.4),
                   ),
@@ -758,6 +815,7 @@ class _PortfolioPassiveIncomeCardState
     required Color callColor,
     required Color putColor,
     required Color divColor,
+    required Color bondColor,
     required Color lossColor,
     required String activeScope,
     required bool isYearScope,
@@ -770,8 +828,10 @@ class _PortfolioPassiveIncomeCardState
     required double windowCalls,
     required double windowPuts,
     required double windowDivs,
+    required double windowBond,
     required int windowOptCount,
     required int windowDivCount,
+    required int windowBondCount,
     required double? taxAmount,
     required double? netDividends,
     required Map<String, dynamic> yoyInfo,
@@ -786,7 +846,10 @@ class _PortfolioPassiveIncomeCardState
         ? nullableNumber(yoyInfo['pctDividends'])
         : null;
     final hasAnyPut = windowPuts.abs() > 0.005;
-    final allNonNegative = windowOptions >= 0 && windowDivs >= 0 && windowTotal > 0;
+    final hasAnyBond = windowBond.abs() > 0.005 || windowBondCount > 0;
+    final cashDistTotal = windowDivs + windowBond;
+    final allNonNegative =
+        windowOptions >= 0 && windowDivs >= 0 && windowBond >= 0 && windowTotal > 0;
     final optAccent = windowOptions < 0 ? lossColor : callColor;
 
     return LayoutBuilder(
@@ -802,34 +865,59 @@ class _PortfolioPassiveIncomeCardState
         final String totalSub;
         if (widget.hideAmounts) {
           totalSub = allNonNegative
-              ? w(
-                  'Options ${fmtShare(windowOptions, windowTotal)} · Dividends ${fmtShare(windowDivs, windowTotal)}',
-                  '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)}',
-                )
+              ? (hasAnyBond
+                    ? w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Div+Bond ${fmtShare(cashDistTotal, windowTotal)}',
+                        '期权 ${fmtShare(windowOptions, windowTotal)} · 股息债息 ${fmtShare(cashDistTotal, windowTotal)}',
+                      )
+                    : w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Dividends ${fmtShare(windowDivs, windowTotal)}',
+                        '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)}',
+                      ))
               : w(
-                  'Includes realized Call/Put TP & SL + dividends',
-                  '已含 Call/Put 止盈止损与到账股息',
+                  'Includes realized Call/Put TP & SL + dividends & bond coupons',
+                  '已含 Call/Put 止盈止损、股息与债券票息',
                 );
         } else if (allNonNegative) {
           totalSub = isYearScope && years.length > 1
-              ? w(
-                  'Options ${fmtShare(windowOptions, windowTotal)} · Divs ${fmtShare(windowDivs, windowTotal)} · All-time ${fmtMoney(allTimeTotal)}',
-                  '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)} · 跨年累计 ${fmtMoney(allTimeTotal)}',
-                )
-              : w(
-                  'Options ${fmtShare(windowOptions, windowTotal)} · Dividends ${fmtShare(windowDivs, windowTotal)}',
-                  '期权占 ${fmtShare(windowOptions, windowTotal)} · 股息占 ${fmtShare(windowDivs, windowTotal)}',
-                );
+              ? (hasAnyBond
+                    ? w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Div ${fmtShare(windowDivs, windowTotal)} · Bond ${fmtShare(windowBond, windowTotal)}',
+                        '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)} · 债息 ${fmtShare(windowBond, windowTotal)}',
+                      )
+                    : w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Divs ${fmtShare(windowDivs, windowTotal)} · All-time ${fmtMoney(allTimeTotal)}',
+                        '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)} · 跨年累计 ${fmtMoney(allTimeTotal)}',
+                      ))
+              : (hasAnyBond
+                    ? w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Div ${fmtShare(windowDivs, windowTotal)} · Bond ${fmtShare(windowBond, windowTotal)}',
+                        '期权 ${fmtShare(windowOptions, windowTotal)} · 股息 ${fmtShare(windowDivs, windowTotal)} · 债息 ${fmtShare(windowBond, windowTotal)}',
+                      )
+                    : w(
+                        'Options ${fmtShare(windowOptions, windowTotal)} · Dividends ${fmtShare(windowDivs, windowTotal)}',
+                        '期权占 ${fmtShare(windowOptions, windowTotal)} · 股息占 ${fmtShare(windowDivs, windowTotal)}',
+                      ));
         } else {
           totalSub = isYearScope && years.length > 1
-              ? w(
-                  'Options ${fmtMoney(windowOptions, signed: true)} · Divs ${fmtMoney(windowDivs)} · All-time ${fmtMoney(allTimeTotal)}',
-                  '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)} · 跨年累计 ${fmtMoney(allTimeTotal)}',
-                )
-              : w(
-                  'Options ${fmtMoney(windowOptions, signed: true)} · Dividends ${fmtMoney(windowDivs)}',
-                  '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)}',
-                );
+              ? (hasAnyBond
+                    ? w(
+                        'Opts ${fmtMoney(windowOptions, signed: true)} · Div ${fmtMoney(windowDivs)} · Bond ${fmtMoney(windowBond, signed: windowBond < 0)}',
+                        '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)} · 债息 ${fmtMoney(windowBond, signed: windowBond < 0)}',
+                      )
+                    : w(
+                        'Options ${fmtMoney(windowOptions, signed: true)} · Divs ${fmtMoney(windowDivs)} · All-time ${fmtMoney(allTimeTotal)}',
+                        '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)} · 跨年累计 ${fmtMoney(allTimeTotal)}',
+                      ))
+              : (hasAnyBond
+                    ? w(
+                        'Opts ${fmtMoney(windowOptions, signed: true)} · Div ${fmtMoney(windowDivs)} · Bond ${fmtMoney(windowBond, signed: windowBond < 0)}',
+                        '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)} · 债息 ${fmtMoney(windowBond, signed: windowBond < 0)}',
+                      )
+                    : w(
+                        'Options ${fmtMoney(windowOptions, signed: true)} · Dividends ${fmtMoney(windowDivs)}',
+                        '期权 ${fmtMoney(windowOptions, signed: true)} · 股息 ${fmtMoney(windowDivs)}',
+                      ));
         }
 
         final String optSubtitle;
@@ -846,6 +934,26 @@ class _PortfolioPassiveIncomeCardState
           optSubtitle = w(
             'Call ${fmtMoney(windowCalls, signed: true)} · $windowOptCount contracts · net of fees',
             'Call ${fmtMoney(windowCalls, signed: true)} · $windowOptCount 张期权平仓/到期 · 已扣佣金',
+          );
+        }
+
+        final String divBondSubtitle;
+        if (widget.hideAmounts) {
+          divBondSubtitle = w('Share of confirmed income', '占当期已确认收入比例');
+        } else if (hasAnyBond) {
+          divBondSubtitle = w(
+            'Div ${fmtMoney(windowDivs)} ($windowDivCount) · Bond ${fmtMoney(windowBond, signed: windowBond < 0)} ($windowBondCount)',
+            '股息 ${fmtMoney(windowDivs)} ($windowDivCount笔) · 债息 ${fmtMoney(windowBond, signed: windowBond < 0)} ($windowBondCount笔)',
+          );
+        } else if (taxAmount != null && taxAmount < 0 && netDividends != null) {
+          divBondSubtitle = w(
+            'Net ${fmtMoney(netDividends)} after ${fmtMoney(taxAmount)} tax',
+            '税后净额 ${fmtMoney(netDividends)}（预扣税 ${fmtMoney(taxAmount)}）',
+          );
+        } else {
+          divBondSubtitle = w(
+            '$windowDivCount broker cash payouts received',
+            '$windowDivCount 笔券商现金分红入账',
           );
         }
 
@@ -882,26 +990,18 @@ class _PortfolioPassiveIncomeCardState
           ),
           _summaryTile(
             p: p,
-            accentColor: divColor,
-            title: w('Cash dividends', '已到账现金股息'),
+            accentColor: hasAnyBond && windowDivs <= 0.005 ? bondColor : divColor,
+            title: hasAnyBond
+                ? w('Dividends & bond coupons', '股息与债券票息')
+                : w('Cash dividends', '已到账现金股息'),
             value: widget.hideAmounts
-                ? (allNonNegative ? fmtShare(windowDivs, windowTotal) : '••••')
-                : fmtMoney(windowDivs),
-            badge: divYoyPct != null
+                ? (allNonNegative ? fmtShare(cashDistTotal, windowTotal) : '••••')
+                : fmtMoney(cashDistTotal),
+            badge: !hasAnyBond && divYoyPct != null
                 ? '${w('YoY', '同比')} ${fmtPct(divYoyPct)}'
                 : null,
             badgePositive: divYoyPct == null ? null : divYoyPct >= 0,
-            subtitle: widget.hideAmounts
-                ? w('Share of confirmed income', '占当期已确认收入比例')
-                : (taxAmount != null && taxAmount < 0 && netDividends != null
-                      ? w(
-                          'Net ${fmtMoney(netDividends)} after ${fmtMoney(taxAmount)} tax',
-                          '税后净额 ${fmtMoney(netDividends)}（预扣税 ${fmtMoney(taxAmount)}）',
-                        )
-                      : w(
-                          '$windowDivCount broker cash payouts received',
-                          '$windowDivCount 笔券商现金分红入账',
-                        )),
+            subtitle: divBondSubtitle,
           ),
           _buildYoySummaryTile(
             p: p,
@@ -973,7 +1073,7 @@ class _PortfolioPassiveIncomeCardState
       final priorFrom = text(yoyInfo['priorFrom']);
       final priorTo = text(yoyInfo['priorTo']);
       final windowSpan = priorFrom.length >= 10 && priorTo.length >= 10
-          ? '${priorFrom.substring(5)}~${priorTo.substring(5)}'
+          ? '${priorFrom.substring(5)}–${priorTo.substring(5)}'
           : priorYear;
       final up = deltaTotal >= 0;
       final tone = up ? p.positive : p.negative;
@@ -1130,6 +1230,7 @@ class _PortfolioPassiveIncomeCardState
     required Color callColor,
     required Color putColor,
     required Color divColor,
+    required Color bondColor,
     required Color lossColor,
     required List<Map<String, dynamic>> months,
     required int? hoveredIdx,
@@ -1153,6 +1254,8 @@ class _PortfolioPassiveIncomeCardState
               : number(m['expiredCalls']));
     double monthPut(Map<String, dynamic>? m) =>
         m == null ? 0.0 : number(m['putPnl']);
+    double monthBond(Map<String, dynamic>? m) =>
+        m == null ? 0.0 : number(m['bondInterest']);
 
     final hasAnyPriorOverlay =
         isYearScope &&
@@ -1162,10 +1265,12 @@ class _PortfolioPassiveIncomeCardState
               number(m['priorYearTotal']).abs() > 0.005,
         );
     final hasAnyPut = months.any((m) => monthPut(m).abs() > 0.005);
+    final hasAnyBond = months.any((m) => monthBond(m).abs() > 0.005);
     final hasAnyLoss = months.any(
       (m) =>
           monthCall(m) < -0.005 ||
           monthPut(m) < -0.005 ||
+          monthBond(m) < -0.005 ||
           number(m['total']) < -0.005,
     );
 
@@ -1173,12 +1278,19 @@ class _PortfolioPassiveIncomeCardState
     double minNeg = 0.0;
     for (final r in months) {
       final d = number(r['dividends']);
+      final b = monthBond(r);
       final c = monthCall(r);
       final pt = monthPut(r);
       final posStack =
-          (d > 0 ? d : 0.0) + (c > 0 ? c : 0.0) + (pt > 0 ? pt : 0.0);
+          (d > 0 ? d : 0.0) +
+          (b > 0 ? b : 0.0) +
+          (c > 0 ? c : 0.0) +
+          (pt > 0 ? pt : 0.0);
       final negStack =
-          (d < 0 ? d : 0.0) + (c < 0 ? c : 0.0) + (pt < 0 ? pt : 0.0);
+          (d < 0 ? d : 0.0) +
+          (b < 0 ? b : 0.0) +
+          (c < 0 ? c : 0.0) +
+          (pt < 0 ? pt : 0.0);
       if (posStack > maxPos) maxPos = posStack;
       if (negStack < minNeg) minNeg = negStack;
       if (isYearScope && r['priorYearCovered'] == true) {
@@ -1193,6 +1305,7 @@ class _PortfolioPassiveIncomeCardState
     final activeCalls = monthCall(activeMonth);
     final activePuts = monthPut(activeMonth);
     final activeDivs = number(activeMonth?['dividends']);
+    final activeBond = monthBond(activeMonth);
     final activePriorCovered =
         isYearScope && activeMonth?['priorYearCovered'] == true;
     final activePriorTotal = number(activeMonth?['priorYearTotal']);
@@ -1227,6 +1340,8 @@ class _PortfolioPassiveIncomeCardState
                 if (hasAnyPut)
                   _legendDot(p, putColor, w('Put P&L', 'Put 净盈亏')),
                 _legendDot(p, divColor, w('Cash Dividend', '现金股息')),
+                if (hasAnyBond)
+                  _legendDot(p, bondColor, w('Bond Coupon', '债券票息')),
                 if (hasAnyLoss)
                   _legendDot(p, lossColor, w('Option Loss', '期权止损')),
                 if (hasAnyPriorOverlay)
@@ -1246,7 +1361,7 @@ class _PortfolioPassiveIncomeCardState
                 !activeCovered
                     ? '${text(activeMonth['month'])} · ${w('Not yet reached / outside report window', '尚未进入该月份或不在报表区间')}'
                     : widget.hideAmounts
-                    ? '${text(activeMonth['month'])} · ${activeTotal > 0 && activeCalls >= 0 && activePuts >= 0 ? '${w('Options', '期权')} ${fmtShare(activeCalls + activePuts, activeTotal)} · ${w('Div', '股息')} ${fmtShare(activeDivs, activeTotal)}' : (activeTotal.abs() > 0.005 ? w('Confirmed activity recorded', '有已确认记录') : w('No confirmed income', '无确认记录'))}'
+                    ? '${text(activeMonth['month'])} · ${activeTotal > 0 && activeCalls >= 0 && activePuts >= 0 && activeBond >= 0 ? '${w('Options', '期权')} ${fmtShare(activeCalls + activePuts, activeTotal)} · ${w('Div+Bond', '股息债息')} ${fmtShare(activeDivs + activeBond, activeTotal)}' : (activeTotal.abs() > 0.005 ? w('Confirmed activity recorded', '有已确认记录') : w('No confirmed income', '无确认记录'))}'
                     : '${text(activeMonth['month'])} · ${fmtMoney(activeTotal)}',
                 style: TextStyle(
                   color: !activeCovered
@@ -1284,6 +1399,15 @@ class _PortfolioPassiveIncomeCardState
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                if (hasAnyBond || activeBond.abs() > 0.005)
+                  Text(
+                    '${w('Bond', '债息')} ${fmtMoney(activeBond, signed: activeBond < 0)}',
+                    style: TextStyle(
+                      color: activeBond < 0 ? lossColor : bondColor,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
               ],
               if (activeCovered && activePriorCovered && !widget.hideAmounts)
                 Text(
@@ -1324,6 +1448,7 @@ class _PortfolioPassiveIncomeCardState
                       callColor: callColor,
                       putColor: putColor,
                       divColor: divColor,
+                      bondColor: bondColor,
                       lossColor: lossColor,
                       activeIndex: hoveredIdx,
                       hideAmounts: widget.hideAmounts,
@@ -1377,6 +1502,7 @@ class _PortfolioPassiveIncomeCardState
     required Color callColor,
     required Color putColor,
     required Color divColor,
+    required Color bondColor,
     required Color lossColor,
     required List<Map<String, dynamic>> rows,
     required double scopeTotal,
@@ -1422,31 +1548,61 @@ class _PortfolioPassiveIncomeCardState
         for (final r in top)
           Padding(
             padding: const EdgeInsets.only(bottom: 11),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: widget.onCompany != null && text(r['ticker']) != 'CASH'
-                  ? () => widget.onCompany!(text(r['ticker']), 'evidence')
-                  : null,
-              child: Builder(
-                builder: (_) {
-                  final hasSplit =
-                      r.containsKey('callPnl') || r.containsKey('putPnl');
-                  final callAmt = hasSplit
-                      ? number(r['callPnl'])
-                      : number(r['expiredCalls']);
-                  final putAmt = hasSplit ? number(r['putPnl']) : 0.0;
-                  final divAmt = number(r['dividends']);
-                  final totAmt = number(r['total']);
-                  return Column(
+            child: Builder(
+              builder: (_) {
+                final hasSplit =
+                    r.containsKey('callPnl') || r.containsKey('putPnl');
+                final callAmt = hasSplit
+                    ? number(r['callPnl'])
+                    : number(r['expiredCalls']);
+                final putAmt = hasSplit ? number(r['putPnl']) : 0.0;
+                final divAmt = number(r['dividends']);
+                final bondAmt = number(r['bondInterest']);
+                final totAmt = number(r['total']);
+                final isBondRow = r['isBond'] == true ||
+                    (bondAmt.abs() > 0.005 &&
+                        divAmt.abs() <= 0.005 &&
+                        callAmt.abs() <= 0.005 &&
+                        putAmt.abs() <= 0.005);
+                final sourceTitle = isBondRow
+                    ? text(r['displayLabel'], text(r['ticker']))
+                    : text(r['ticker']);
+                return InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: widget.onCompany != null &&
+                          !isBondRow &&
+                          text(r['ticker']) != 'CASH'
+                      ? () => widget.onCompany!(text(r['ticker']), 'evidence')
+                      : null,
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          StockLogo(
-                            ticker: text(r['ticker']),
-                            palette: p,
-                            size: 24,
-                          ),
+                          if (isBondRow)
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: bondColor.withValues(alpha: .15),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: bondColor.withValues(alpha: .32),
+                                  width: 0.7,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.account_balance_rounded,
+                                size: 13,
+                                color: bondColor,
+                              ),
+                            )
+                          else
+                            StockLogo(
+                              ticker: text(r['ticker']),
+                              palette: p,
+                              size: 24,
+                            ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Wrap(
@@ -1455,7 +1611,7 @@ class _PortfolioPassiveIncomeCardState
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Text(
-                                  text(r['ticker']),
+                                  sourceTitle,
                                   style: TextStyle(
                                     color: p.text,
                                     fontSize: 13,
@@ -1482,6 +1638,13 @@ class _PortfolioPassiveIncomeCardState
                                     widget.hideAmounts
                                         ? w('Div', '股息')
                                         : '${w('Div', '股息')} ${fmtMoney(divAmt)}',
+                                  ),
+                                if (bondAmt.abs() > 0.005)
+                                  _miniTag(
+                                    bondAmt < 0 ? lossColor : bondColor,
+                                    widget.hideAmounts
+                                        ? w('Bond', '债息')
+                                        : '${w('Bond', '债息')} ${fmtMoney(bondAmt, signed: bondAmt < 0)}',
                                   ),
                               ],
                             ),
@@ -1535,11 +1698,13 @@ class _PortfolioPassiveIncomeCardState
                           final posCall = callAmt > 0 ? callAmt : 0.0;
                           final posPut = putAmt > 0 ? putAmt : 0.0;
                           final posDiv = divAmt > 0 ? divAmt : 0.0;
-                          final posSum = posCall + posPut + posDiv;
+                          final posBond = bondAmt > 0 ? bondAmt : 0.0;
+                          final posSum = posCall + posPut + posDiv + posBond;
                           final segs = <(double, Color)>[
                             if (posCall > 0) (posCall, callColor),
                             if (posPut > 0) (posPut, putColor),
                             if (posDiv > 0) (posDiv, divColor),
+                            if (posBond > 0) (posBond, bondColor),
                           ];
                           final barScale = maxRow > 0 && posSum > 0
                               ? (totAmt / maxRow).clamp(0.0, 1.0)
@@ -1587,9 +1752,9 @@ class _PortfolioPassiveIncomeCardState
                         },
                       ),
                     ],
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
           ),
       ],
@@ -1612,6 +1777,186 @@ class _PortfolioPassiveIncomeCardState
       ),
     ),
   );
+
+  Widget _buildBondSchedule(
+    Palette p,
+    Color bondColor,
+    Map<String, dynamic> schedule,
+    List<Map<String, dynamic>> bondRows,
+  ) {
+    final annualEst = nullableNumber(schedule['annualEstimatedCoupon']);
+    final monthlyEst = nullableNumber(schedule['monthlyEquivalent']);
+    final cpiAccretion = nullableNumber(schedule['totalInflationAccretion']);
+    final tipsCount = number(schedule['tipsCount']).round();
+    final nextPayout = asMap(schedule['nextPayout']);
+    final weightedYtm = nullableNumber(schedule['weightedRealYtm']);
+
+    return Container(
+      key: const ValueKey('passive-bond-schedule'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bondColor.withValues(alpha: .06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: bondColor.withValues(alpha: .24)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 6,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.account_balance_rounded,
+                    size: 15,
+                    color: bondColor,
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      tipsCount > 0
+                          ? w(
+                              'TIPS & bond coupon schedule · projected at current CPI index',
+                              'TIPS / 债券预估被动票息 · 按当前 CPI 指数系数测算',
+                            )
+                          : w(
+                              'Bond coupon schedule · semiannual projected income',
+                              '债券预估被动票息 · 半年付息计划',
+                            ),
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (annualEst != null && annualEst > 0)
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      widget.hideAmounts
+                          ? (weightedYtm != null
+                                ? w(
+                                    'Real YTM CPI +${(weightedYtm * 100).toStringAsFixed(2)}%',
+                                    '实际到期收益率 CPI +${(weightedYtm * 100).toStringAsFixed(2)}%',
+                                  )
+                                : w('Projected coupons active', '票息计划已激活'))
+                          : w(
+                              'Est. ${fmtMoney(annualEst)}/yr (${fmtMoney(monthlyEst)}/mo)',
+                              '预估年化 ${fmtMoney(annualEst)}（月均 ${fmtMoney(monthlyEst)}）',
+                            ),
+                      style: TextStyle(
+                        color: bondColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (!widget.hideAmounts &&
+                        cpiAccretion != null &&
+                        cpiAccretion.abs() > 0.5)
+                      Text(
+                        w(
+                          'CPI principal ${fmtMoney(cpiAccretion, signed: true)}',
+                          'CPI 本金增值 ${fmtMoney(cpiAccretion, signed: true)}',
+                        ),
+                        style: TextStyle(
+                          color: p.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    if (nextPayout.isNotEmpty)
+                      Text(
+                        widget.hideAmounts
+                            ? w(
+                                'Next payout ${text(nextPayout['date'])}',
+                                '下次付息 ${text(nextPayout['date'])}',
+                              )
+                            : w(
+                                'Next ${text(nextPayout['date'])} · ${fmtMoney(nextPayout['amount'])}',
+                                '下次付息 ${text(nextPayout['date'])} · 约 ${fmtMoney(nextPayout['amount'])}',
+                              ),
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Wrap(
+            spacing: 8,
+            runSpacing: 7,
+            children: [
+              for (final r in bondRows)
+                Builder(
+                  builder: (_) {
+                    final isTips = r['isTips'] == true;
+                    final label = text(r['displayLabel'], text(r['ticker']));
+                    final idx = nullableNumber(r['indexRatio']);
+                    final ytm = nullableNumber(r['realYieldToMaturity']);
+                    final nextDate = text(r['nextCouponDate']);
+                    final semi = nullableNumber(r['semiannualCoupon']);
+                    final ann = nullableNumber(r['annualEstimatedCoupon']);
+                    final parts = <String>[
+                      label,
+                      if (isTips && idx != null && (idx - 1).abs() > 0.0005)
+                        'CPI ×${idx.toStringAsFixed(4)}',
+                      if (ytm != null)
+                        isTips
+                            ? 'CPI ${ytm >= 0 ? '+' : ''}${(ytm * 100).toStringAsFixed(2)}%'
+                            : 'YTM ${(ytm * 100).toStringAsFixed(2)}%',
+                      if (nextDate.isNotEmpty)
+                        widget.hideAmounts
+                            ? w('Next $nextDate', '下次 $nextDate')
+                            : (semi != null
+                                  ? w(
+                                      'Next $nextDate · ${fmtMoney(semi)}',
+                                      '下次 $nextDate · ${fmtMoney(semi)}',
+                                    )
+                                  : w('Next $nextDate', '下次 $nextDate')),
+                      if (!widget.hideAmounts && ann != null && ann > 0)
+                        w('${fmtMoney(ann)}/yr', '年化 ${fmtMoney(ann)}'),
+                    ];
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.panel,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: isTips
+                              ? bondColor.withValues(alpha: .32)
+                              : p.border,
+                        ),
+                      ),
+                      child: Text(
+                        parts.join(' · '),
+                        style: TextStyle(color: p.muted, fontSize: 11.5),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildPendingShortCalls(
     Palette p,
@@ -1805,6 +2150,7 @@ class _PortfolioPassiveIncomeCardState
     Color callColor,
     Color putColor,
     Color divColor,
+    Color bondColor,
     Color lossColor,
     List<Map<String, dynamic>> events,
   ) => Container(
@@ -1825,15 +2171,23 @@ class _PortfolioPassiveIncomeCardState
               final kind = text(ev['kind']);
               final amt = number(ev['amount']);
               final isDiv = kind == 'dividend';
+              final isBond = kind == 'bond_interest' ||
+                  kind == 'bond_interest_paid' ||
+                  kind == 'tips_coupon';
               final isPut =
                   kind.startsWith('put_') ||
                   text(ev['right']).toUpperCase() == 'P';
               final isLoss = !isDiv && amt < 0;
               final badgeColor = isDiv
                   ? divColor
-                  : (isLoss ? lossColor : (isPut ? putColor : callColor));
+                  : (isBond
+                        ? (amt < 0 ? lossColor : bondColor)
+                        : (isLoss ? lossColor : (isPut ? putColor : callColor)));
               final badgeText = switch (kind) {
                 'dividend' => w('Div', '股息'),
+                'tips_coupon' => w('TIPS', 'TIPS 票息'),
+                'bond_interest' => w('Bond', '债息'),
+                'bond_interest_paid' => w('Accrued', '应计息'),
                 'expired_call' || 'call_expired' => w('Call Exp', 'Call 到期'),
                 'call_tp' => w('Call TP', 'Call 止盈'),
                 'call_sl' => w('Call SL', 'Call 止损'),
@@ -1848,11 +2202,18 @@ class _PortfolioPassiveIncomeCardState
                   !widget.hideAmounts && nullableNumber(ev['strike']) != null
                   ? ' (${formatNumber(number(ev['strike']))}${isPut ? 'P' : 'C'})'
                   : '';
+              final bondDisplay = text(ev['displayLabel'], text(ev['ticker']));
               final detailLabel = switch (kind) {
                 'dividend' =>
                   ev['category'] == 'substitute_dividends' || ev['pil'] == true
                       ? '${text(ev['ticker'])} · ${w('PIL dividend', '代付股息 (PIL)')}'
                       : '${text(ev['ticker'])} · ${w('Cash Dividend', '现金股息')}',
+                'tips_coupon' =>
+                  '$bondDisplay · ${w('US TIPS Inflation-Adjusted Coupon', 'US TIPS 通胀调整票息')}',
+                'bond_interest' =>
+                  '$bondDisplay · ${w('Bond Coupon / Interest', '债券票息')}',
+                'bond_interest_paid' =>
+                  '$bondDisplay · ${w('Accrued Bond Interest Paid', '买债支付应计利息')}',
                 'expired_call' || 'call_expired' =>
                   '${text(ev['ticker'])} · ${w('Expired Short Call', '卖 Call 虚值到期归零')}$strikeSuffix',
                 'call_tp' =>
@@ -1940,6 +2301,7 @@ class _PassiveIncomeBarPainter extends CustomPainter {
     required this.callColor,
     required this.putColor,
     required this.divColor,
+    required this.bondColor,
     required this.lossColor,
     required this.activeIndex,
     required this.hideAmounts,
@@ -1953,6 +2315,7 @@ class _PassiveIncomeBarPainter extends CustomPainter {
   final Color callColor;
   final Color putColor;
   final Color divColor;
+  final Color bondColor;
   final Color lossColor;
   final int? activeIndex;
   final bool hideAmounts;
@@ -2027,6 +2390,7 @@ class _PassiveIncomeBarPainter extends CustomPainter {
       final calls = hasSplit ? number(m['callPnl']) : number(m['expiredCalls']);
       final puts = hasSplit ? number(m['putPnl']) : 0.0;
       final divs = number(m['dividends']);
+      final bonds = number(m['bondInterest']);
       final cx = rect.left + (i + 0.5) * slotW;
       final isFocused = activeIndex == null || activeIndex == i;
 
@@ -2062,9 +2426,10 @@ class _PassiveIncomeBarPainter extends CustomPainter {
             ? 0.82
             : (isFocused ? 0.95 : 0.36);
 
-        // Positive stacked segments (upward from zeroY): Dividends -> Put -> Call
+        // Positive stacked segments (upward from zeroY): Dividends -> Bond Coupons -> Put -> Call
         final posSegs = <(double, Color)>[
           if (divs > 0.005) (divs, divColor),
+          if (bonds > 0.005) (bonds, bondColor),
           if (puts > 0.005) (puts, putColor),
           if (calls > 0.005) (calls, callColor),
         ];
@@ -2093,9 +2458,10 @@ class _PassiveIncomeBarPainter extends CustomPainter {
           posCursor = segTop;
         }
 
-        // Negative stacked segments (downward from zeroY): Call/Put realized losses
+        // Negative stacked segments (downward from zeroY): Call/Put realized losses or accrued bond interest paid
         final negAmt = (calls < -0.005 ? -calls : 0.0) +
             (puts < -0.005 ? -puts : 0.0) +
+            (bonds < -0.005 ? -bonds : 0.0) +
             (divs < -0.005 ? -divs : 0.0);
         if (negAmt > 0.005) {
           final negH = math.max(2.0, (negAmt / span) * rect.height);
@@ -2159,6 +2525,7 @@ class _PassiveIncomeBarPainter extends CustomPainter {
       old.callColor != callColor ||
       old.putColor != putColor ||
       old.divColor != divColor ||
+      old.bondColor != bondColor ||
       old.lossColor != lossColor ||
       old.activeIndex != activeIndex ||
       old.hideAmounts != hideAmounts ||

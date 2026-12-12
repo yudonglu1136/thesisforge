@@ -1070,6 +1070,19 @@ Whenever UI modules are redesigned OR a major quarterly earnings / 13F data refr
   - **Tranche 2 (`50%` Crash Runner)**: Holds remaining `50%` until Climax `((VIX >= 65.0) OR (Spot <= 0.85 * Strike)) AND (VIX_t > VIX_{t-1})`, OR `DTE <= 21` time guardrail, OR calm recovery roll (`VIX/VIX3M < 0.90` for `6` consecutive trading days). Retains the Slow-Bear Late `5x` Safeguard (`<= 60D` Base / `<= 45D` Crisis & `>= 5.0x`) and `TS < 0.90 × 6d` post-TP lockout (`+83` to `+101 bps/yr`).
   - **Verified Real-Chain Benchmarks**: SPY 18Y (`2008–2025`) Pure Put **`13.00%`** (`-39.8%` MDD, `0.697` Sharpe; beats LambdaClass `12.33%`) / +Dual CTA **`14.04%`** (`-42.5%` MDD, `0.715` Sharpe, 2008 Lehman `9.12x + 20.95x`); QQQ 14.8Y (`2011–2025`) Pure Put **`20.87%`** (COVID `-7.0%`, `1.078` Sharpe) / +Dual CTA **`21.78%`** (COVID `-6.9%`, 2020 `15.86x + 25.63x`).
 
+### 12. Portfolio US Treasury TIPS & Bond Holdings + Passive Income Engine (2026-12-12)
+
+- **Official US Treasury TIPS Catalog & Bond Financial Math (`server/tipsCatalog.js`, `server/config/us-tips-catalog.json`, `GET /api/investment/tips-catalog`)**:
+  - Bundles and live-refreshes (6h TTL from official US Treasury Fiscal Data `tips_cpi_data_summary` + `tips_cpi_data_detail`, zero API key) all active US Treasury TIPS issues (`CUSIP`, `ISIN`, real coupon %, maturity date, base Reference CPI, daily `refCpi` & `indexRatio`).
+  - Matches IBKR Flex `BOND`/`BILL` holdings by exact CUSIP/ISIN or IBKR shorthand descriptions (`TII 2 3/8 02/15/55`, `T 2 1/4 08/15/46`, `US TREASURY INFL INDEX ...`), inferring exact par face value across both IBKR quantity conventions (`position=50000, mult=1` and `position=50, mult=1000`), preserving par quantity in `server/portfolioClient.js` (`safeHoldingQuantity`), and computing CPI inflation-adjusted principal, cumulative CPI principal accretion, Real YTM (`solveSemiannualYtm`), current cash yield, and next-12M semiannual coupon payout schedule.
+- **First-Class `kind: 'bond'` Holdings & `portfolio-analysis-snapshot-v3` (`server/portfolioReport.js`, `server/investmentPortfolio.js`, `server/portfolioHome.js`, `server/portfolioAnalysisQueue.js`, `server/portfolioAnalysisWorker.js`)**:
+  - Separates bonds/TIPS (`kind: 'bond'`, `isTips`, `bondValue`, `tipsValue`, `fixedIncome` summary, sector `US TIPS`/`US Treasury`) from options (`kind: 'other'`), computes bond unrealized P&L and multi-account CUSIP aggregation, and keeps TIPS untouched by equity downside stress scenarios.
+  - Bumps `portfolioAnalysisIdentity` snapshot schema to `portfolio-analysis-snapshot-v3` so existing saved broker reports automatically rebuild with TIPS enrichment and bond passive income on first load.
+- **Confirmed Bond/TIPS Coupons + Forward Coupon Schedule Passive Income (`server/portfolioIncome.js`, `server/userPortfolioStore.js`, `lib/investment_portfolio_passive_income.dart`, `lib/investment_portfolio_home.dart`, `lib/investment_portfolio_visuals.dart`, `lib/investment_portfolio.dart`)**:
+  - Captures `Bond Interest Received` (including empty-symbol CUSIP/ISIN fallback) and nets `Bond Interest Paid` (accrued interest paid on purchase) inside `portfolioPassiveIncome()` (`bondInterest`, `tipsAmount`, monthly stacked amber-gold bar segment, YoY, source breakdown, and confirmed `tips_coupon`/`bond_interest`/`bond_interest_paid` ledger) while preserving `bond_interest` and `bondInterestPaid` in `portfolio_passive_ledgers`.
+  - Attaches projected `bondSchedule` (`annualEstimatedCoupon`, `monthlyEquivalent`, `totalInflationAccretion`, `weightedRealYtm`, `nextPayout`, `upcomingPayments`, `rows`, `confirmed: false`) directly inside `PortfolioPassiveIncomeCard` and Mobile Income screens, and adds dedicated `Bonds / TIPS` (`债券/TIPS`) category filters, Real YTM / annual coupon pills, and `_showBondPositionDetailSheet` across Desktop Home, Desktop Full Analysis, and Mobile `390×844` views.
+
+
 
 
 

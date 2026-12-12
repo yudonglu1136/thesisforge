@@ -5,6 +5,7 @@ import { loadDividendCalendarForTickers } from './dividendClient.js';
 import { analysisFailureCode } from './analysisFailure.js';
 import { loadPriceSeriesBatch } from './marketData.js';
 import { factOsEnabled, PRICE_TYPES } from './factRepository.js';
+import { refreshTipsCatalog } from './tipsCatalog.js';
 
 const eligible=analysis=>(analysis.groups??[]).flatMap(group=>(group.positions??[]).filter(position=>{
   if(position.kind!=='equity'||!(position.quantity>0)||!(position.price>0)||!(position.value>0)||!(position.fxRateToBase>0))return false;
@@ -40,6 +41,9 @@ async function main() {
         })));
         priceSeries=new Map(batch.filter(item=>item?.points?.length).map(item=>[item.symbol,item.points]));
       }catch{}
+    }
+    if (process.env.NODE_ENV === 'production') {
+      await refreshTipsCatalog({timeoutMs: 2500}).catch(() => {});
     }
     const options={riskFreeRate:workerData.riskFreeRate,home:workerData.scope==='home',summary:workerData.scope==='summary',priceSeries};
     const analysis=buildPortfolioAnalysis(source,workerData.payload,workerData.asOf,options);

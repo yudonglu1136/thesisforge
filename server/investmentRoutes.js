@@ -6,6 +6,7 @@ import { InvestmentService } from './investmentService.js';
 import { earningsResearch } from './investmentEarnings.js';
 import { researchCompanies } from './investmentCompanies.js';
 import { registerPortfolioAnalysisRoute } from './investmentPortfolio.js';
+import { getTipsCatalogSnapshot, refreshTipsCatalog } from './tipsCatalog.js';
 import { registerStrategyLabRoutes } from './strategyLabRoutes.js';
 import { registerHedgeRoutes } from './hedgeRoutes.js';
 import { createAiInsightsService } from './investmentAiInsights.js';
@@ -287,6 +288,18 @@ export function registerInvestmentRoutes(app,service) {
   route('post','/follows',(owner,r)=>service.follow(owner,r.body));
   route('post','/strategies',(owner,r)=>service.strategy(owner,r.body));
   route('get','/portfolio',(owner,r)=>service.portfolio(owner,r.query.asOf));
+  app.get('/api/investment/tips-catalog', async (req, res) => {
+    try {
+      const force = req.query.refresh === '1' || req.query.refresh === 'true';
+      const catalog = force
+        ? await refreshTipsCatalog({ force: true, timeoutMs: 5000 })
+        : getTipsCatalogSnapshot();
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json(catalog);
+    } catch {
+      res.json(getTipsCatalogSnapshot());
+    }
+  });
 }
 export function investmentProductionIdentity(req, res, next) {
   // requireAuth supplies both objects only after verifying the bearer token.
@@ -347,6 +360,7 @@ export function enableInvestmentPreview(app) {
         try{loadCtaFlowRadarDashboard({asOf:today});}catch{}
         try{loadCrisisObservatoryDashboard({asOf:today});}catch{}
         (async()=>{
+          await refreshTipsCatalog({timeoutMs:5000}).catch(()=>{});
           for(const d of warmDates){
             await researchCompanies(source,d).catch(()=>{});
           }

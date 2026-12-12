@@ -487,12 +487,30 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                   ),
                   SizedBox(
                     width: width,
-                    child: homeMetric(
-                      'Holdings',
-                      '持仓',
-                      '${asList(g['positions']).where((r) => !['cash', 'accrual'].contains(r['kind'])).length}',
-                      '${stocks.length} ${w('equities', '项股票')} · ${asList(g['positions']).where((r) => r['kind'] == 'other').length} ${w('other positions', '项其他资产')}',
-                      icon: Icons.pie_chart_outline_rounded,
+                    child: Builder(
+                      builder: (_) {
+                        final allPos = asList(g['positions']);
+                        final bondCount = allPos
+                            .where((r) => r['kind'] == 'bond')
+                            .length;
+                        final otherCount = allPos
+                            .where((r) => r['kind'] == 'other')
+                            .length;
+                        final parts = <String>[
+                          '${stocks.length} ${w('equities', '项股票')}',
+                          if (bondCount > 0)
+                            '$bondCount ${w('bonds/TIPS', '项债券/TIPS')}',
+                          if (otherCount > 0 || bondCount == 0)
+                            '$otherCount ${w('other positions', '项其他资产')}',
+                        ];
+                        return homeMetric(
+                          'Holdings',
+                          '持仓',
+                          '${allPos.where((r) => !['cash', 'accrual'].contains(r['kind'])).length}',
+                          parts.join(' · '),
+                          icon: Icons.pie_chart_outline_rounded,
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -556,7 +574,8 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
     final passive = asMap(h['passiveIncome']);
     if (passive['status'] == 'ready') return true;
     return asList(asMap(passive['pendingShortCalls'])['rows']).isNotEmpty ||
-        asList(asMap(passive['pendingShortPuts'])['rows']).isNotEmpty;
+        asList(asMap(passive['pendingShortPuts'])['rows']).isNotEmpty ||
+        asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty;
   }
 
   void _showMobilePnlFootnoteSheet(Map<String, dynamic> g) {
@@ -741,13 +760,18 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
           ),
         ),
         const SizedBox(width: 10),
-        Text(
-          valueText,
-          style: TextStyle(
-            color: valueColor ?? p.text,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        Flexible(
+          child: Text(
+            valueText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              color: valueColor ?? p.text,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],
@@ -1243,8 +1267,20 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                     _mobileSheetMetricRow(
                       'Net Cash Dividends (${number(dividends['eventCount']).round()})',
                       '税后现金股息 (${number(dividends['eventCount']).round()} 笔)',
-                      hideAmounts ? '••••' : amount(dividends['netAmount'] ?? 0),
+                      hideAmounts ? '••••' : amount(dividends['netAmount'] ?? dividends['grossAmount'] ?? 0),
                     ),
+                    if (number(asMap(passive['bondInterest'])['amount']).abs() > 0.005 ||
+                        number(asMap(passive['bondInterest'])['eventCount']).round() > 0) ...[
+                      Divider(height: 1, color: p.border),
+                      _mobileSheetMetricRow(
+                        'Net Bond Coupons (${number(asMap(passive['bondInterest'])['eventCount']).round()})',
+                        '债券票息净额 (${number(asMap(passive['bondInterest'])['eventCount']).round()} 笔)',
+                        hideAmounts ? '••••' : amount(asMap(passive['bondInterest'])['amount'] ?? 0),
+                        valueColor: number(asMap(passive['bondInterest'])['amount']) < 0
+                            ? p.negative
+                            : const Color(0xFFE2B466),
+                      ),
+                    ],
                     Divider(height: 1, color: p.border),
                     _mobileSheetMetricRow(
                       'Realized Options Call/Put (${number(realizedOptions['contractCount']).round()})',
@@ -1256,7 +1292,27 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                           ? p.negative
                           : null,
                     ),
-                    if (trailing['status'] == 'ready') ...[
+                    if (asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty &&
+                    number(asMap(passive['bondSchedule'])['annualEstimatedCoupon']) > 0) ...[
+                  Divider(
+                    height: 1,
+                    color: Colors.white.withValues(alpha: .06),
+                  ),
+                  _mobileSheetMetricRow(
+                    'Est. Annual TIPS / Bond Coupons',
+                    'TIPS / 债券预估年化票息',
+                    hideAmounts
+                        ? (nullableNumber(asMap(passive['bondSchedule'])['weightedRealYtm']) != null
+                              ? 'CPI +${(number(asMap(passive['bondSchedule'])['weightedRealYtm']) * 100).toStringAsFixed(2)}%'
+                              : '••••')
+                        : _snowballMoneyCompact(
+                            g,
+                            asMap(passive['bondSchedule'])['annualEstimatedCoupon'],
+                          ),
+                    valueColor: const Color(0xFFE2B466),
+                  ),
+                ],
+                if (trailing['status'] == 'ready') ...[
                       Divider(height: 1, color: p.border),
                       _mobileSheetMetricRow(
                         'Trailing 12M Est. Dividends',
@@ -1330,7 +1386,91 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                     ),
                   ),
               ],
-              if (pendingShortCalls.isNotEmpty) ...[
+              if (asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF161B24),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFFE2B466).withValues(alpha: .25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    w(
+                      'TIPS / BOND COUPON SCHEDULE',
+                      'TIPS / 债券半年付息计划',
+                    ),
+                    style: const TextStyle(
+                      color: Color(0xFFE2B466),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final b in asList(asMap(passive['bondSchedule'])['rows']))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  text(b['displayLabel'], text(b['ticker'])),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFFF8FAFC),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    if (b['isTips'] == true &&
+                                        nullableNumber(b['indexRatio']) != null)
+                                      'CPI ×${number(b['indexRatio']).toStringAsFixed(4)}',
+                                    if (text(b['nextCouponDate']).isNotEmpty)
+                                      '${w('Next', '下次')} ${text(b['nextCouponDate'])}',
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF94A3B8),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            hideAmounts
+                                ? '••••'
+                                : (nullableNumber(b['annualEstimatedCoupon']) != null &&
+                                          number(b['annualEstimatedCoupon']) > 0
+                                      ? '${_snowballMoneyCompact(g, b['annualEstimatedCoupon'])}${w('/yr', '/年')}'
+                                      : '—'),
+                            style: const TextStyle(
+                              color: Color(0xFFE2B466),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (pendingShortCalls.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
                   w('Open Short Calls Pending Expiry', '待到期卖出看涨期权'),
@@ -1708,6 +1848,19 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                   '股票与 ETF 多头市值',
                   hideAmounts ? '••••' : amount(g['equityValue'] ?? 0),
                 ),
+                if (number(g['bondValue']).abs() > 0.01) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    number(g['tipsValue']).abs() > 0.01
+                        ? 'US TIPS & Bonds'
+                        : 'Bonds & Fixed Income',
+                    number(g['tipsValue']).abs() > 0.01
+                        ? 'TIPS 与债券持仓市值'
+                        : '债券与固收持仓市值',
+                    hideAmounts ? '••••' : amount(g['bondValue'] ?? 0),
+                    valueColor: const Color(0xFFE2B466),
+                  ),
+                ],
                 Divider(height: 1, color: p.border),
                 _mobileSheetMetricRow(
                   'Options & Other Derivatives',
@@ -1885,7 +2038,10 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
               number(b['value']).abs().compareTo(number(a['value']).abs()),
         );
     final equities = allNonCash.where((r) => r['kind'] == 'equity').toList();
-    final others = allNonCash.where((r) => r['kind'] != 'equity').toList();
+    final bonds = allNonCash.where((r) => r['kind'] == 'bond').toList();
+    final others = allNonCash
+        .where((r) => r['kind'] != 'equity' && r['kind'] != 'bond')
+        .toList();
     var activeFilter = initialFilter;
 
     showModalBottomSheet<void>(
@@ -1899,6 +2055,8 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
         builder: (sheetCtx, setSheetState) {
           final visible = activeFilter == 'equity'
               ? equities
+              : activeFilter == 'bond'
+              ? bonds
               : activeFilter == 'other'
               ? others
               : allNonCash;
@@ -1907,10 +2065,18 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
             sheetKey: const ValueKey('mobile-positions-sheet'),
             titleEn: 'Active Portfolio Positions',
             titleZh: '全部持仓标的明细',
-            subtitleEn:
-                '${equities.length} equities · ${others.length} options / derivatives',
-            subtitleZh:
-                '${equities.length} 只股票/ETF · ${others.length} 项期权与衍生品',
+            subtitleEn: [
+              '${equities.length} equities',
+              if (bonds.isNotEmpty) '${bonds.length} bonds / TIPS',
+              if (others.isNotEmpty || bonds.isEmpty)
+                '${others.length} options / derivatives',
+            ].join(' · '),
+            subtitleZh: [
+              '${equities.length} 只股票/ETF',
+              if (bonds.isNotEmpty) '${bonds.length} 只债券/TIPS',
+              if (others.isNotEmpty || bonds.isEmpty)
+                '${others.length} 项期权与衍生品',
+            ].join(' · '),
             children: [
               Material(
                 color: const Color(0xFF0A0D12),
@@ -1926,7 +2092,10 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                       for (final tab in [
                         ('all', 'All (${allNonCash.length})', '全部 (${allNonCash.length})'),
                         ('equity', 'Equities (${equities.length})', '股票 (${equities.length})'),
-                        ('other', 'Options (${others.length})', '期权 (${others.length})'),
+                        if (bonds.isNotEmpty)
+                          ('bond', 'TIPS/Bonds (${bonds.length})', '债券 (${bonds.length})'),
+                        if (others.isNotEmpty || bonds.isEmpty)
+                          ('other', 'Options (${others.length})', '期权 (${others.length})'),
                       ])
                         Expanded(
                           child: InkWell(
@@ -1984,7 +2153,9 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                       borderRadius: BorderRadius.circular(8),
                       onTap: () {
                         Navigator.of(sheetCtx).pop();
-                        if (widget.mobileSection != null) {
+                        if (r['kind'] == 'bond') {
+                          _showBondPositionDetailSheet(r);
+                        } else if (widget.mobileSection != null) {
                           _showMobileStockSnapshotSheet(
                             g: g,
                             row: r,
@@ -2011,6 +2182,20 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                 ticker: text(r['ticker']),
                                 palette: p,
                                 size: 28,
+                              )
+                            else if (r['kind'] == 'bond')
+                              Container(
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE2B466).withValues(alpha: .16),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: const Icon(
+                                  Icons.account_balance_rounded,
+                                  size: 16,
+                                  color: Color(0xFFE2B466),
+                                ),
                               )
                             else
                               Icon(
@@ -2092,6 +2277,254 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
             ],
           );
         },
+      ),
+    );
+  }
+
+  void _showBondPositionDetailSheet(Map<String, dynamic> r) {
+    final bond = asMap(r['bond']);
+    final isTips = r['isTips'] == true || bond['isTips'] == true;
+    final bondGold = const Color(0xFFE2B466);
+    final openPnl = nullableNumber(r['unrealizedPnl'] ?? r['pnl']);
+    final parVal = nullableNumber(bond['parValue']);
+    final adjPrin = nullableNumber(bond['adjustedPrincipal']);
+    final cpiAccretion = nullableNumber(bond['inflationAccretion']);
+    final idxRatio = nullableNumber(bond['indexRatio']);
+    final idxDate = text(bond['indexDate']);
+    final couponRate = nullableNumber(bond['couponRate']);
+    final realYtm = nullableNumber(bond['realYieldToMaturity']);
+    final currentYld = nullableNumber(bond['currentYield']);
+    final matDate = text(bond['maturityDate'], text(r['expiry']));
+    final yrsToMat = nullableNumber(bond['yearsToMaturity']);
+    final semiCpn = nullableNumber(bond['semiannualCoupon']);
+    final annCpn = nullableNumber(bond['annualEstimatedCoupon']);
+    final nextCpnDate = text(bond['nextCouponDate']);
+    final cleanPx = nullableNumber(bond['cleanPrice']);
+    final cusip = text(bond['cusip'], text(r['cusip']));
+    final isin = text(bond['isin'], text(r['isin']));
+    final series = text(bond['series']);
+    final term = text(bond['securityTerm']);
+
+    final subtitleParts = <String>[
+      if (isTips) w('US Treasury TIPS', '美国通胀保值国债 (TIPS)') else w('Fixed Income Bond', '固定收益债券'),
+      if (term.isNotEmpty) term,
+      if (cusip.isNotEmpty) 'CUSIP $cusip',
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0E131B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => _mobileSheetFrame(
+        sheetContext: sheetCtx,
+        sheetKey: const ValueKey('bond-position-detail-sheet'),
+        titleEn: text(r['ticker']),
+        titleZh: text(r['ticker']),
+        subtitleEn: subtitleParts.join(' · '),
+        subtitleZh: subtitleParts.join(' · '),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF131A24),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: bondGold.withValues(alpha: .28)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  w('POSITION & INFLATION PRINCIPAL', '持仓估值与通胀调整本金'),
+                  style: TextStyle(
+                    color: bondGold,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _mobileSheetMetricRow(
+                  'Market Value',
+                  '当前市值',
+                  hideAmounts ? '••••' : amount(r['value']),
+                ),
+                if (parVal != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Face / Par Value',
+                    '票面本金 (Par)',
+                    hideAmounts ? '••••' : amount(parVal),
+                  ),
+                ],
+                if (isTips && idxRatio != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    idxDate.isNotEmpty
+                        ? 'CPI Index Ratio ($idxDate)'
+                        : 'CPI Index Ratio',
+                    idxDate.isNotEmpty
+                        ? 'CPI 指数系数 ($idxDate)'
+                        : 'CPI 指数系数',
+                    '×${idxRatio.toStringAsFixed(5)}',
+                    valueColor: bondGold,
+                  ),
+                ],
+                if (isTips && adjPrin != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Inflation-Adjusted Principal',
+                    '通胀调整后本金',
+                    hideAmounts ? '••••' : amount(adjPrin),
+                  ),
+                ],
+                if (isTips && cpiAccretion != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Cumulative CPI Accretion',
+                    'CPI 累计本金增值',
+                    hideAmounts
+                        ? '••••'
+                        : '${cpiAccretion >= 0 ? '+' : ''}${amount(cpiAccretion)}',
+                    valueColor: cpiAccretion < 0 ? p.negative : p.accent,
+                  ),
+                ],
+                if (cleanPx != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Clean Quote Price (per 100)',
+                    '净价报价（每百元面值）',
+                    cleanPx.toStringAsFixed(3),
+                  ),
+                ],
+                if (nullableNumber(r['costBasis']) != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Cost Basis',
+                    '持仓成本基准',
+                    hideAmounts ? '••••' : amount(r['costBasis']),
+                  ),
+                ],
+                if (openPnl != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Unrealized P&L',
+                    '浮动盈亏',
+                    hideAmounts
+                        ? '••••'
+                        : '${openPnl > 0 ? '+' : ''}${amount(openPnl)}',
+                    valueColor: openPnl < 0 ? p.negative : p.accent,
+                  ),
+                ],
+                if (nullableNumber(r['netWeight']) != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Portfolio NAV Weight',
+                    '占组合净值比例',
+                    percent(r['netWeight']),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF131A24),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF222E3F)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  w('PASSIVE COUPON INCOME & YIELD', '被动票息收入与到期收益率'),
+                  style: TextStyle(
+                    color: bondGold,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (couponRate != null)
+                  _mobileSheetMetricRow(
+                    isTips ? 'Real Coupon Rate' : 'Coupon Rate',
+                    isTips ? '票面实际利率（固定）' : '票面年利率',
+                    '${(couponRate * 100).toStringAsFixed(3)}%',
+                  ),
+                if (realYtm != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    isTips ? 'Est. Real Yield (YTM)' : 'Est. Yield to Maturity',
+                    isTips ? '预估到期实际收益率' : '预估到期收益率 (YTM)',
+                    isTips
+                        ? 'CPI ${realYtm >= 0 ? '+' : ''}${(realYtm * 100).toStringAsFixed(2)}%'
+                        : '${(realYtm * 100).toStringAsFixed(2)}%',
+                    valueColor: bondGold,
+                  ),
+                ],
+                if (currentYld != null) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Current Cash Coupon Yield',
+                    '当前现金票息率',
+                    '${(currentYld * 100).toStringAsFixed(2)}%',
+                  ),
+                ],
+                if (annCpn != null && annCpn > 0) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Est. Annual Passive Coupon',
+                    '预估年化被动票息',
+                    hideAmounts ? '••••' : amount(annCpn),
+                    valueColor: bondGold,
+                  ),
+                ],
+                if (semiCpn != null && semiCpn > 0) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Semiannual Cash Coupon',
+                    '单次半年现金票息',
+                    hideAmounts ? '••••' : amount(semiCpn),
+                  ),
+                ],
+                if (nextCpnDate.isNotEmpty) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Next Coupon Date',
+                    '下次付息日',
+                    nextCpnDate,
+                  ),
+                ],
+                if (matDate.isNotEmpty) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Maturity Date',
+                    '债券到期日',
+                    yrsToMat != null
+                        ? '$matDate (${yrsToMat.toStringAsFixed(1)}${w('Y', '年')})'
+                        : matDate,
+                  ),
+                ],
+                if (series.isNotEmpty || isin.isNotEmpty) ...[
+                  Divider(height: 1, color: p.border),
+                  _mobileSheetMetricRow(
+                    'Treasury Series / ISIN',
+                    '发行期次 / ISIN',
+                    [
+                      if (series.isNotEmpty) series,
+                      if (isin.isNotEmpty) isin,
+                    ].join(' · '),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2450,11 +2883,16 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
     final passive = asMap(h['passiveIncome']);
     final trailingDivs = asMap(h['trailingDividends']);
     final hasIncomeSummary =
-        passive['status'] == 'ready' || trailingDivs['status'] == 'ready';
+        passive['status'] == 'ready' ||
+        trailingDivs['status'] == 'ready' ||
+        asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty;
 
     final totalHoldingsCount = asList(
       g['positions'],
     ).where((r) => !['cash', 'accrual'].contains(r['kind'])).length;
+    final bondHoldingsCount = asList(
+      g['positions'],
+    ).where((r) => r['kind'] == 'bond').length;
     final otherHoldingsCount = asList(
       g['positions'],
     ).where((r) => r['kind'] == 'other').length;
@@ -2942,8 +3380,13 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                       onTap: openPositionsSheet,
                       labelText: w('Holdings', '持仓构成'),
                       valueText: '$totalHoldingsCount',
-                      subText:
-                          '${stocks.length} ${w('equities', '股票')} · $otherHoldingsCount ${w('options', '期权')}',
+                      subText: [
+                        '${stocks.length} ${w('equities', '股票')}',
+                        if (bondHoldingsCount > 0)
+                          '$bondHoldingsCount ${w('bonds/TIPS', '债券/TIPS')}',
+                        if (otherHoldingsCount > 0 || bondHoldingsCount == 0)
+                          '$otherHoldingsCount ${w('options', '期权')}',
+                      ].join(' · '),
                     ),
                   ),
                 ],
@@ -3682,8 +4125,46 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
   }
 
   Widget _homeValuationPill(Map<String, dynamic> r) {
-    final gap = nullableNumber(r['modelGap']);
     final key = ValueKey('home-valuation-${r['id'] ?? r['ticker']}');
+    if (r['kind'] == 'bond') {
+      final bond = asMap(r['bond']);
+      final isTips = r['isTips'] == true || bond['isTips'] == true;
+      final ytm = nullableNumber(bond['realYieldToMaturity']);
+      final cpn = nullableNumber(bond['couponRate']);
+      final label = ytm != null
+          ? (isTips
+                ? 'CPI ${ytm >= 0 ? '+' : ''}${(ytm * 100).toStringAsFixed(2)}%'
+                : 'YTM ${(ytm * 100).toStringAsFixed(2)}%')
+          : (cpn != null ? '${(cpn * 100).toStringAsFixed(2)}%' : '—');
+      if (label == '—') {
+        return Text('—', key: key, style: TextStyle(color: p.muted, fontSize: 13));
+      }
+      const gold = Color(0xFFE2B466);
+      return InkWell(
+        key: key,
+        onTap: () => _showBondPositionDetailSheet(r),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: gold.withValues(alpha: .11),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: gold.withValues(alpha: .28)),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: gold,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+    final gap = nullableNumber(r['modelGap']);
     final modelTicker = text(asMap(r['model'])['modelTicker'] ?? r['ticker']);
     if (gap == null) {
       return Text('—', key: key, style: TextStyle(color: p.muted, fontSize: 13));
@@ -3714,6 +4195,41 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
   }
 
   Widget _homeGuruPill(Map<String, dynamic> r) {
+    if (r['kind'] == 'bond') {
+      final bond = asMap(r['bond']);
+      final ann = nullableNumber(bond['annualEstimatedCoupon']);
+      final nextDate = text(bond['nextCouponDate']);
+      if ((ann == null || ann <= 0) && nextDate.isEmpty) {
+        return Text('—', style: TextStyle(color: p.muted, fontSize: 13));
+      }
+      const gold = Color(0xFFE2B466);
+      return InkWell(
+        onTap: () => _showBondPositionDetailSheet(r),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: p.card.withValues(alpha: .65),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: gold.withValues(alpha: .28)),
+          ),
+          child: Text(
+            !hideAmounts && ann != null && ann > 0
+                ? w('${amount(ann)}/yr', '年息 ${amount(ann)}')
+                : (nextDate.isNotEmpty
+                      ? w('Next $nextDate', '下次 $nextDate')
+                      : w('Coupon active', '票息生效')),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: gold,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+    }
     final activity = asMap(r['guruActivity']);
     final guruRows = asList(activity['rows']);
     if (guruRows.isEmpty) {
@@ -3768,12 +4284,25 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
               number(b['value']).abs().compareTo(number(a['value']).abs()),
         );
     final equities = allNonCash.where((r) => r['kind'] == 'equity').toList();
-    final otherRows = allNonCash.where((r) => r['kind'] != 'equity').toList();
-    final showOtherTab =
-        equities.isNotEmpty &&
-        otherRows.isNotEmpty &&
-        mobileHoldingsKind == 'other';
-    final rows = showOtherTab
+    final bonds = allNonCash.where((r) => r['kind'] == 'bond').toList();
+    final otherRows = allNonCash
+        .where((r) => r['kind'] != 'equity' && r['kind'] != 'bond')
+        .toList();
+    final hasTabs =
+        [equities.isNotEmpty, bonds.isNotEmpty, otherRows.isNotEmpty]
+            .where((x) => x)
+            .length >
+        1;
+    final activeKind = mobileHoldingsKind == 'bond' && bonds.isNotEmpty
+        ? 'bond'
+        : mobileHoldingsKind == 'other' && otherRows.isNotEmpty
+        ? 'other'
+        : (equities.isNotEmpty
+              ? 'equity'
+              : (bonds.isNotEmpty ? 'bond' : 'other'));
+    final rows = activeKind == 'bond'
+        ? bonds
+        : activeKind == 'other'
         ? otherRows
         : (equities.isNotEmpty ? equities : allNonCash);
 
@@ -3791,6 +4320,39 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
       return portfolioRatio(gain, val - gain);
     }
 
+    Widget kindPill({
+      required Key key,
+      required bool active,
+      required Color accent,
+      required String label,
+      required VoidCallback onTap,
+    }) => Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? accent.withValues(alpha: .15) : p.card,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active ? accent.withValues(alpha: .42) : p.border,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? accent : p.muted,
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+
     return panel([
       Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -3804,84 +4366,46 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               title('My holdings', '我的持仓'),
-              if (equities.isNotEmpty && otherRows.isNotEmpty) ...[
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
+              if (hasTabs) ...[
+                if (equities.isNotEmpty)
+                  kindPill(
                     key: const ValueKey('home-holdings-kind-equity'),
-                    borderRadius: BorderRadius.circular(999),
+                    active: activeKind == 'equity',
+                    accent: p.accent,
+                    label: w(
+                      '${equities.length} equities',
+                      '${equities.length} 只股票/ETF',
+                    ),
                     onTap: () => homeUpdate(() => mobileHoldingsKind = 'equity'),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: !showOtherTab
-                            ? p.accent.withValues(alpha: .15)
-                            : p.card,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: !showOtherTab
-                              ? p.accent.withValues(alpha: .4)
-                              : p.border,
-                        ),
-                      ),
-                      child: Text(
-                        w(
-                          '${equities.length} equities',
-                          '${equities.length} 只股票/ETF',
-                        ),
-                        style: TextStyle(
-                          color: !showOtherTab ? p.accent : p.muted,
-                          fontSize: 11.5,
-                          fontWeight: !showOtherTab
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ),
                   ),
-                ),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
+                if (bonds.isNotEmpty)
+                  kindPill(
+                    key: const ValueKey('home-holdings-kind-bond'),
+                    active: activeKind == 'bond',
+                    accent: const Color(0xFFE2B466),
+                    label: w(
+                      '${bonds.length} bonds / TIPS',
+                      '${bonds.length} 只债券/TIPS',
+                    ),
+                    onTap: () => homeUpdate(() => mobileHoldingsKind = 'bond'),
+                  ),
+                if (otherRows.isNotEmpty)
+                  kindPill(
                     key: const ValueKey('home-holdings-kind-other'),
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => homeUpdate(() => mobileHoldingsKind = 'other'),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: showOtherTab
-                            ? p.accent.withValues(alpha: .15)
-                            : p.card,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: showOtherTab
-                              ? p.accent.withValues(alpha: .4)
-                              : p.border,
-                        ),
-                      ),
-                      child: Text(
-                        w(
-                          '${otherRows.length} options',
-                          '${otherRows.length} 项期权',
-                        ),
-                        style: TextStyle(
-                          color: showOtherTab ? p.accent : p.muted,
-                          fontSize: 11.5,
-                          fontWeight: showOtherTab
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
-                      ),
+                    active: activeKind == 'other',
+                    accent: p.accent,
+                    label: w(
+                      '${otherRows.length} options',
+                      '${otherRows.length} 项期权',
                     ),
+                    onTap: () => homeUpdate(() => mobileHoldingsKind = 'other'),
                   ),
-                ),
-              ] else
+              ] else if (bonds.isNotEmpty && equities.isEmpty)
+                tag(
+                  '${bonds.length} ${w('bonds / TIPS', '只债券/TIPS')}',
+                  '${bonds.length} 只债券/TIPS',
+                )
+              else
                 tag(
                   '${equities.length} ${w('equities', '只股票/ETF')}',
                   '${equities.length} 只股票/ETF',
@@ -3940,7 +4464,11 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                         width: 96,
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: copy('Valuation', '模型空间', size: 11),
+                          child: copy(
+                            activeKind == 'bond' ? 'Real YTM' : 'Valuation',
+                            activeKind == 'bond' ? '到期收益率' : '模型空间',
+                            size: 11,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -3948,7 +4476,11 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                         width: 112,
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: copy('Gurus', '大师持仓', size: 11),
+                          child: copy(
+                            activeKind == 'bond' ? 'Est. Coupon' : 'Gurus',
+                            activeKind == 'bond' ? '年化票息' : '大师持仓',
+                            size: 11,
+                          ),
                         ),
                       ),
                     ],
@@ -3961,6 +4493,8 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                   key: ValueKey('home-position-${r['id'] ?? r['ticker']}'),
                   onTap: r['kind'] == 'equity'
                       ? () => widget.onCompany(text(r['ticker']), 'evidence')
+                      : r['kind'] == 'bond'
+                      ? () => _showBondPositionDetailSheet(r)
                       : () => _showMobilePositionDetailSheet(r),
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
@@ -3983,6 +4517,25 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                         ticker: text(r['ticker']),
                                         palette: p,
                                         size: 32,
+                                      )
+                                    else if (r['kind'] == 'bond')
+                                      Container(
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFE2B466)
+                                              .withValues(alpha: .15),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: const Color(0xFFE2B466)
+                                                .withValues(alpha: .32),
+                                          ),
+                                        ),
+                                        child: const Icon(
+                                          Icons.account_balance_rounded,
+                                          color: Color(0xFFE2B466),
+                                          size: 17,
+                                        ),
                                       )
                                     else
                                       Icon(
@@ -4065,6 +4618,14 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                     Text(
                                       hideAmounts
                                           ? '••••'
+                                          : r['kind'] == 'bond'
+                                          ? [
+                                              if (nullableNumber(asMap(r['bond'])['parValue']) != null)
+                                                '${w('Par', '面值')} ${amount(asMap(r['bond'])['parValue'])}',
+                                              if (r['isTips'] == true &&
+                                                  nullableNumber(asMap(r['bond'])['indexRatio']) != null)
+                                                'CPI ×${number(asMap(r['bond'])['indexRatio']).toStringAsFixed(4)}',
+                                            ].join(' · ')
                                           : nullableNumber(r['quantity']) !=
                                                 null
                                           ? '${formatNumber(number(r['quantity']))} · ${amount(r['price'], text(r['currency']))}'
@@ -4189,6 +4750,8 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                   : '${_snowballMoneyCompact(g, pnl, signed: true)}${rate != null ? ' · ${rate > 0 ? '+' : ''}${percent(rate)}' : ''}';
                               final barTint = r['kind'] == 'equity'
                                   ? const Color(0xFF34D399)
+                                  : r['kind'] == 'bond'
+                                  ? const Color(0xFFE2B466)
                                   : const Color(0xFFA78BFA);
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4200,6 +4763,26 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                           ticker: text(r['ticker']),
                                           palette: p,
                                           size: 38,
+                                        )
+                                      else if (r['kind'] == 'bond')
+                                        Container(
+                                          width: 38,
+                                          height: 38,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE2B466)
+                                                .withValues(alpha: .15),
+                                            borderRadius:
+                                                BorderRadius.circular(11),
+                                            border: Border.all(
+                                              color: const Color(0xFFE2B466)
+                                                  .withValues(alpha: .32),
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.account_balance_rounded,
+                                            color: Color(0xFFE2B466),
+                                            size: 19,
+                                          ),
                                         )
                                       else
                                         Container(
@@ -4331,7 +4914,22 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                       ),
                                     ],
                                   ),
-                                  if (r['kind'] == 'equity' &&
+                                  if (r['kind'] == 'bond') ...[
+                                    const SizedBox(height: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 49),
+                                      child: Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          _homeValuationPill(r),
+                                          _homeGuruPill(r),
+                                        ],
+                                      ),
+                                    ),
+                                  ] else if (r['kind'] == 'equity' &&
                                       (nullableNumber(r['modelGap']) != null ||
                                           asList(
                                             asMap(r['guruActivity'])['rows'],
@@ -4371,7 +4969,7 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
           onPressed: () => homeUpdate(() => holdingLimit += 20),
           child: Text(w('Show more holdings', '显示更多持仓')),
         ),
-      if (equities.isNotEmpty && otherRows.isNotEmpty) ...[
+      if (equities.isNotEmpty && (bonds.isNotEmpty || otherRows.isNotEmpty)) ...[
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
@@ -4381,13 +4979,16 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
             label: Text(
               hideAmounts
                   ? w(
-                      'Option positions · open Full analysis →',
-                      '期权持仓 · 打开完整分析查看 →',
+                      'Bonds & options · open Full analysis →',
+                      '债券与期权持仓 · 打开完整分析查看 →',
                     )
-                  : w(
-                      '${otherRows.length} option / derivative positions · open Full analysis →',
-                      '另有 ${otherRows.length} 项期权持仓 · 打开完整分析查看 →',
-                    ),
+                  : [
+                      if (bonds.isNotEmpty)
+                        w('${bonds.length} bonds / TIPS', '${bonds.length} 只债券/TIPS'),
+                      if (otherRows.isNotEmpty)
+                        w('${otherRows.length} options', '${otherRows.length} 项期权'),
+                      w('open Full analysis →', '打开完整分析查看 →'),
+                    ].join(' · '),
               style: TextStyle(color: p.muted, fontSize: 11.5),
             ),
           ),
@@ -4542,6 +5143,10 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                   (ticker ?? '').trim().toUpperCase(),
           orElse: () => <String, dynamic>{},
         );
+    if (resolvedRow['kind'] == 'bond') {
+      _showBondPositionDetailSheet(resolvedRow);
+      return;
+    }
     final rawSym = text(
       resolvedRow['ticker'],
       ticker ?? '',
@@ -5054,10 +5659,15 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
       g['positions'],
     ).where((r) => !['cash', 'accrual'].contains(r['kind'])).toList();
     final equities = allNonCash.where((r) => r['kind'] == 'equity').toList();
-    final others = allNonCash.where((r) => r['kind'] != 'equity').toList();
+    final bonds = allNonCash.where((r) => r['kind'] == 'bond').toList();
+    final others = allNonCash
+        .where((r) => r['kind'] != 'equity' && r['kind'] != 'bond')
+        .toList();
 
     var filtered = mobileHoldingsTabFilter == 'equity'
         ? List<Map<String, dynamic>>.from(equities)
+        : mobileHoldingsTabFilter == 'bond'
+        ? List<Map<String, dynamic>>.from(bonds)
         : mobileHoldingsTabFilter == 'other'
         ? List<Map<String, dynamic>>.from(others)
         : List<Map<String, dynamic>>.from(allNonCash);
@@ -5228,7 +5838,10 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
               for (final seg in [
                 ('all', 'All (${allNonCash.length})', '全部 (${allNonCash.length})'),
                 ('equity', 'Stocks (${equities.length})', '正股 (${equities.length})'),
-                ('other', 'Options (${others.length})', '期权 (${others.length})'),
+                if (bonds.isNotEmpty)
+                  ('bond', 'Bonds (${bonds.length})', '债券 (${bonds.length})'),
+                if (others.isNotEmpty || bonds.isEmpty)
+                  ('other', 'Options (${others.length})', '期权 (${others.length})'),
               ])
                 Expanded(
                   child: Material(
@@ -5392,6 +6005,8 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
             Builder(
               builder: (_) {
                 final isEq = r['kind'] == 'equity';
+                final isBond = r['kind'] == 'bond';
+                final bondMap = isBond ? asMap(r['bond']) : const <String, dynamic>{};
                 final sym = text(r['ticker']);
                 final uPnl = nullableNumber(r['unrealizedPnl']);
                 final uRate = openPnlRate(r);
@@ -5426,6 +6041,26 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                               children: [
                                 if (isEq)
                                   StockLogo(ticker: sym, palette: p, size: 38)
+                                else if (isBond)
+                                  Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE2B466).withValues(
+                                        alpha: .16,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: const Color(0xFFE2B466)
+                                            .withValues(alpha: .32),
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.account_balance_rounded,
+                                      color: Color(0xFFE2B466),
+                                      size: 19,
+                                    ),
+                                  )
                                 else
                                   Container(
                                     width: 38,
@@ -5478,7 +6113,22 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        hideAmounts
+                                        isBond
+                                            ? [
+                                                if (!hideAmounts &&
+                                                    nullableNumber(bondMap['parValue']) != null)
+                                                  '${w('Par', '面值')} ${_snowballMoneyCompact(g, bondMap['parValue'])}',
+                                                if (r['isTips'] == true &&
+                                                    nullableNumber(bondMap['indexRatio']) != null)
+                                                  'CPI ×${number(bondMap['indexRatio']).toStringAsFixed(4)}',
+                                                if (!hideAmounts &&
+                                                    nullableNumber(bondMap['annualEstimatedCoupon']) != null &&
+                                                    number(bondMap['annualEstimatedCoupon']) > 0)
+                                                  '${w('Est.', '年息')} ${_snowballMoneyCompact(g, bondMap['annualEstimatedCoupon'])}',
+                                                if (text(bondMap['cusip']).isNotEmpty)
+                                                  text(bondMap['cusip']),
+                                              ].join(' · ')
+                                            : hideAmounts
                                             ? text(r['name'])
                                             : nullableNumber(r['quantity']) !=
                                                   null
@@ -6033,8 +6683,26 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                   '税后现金股息 (${number(dividends['eventCount']).round()} 笔)',
                   hideAmounts
                       ? '••••'
-                      : _snowballMoneyCompact(g, dividends['netAmount'] ?? 0),
+                      : _snowballMoneyCompact(g, dividends['netAmount'] ?? dividends['grossAmount'] ?? 0),
                 ),
+                if (number(asMap(passive['bondInterest'])['amount']).abs() > 0.005 ||
+                    number(asMap(passive['bondInterest'])['eventCount']).round() > 0) ...[
+                  Divider(height: 1, color: Colors.white.withValues(alpha: .06)),
+                  _mobileSheetMetricRow(
+                    'Net Bond Coupons (${number(asMap(passive['bondInterest'])['eventCount']).round()})',
+                    '债券票息净额 (${number(asMap(passive['bondInterest'])['eventCount']).round()} 笔)',
+                    hideAmounts
+                        ? '••••'
+                        : _snowballMoneyCompact(
+                            g,
+                            asMap(passive['bondInterest'])['amount'] ?? 0,
+                            signed: true,
+                          ),
+                    valueColor: number(asMap(passive['bondInterest'])['amount']) < 0
+                        ? const Color(0xFFFB7185)
+                        : const Color(0xFFE2B466),
+                  ),
+                ],
                 Divider(height: 1, color: Colors.white.withValues(alpha: .06)),
                 _mobileSheetMetricRow(
                   'Realized Options Call/Put (${number(realizedOptions['contractCount']).round()})',
@@ -6050,6 +6718,26 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                       ? const Color(0xFFFB7185)
                       : null,
                 ),
+                if (asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty &&
+                    number(asMap(passive['bondSchedule'])['annualEstimatedCoupon']) > 0) ...[
+                  Divider(
+                    height: 1,
+                    color: Colors.white.withValues(alpha: .06),
+                  ),
+                  _mobileSheetMetricRow(
+                    'Est. Annual TIPS / Bond Coupons',
+                    'TIPS / 债券预估年化票息',
+                    hideAmounts
+                        ? (nullableNumber(asMap(passive['bondSchedule'])['weightedRealYtm']) != null
+                              ? 'CPI +${(number(asMap(passive['bondSchedule'])['weightedRealYtm']) * 100).toStringAsFixed(2)}%'
+                              : '••••')
+                        : _snowballMoneyCompact(
+                            g,
+                            asMap(passive['bondSchedule'])['annualEstimatedCoupon'],
+                          ),
+                    valueColor: const Color(0xFFE2B466),
+                  ),
+                ],
                 if (trailing['status'] == 'ready') ...[
                   Divider(
                     height: 1,
@@ -6137,6 +6825,90 @@ extension _PersonalPortfolioHome on _PortfolioResearchPanelState {
                             ),
                           ],
                         ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF161B24),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFFE2B466).withValues(alpha: .25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    w(
+                      'TIPS / BOND COUPON SCHEDULE',
+                      'TIPS / 债券半年付息计划',
+                    ),
+                    style: const TextStyle(
+                      color: Color(0xFFE2B466),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final b in asList(asMap(passive['bondSchedule'])['rows']))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  text(b['displayLabel'], text(b['ticker'])),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFFF8FAFC),
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  [
+                                    if (b['isTips'] == true &&
+                                        nullableNumber(b['indexRatio']) != null)
+                                      'CPI ×${number(b['indexRatio']).toStringAsFixed(4)}',
+                                    if (text(b['nextCouponDate']).isNotEmpty)
+                                      '${w('Next', '下次')} ${text(b['nextCouponDate'])}',
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF94A3B8),
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            hideAmounts
+                                ? '••••'
+                                : (nullableNumber(b['annualEstimatedCoupon']) != null &&
+                                          number(b['annualEstimatedCoupon']) > 0
+                                      ? '${_snowballMoneyCompact(g, b['annualEstimatedCoupon'])}${w('/yr', '/年')}'
+                                      : '—'),
+                            style: const TextStyle(
+                              color: Color(0xFFE2B466),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],

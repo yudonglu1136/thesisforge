@@ -7,7 +7,7 @@ const sum = xs => xs.reduce((a,b)=>a+b,0);
 
 // This is account evidence, not a backtest of today's positions. Never bridge
 // different accounts' dates, currency groups, missing marks or cash flows.
-export function portfolioHome(accounts, positions, currency) {
+export function portfolioHome(accounts, positions, currency, {asOf = null} = {}) {
   const reportDates=[...new Set(accounts.map(a=>date(a.reportDate)))];
   const reportDate=reportDates.length===1?reportDates[0]:null;
   const maps=accounts.map(a=>{
@@ -58,7 +58,7 @@ export function portfolioHome(accounts, positions, currency) {
   const history=portfolioHistory(accounts,navHistory);
   return {version:'portfolio-home-v2',reportDate,reportDates,accountValue,
     history,
-    passiveIncome:portfolioPassiveIncome(accounts,currency),
+    passiveIncome:portfolioPassiveIncome(accounts,currency,{positions,asOf:asOf||reportDate}),
     nav:{status:navHistory.length>=2?'ready':navHistory.length===1?'single_observation':'history_required',
       basis:'broker_account_value_not_cash_flow_adjusted_return',rows:navHistory,accountCount:accounts.length},
     daily:{status:dailyReady?'ready':'daily_mtm_required',date:reportDate,

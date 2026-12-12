@@ -972,7 +972,8 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     final hasPassive =
         passive['status'] == 'ready' ||
         asList(asMap(passive['pendingShortCalls'])['rows']).isNotEmpty ||
-        asList(asMap(passive['pendingShortPuts'])['rows']).isNotEmpty;
+        asList(asMap(passive['pendingShortPuts'])['rows']).isNotEmpty ||
+        asList(asMap(passive['bondSchedule'])['rows']).isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1068,8 +1069,12 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     }
     if (assetKindFilter == 'equity') {
       source = source.where((r) => r['kind'] == 'equity').toList();
+    } else if (assetKindFilter == 'bond') {
+      source = source.where((r) => r['kind'] == 'bond').toList();
     } else if (assetKindFilter == 'options') {
-      source = source.where((r) => r['kind'] != 'equity').toList();
+      source = source
+          .where((r) => r['kind'] != 'equity' && r['kind'] != 'bond')
+          .toList();
     }
     final covered = source.where(
       (r) =>
@@ -1307,6 +1312,8 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
           for (final kindItem in [
             ('all', 'All positions', '全部持仓'),
             ('equity', 'Equities', '股票正股'),
+            if (asList(g['positions']).any((r) => r['kind'] == 'bond'))
+              ('bond', 'Bonds & TIPS', '债券 / TIPS'),
             ('options', 'Options & other', '期权与其他'),
           ])
             ChoiceChip(
@@ -1431,8 +1438,15 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
   DataRow portfolioDataRow(Map<String, dynamic> g, Map<String, dynamic> row) {
     final model = asMap(row['model']);
     final covered = row['modelStatus'] == 'covered';
+    final isBond = row['kind'] == 'bond';
+    final bondMap = isBond ? asMap(row['bond']) : const <String, dynamic>{};
+    final isTips = row['isTips'] == true || bondMap['isTips'] == true;
     final structureGap = nullableNumber(row['_structureGap']);
-    final architecture = portfolioModelArchitecture(row);
+    final architecture = isBond
+        ? (isTips
+              ? w('US Treasury TIPS', '美国通胀保值国债 (TIPS)')
+              : w('Fixed Income Bond', '固定收益债券'))
+        : portfolioModelArchitecture(row);
     final optionUnderlying = _optionUnderlyingTicker(row);
     final targetSymbol = row['kind'] == 'equity'
         ? text(row['ticker'])
@@ -1440,22 +1454,46 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     final unrPnl = nullableNumber(row['unrealizedPnl']);
     final unrPct = nullableNumber(row['unrealizedPct']);
     final avgCost = nullableNumber(row['avgCost']);
+    final bondYtm = nullableNumber(bondMap['realYieldToMaturity']);
+    final bondCpn = nullableNumber(bondMap['couponRate']);
+    final bondAnn = nullableNumber(bondMap['annualEstimatedCoupon']);
+    final bondIdx = nullableNumber(bondMap['indexRatio']);
     return DataRow(
       key: ValueKey('portfolio-table-${row['id'] ?? row['ticker']}'),
-      onSelectChanged: targetSymbol != null && targetSymbol.isNotEmpty
-          ? (_) => widget.onCompany(targetSymbol, 'overview')
-          : null,
+      onSelectChanged: isBond
+          ? (_) => _showBondPositionDetailSheet(row)
+          : (targetSymbol != null && targetSymbol.isNotEmpty
+                ? (_) => widget.onCompany(targetSymbol, 'overview')
+                : null),
       cells: [
         DataCell(
           SizedBox(
             width: 210,
             child: Row(
               children: [
-                StockLogo(
-                  ticker: optionUnderlying ?? text(row['ticker']),
-                  palette: p,
-                  size: 34,
-                ),
+                if (isBond)
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE2B466).withValues(alpha: .15),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFFE2B466).withValues(alpha: .32),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.account_balance_rounded,
+                      color: Color(0xFFE2B466),
+                      size: 18,
+                    ),
+                  )
+                else
+                  StockLogo(
+                    ticker: optionUnderlying ?? text(row['ticker']),
+                    palette: p,
+                    size: 34,
+                  ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1465,9 +1503,17 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                       Text(text(row['ticker']), style: heading(14)),
                       Text(
                         [
-                          optionUnderlying != null
-                              ? _formatOptionBadge(row)
-                              : text(row['name']),
+                          if (isBond) ...[
+                            if (text(bondMap['cusip']).isNotEmpty)
+                              'CUSIP ${text(bondMap['cusip'])}'
+                            else
+                              text(row['name']),
+                            if (isTips && bondIdx != null)
+                              'CPI ×${bondIdx.toStringAsFixed(4)}',
+                          ] else
+                            optionUnderlying != null
+                                ? _formatOptionBadge(row)
+                                : text(row['name']),
                           if (!hideAmounts && number(row['accountCount']) > 1)
                             '${row['accountCount']} ${w('accounts', '个账户')}',
                         ].join(' · '),
@@ -1486,19 +1532,25 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
           _portfolioStackedValue(
             hideAmounts
                 ? '••••'
+                : isBond && nullableNumber(bondMap['parValue']) != null
+                ? '${w('Par', '面值')} ${amount(bondMap['parValue'])}'
                 : nullableNumber(row['quantity']) == null
                 ? '—'
                 : formatNumber(number(row['quantity'])),
-            !hideAmounts && number(row['accountCount']) > 1
-                ? '${row['accountCount']} ${w('accounts', '个账户')} · ${text(row['reportDate'], '—')}'
-                : text(row['reportDate'], '—'),
+            isBond && text(bondMap['maturityDate']).isNotEmpty
+                ? '${w('Mat.', '到期')} ${text(bondMap['maturityDate'])}'
+                : (!hideAmounts && number(row['accountCount']) > 1
+                      ? '${row['accountCount']} ${w('accounts', '个账户')} · ${text(row['reportDate'], '—')}'
+                      : text(row['reportDate'], '—')),
             alignEnd: true,
           ),
         ),
         DataCell(
           _portfolioStackedValue(
             amount(row['value']),
-            amount(row['price'], text(row['currency'])),
+            isBond && nullableNumber(bondMap['cleanPrice']) != null
+                ? '${w('Clean', '净价')} ${number(bondMap['cleanPrice']).toStringAsFixed(2)}'
+                : amount(row['price'], text(row['currency'])),
             alignEnd: true,
           ),
         ),
@@ -1516,6 +1568,8 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                 ? (unrPct != null ? percent(unrPct) : '—')
                 : hideAmounts
                 ? w('Cost hidden', '成本已隐藏')
+                : isBond
+                ? '${w('Cost', '成本')} ${avgCost.toStringAsFixed(2)}${unrPct != null ? ' (${unrPct >= 0 ? '+' : ''}${(unrPct * 100).toStringAsFixed(1)}%)' : ''}'
                 : '${w('Avg', '均价')} ${amount(avgCost, text(row['currency']))}${unrPct != null ? ' (${unrPct >= 0 ? '+' : ''}${(unrPct * 100).toStringAsFixed(1)}%)' : ''}',
             color: unrPnl == null
                 ? null
@@ -1527,49 +1581,85 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
         ),
         DataCell(
           Tooltip(
-            message: localizeValuationFormula(
-              text(model['formula'], architecture),
-              context.language,
-            ),
+            message: isBond
+                ? architecture
+                : localizeValuationFormula(
+                    text(model['formula'], architecture),
+                    context.language,
+                  ),
             child: SizedBox(
               width: 180,
               child: _portfolioStackedValue(
                 architecture,
-                covered
-                    ? w(
-                        'Published ${model['date'] ?? '—'}',
-                        '发布于 ${model['date'] ?? '—'}',
-                      )
-                    : statusLabel(text(row['modelStatus'])),
+                isBond
+                    ? (bondCpn != null
+                          ? '${w('Coupon', '票息')} ${(bondCpn * 100).toStringAsFixed(3)}%'
+                          : text(bondMap['securityTerm'], '—'))
+                    : (covered
+                          ? w(
+                              'Published ${model['date'] ?? '—'}',
+                              '发布于 ${model['date'] ?? '—'}',
+                            )
+                          : statusLabel(text(row['modelStatus']))),
               ),
             ),
           ),
         ),
         DataCell(
           _portfolioStackedValue(
-            covered ? amount(model['fairValue'], text(model['currency'])) : '—',
-            covered
-                ? percent(row['modelGap'])
-                : statusLabel(text(row['modelStatus'])),
-            color: !covered || nullableNumber(row['modelGap']) == null
-                ? null
-                : number(row['modelGap']) >= 0
-                ? p.accent
-                : p.negative,
+            isBond
+                ? (bondYtm != null
+                      ? (isTips
+                            ? 'CPI ${bondYtm >= 0 ? '+' : ''}${(bondYtm * 100).toStringAsFixed(2)}%'
+                            : 'YTM ${(bondYtm * 100).toStringAsFixed(2)}%')
+                      : '—')
+                : (covered ? amount(model['fairValue'], text(model['currency'])) : '—'),
+            isBond
+                ? (text(bondMap['nextCouponDate']).isNotEmpty
+                      ? '${w('Next', '下次')} ${text(bondMap['nextCouponDate'])}'
+                      : '—')
+                : (covered
+                      ? percent(row['modelGap'])
+                      : statusLabel(text(row['modelStatus']))),
+            color: isBond
+                ? const Color(0xFFE2B466)
+                : (!covered || nullableNumber(row['modelGap']) == null
+                      ? null
+                      : number(row['modelGap']) >= 0
+                      ? p.accent
+                      : p.negative),
             alignEnd: true,
           ),
         ),
         DataCell(
           _portfolioStackedValue(
-            covered
-                ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])}'
-                : '—',
-            portfolioPointDifference(structureGap),
-            color: structureGap == null
-                ? null
-                : structureGap >= 0
-                ? p.accent
-                : p.negative,
+            isBond
+                ? (hideAmounts
+                      ? '••••'
+                      : (bondAnn != null && bondAnn > 0
+                            ? w('${amount(bondAnn)}/yr', '年息 ${amount(bondAnn)}')
+                            : '—'))
+                : (covered
+                      ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])}'
+                      : '—'),
+            isBond
+                ? (hideAmounts
+                      ? w('Coupon hidden', '票息已隐藏')
+                      : (nullableNumber(bondMap['semiannualCoupon']) != null &&
+                                number(bondMap['semiannualCoupon']) > 0
+                            ? w(
+                                '${amount(bondMap['semiannualCoupon'])} / 6m',
+                                '半年 ${amount(bondMap['semiannualCoupon'])}',
+                              )
+                            : '—'))
+                : portfolioPointDifference(structureGap),
+            color: isBond
+                ? const Color(0xFFE2B466)
+                : (structureGap == null
+                      ? null
+                      : structureGap >= 0
+                      ? p.accent
+                      : p.negative),
             alignEnd: true,
           ),
         ),
@@ -1579,16 +1669,20 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
             children: [
               portfolioGuruButton(row),
               TextButton(
-                onPressed: row['kind'] == 'equity'
-                    ? () => widget.onCompany(
-                        covered
-                            ? portfolioValuationTicker(g, text(row['ticker']))
-                            : text(row['ticker']),
-                        covered ? 'value' : 'overview',
-                      )
-                    : null,
+                onPressed: isBond
+                    ? () => _showBondPositionDetailSheet(row)
+                    : (row['kind'] == 'equity'
+                          ? () => widget.onCompany(
+                              covered
+                                  ? portfolioValuationTicker(g, text(row['ticker']))
+                                  : text(row['ticker']),
+                              covered ? 'value' : 'overview',
+                            )
+                          : null),
                 child: Text(
-                  covered ? w('Valuation →', '估值 →') : w('Research →', '研究 →'),
+                  isBond
+                      ? w('Bond details →', '债券详情 →')
+                      : (covered ? w('Valuation →', '估值 →') : w('Research →', '研究 →')),
                 ),
               ),
             ],
@@ -1634,15 +1728,22 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     Map<String, dynamic> row,
   ) {
     final covered = row['modelStatus'] == 'covered';
+    final isBond = row['kind'] == 'bond';
+    final bondMap = isBond ? asMap(row['bond']) : const <String, dynamic>{};
+    final isTips = row['isTips'] == true || bondMap['isTips'] == true;
     final model = asMap(row['model']);
     final structureGap = nullableNumber(row['_structureGap']);
     final unrPnl = nullableNumber(row['unrealizedPnl']);
     final unrPct = nullableNumber(row['unrealizedPct']);
+    final bondYtm = nullableNumber(bondMap['realYieldToMaturity']);
+    final bondAnn = nullableNumber(bondMap['annualEstimatedCoupon']);
     return InkWell(
       key: ValueKey('portfolio-mobile-${row['id'] ?? row['ticker']}'),
-      onTap: row['kind'] == 'equity'
-          ? () => widget.onCompany(text(row['ticker']), 'overview')
-          : null,
+      onTap: isBond
+          ? () => _showBondPositionDetailSheet(row)
+          : (row['kind'] == 'equity'
+                ? () => widget.onCompany(text(row['ticker']), 'overview')
+                : null),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
@@ -1653,7 +1754,25 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
           children: [
             Row(
               children: [
-                StockLogo(ticker: text(row['ticker']), palette: p, size: 34),
+                if (isBond)
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE2B466).withValues(alpha: .15),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: const Color(0xFFE2B466).withValues(alpha: .32),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.account_balance_rounded,
+                      color: Color(0xFFE2B466),
+                      size: 18,
+                    ),
+                  )
+                else
+                  StockLogo(ticker: text(row['ticker']), palette: p, size: 34),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1662,9 +1781,17 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                       Text(text(row['ticker']), style: heading(15)),
                       Text(
                         [
-                          _optionUnderlyingTicker(row) != null
-                              ? _formatOptionBadge(row)
-                              : text(row['name']),
+                          if (isBond) ...[
+                            if (text(bondMap['cusip']).isNotEmpty)
+                              'CUSIP ${text(bondMap['cusip'])}'
+                            else
+                              text(row['name']),
+                            if (isTips && nullableNumber(bondMap['indexRatio']) != null)
+                              'CPI ×${number(bondMap['indexRatio']).toStringAsFixed(4)}',
+                          ] else
+                            _optionUnderlyingTicker(row) != null
+                                ? _formatOptionBadge(row)
+                                : text(row['name']),
                           if (!hideAmounts && number(row['accountCount']) > 1)
                             '${row['accountCount']} ${w('accounts', '个账户')}',
                         ].join(' · '),
@@ -1701,25 +1828,48 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                               ? '${unrPnl >= 0 ? '+' : ''}${amount(unrPnl)}'
                               : percent(unrPct)),
                   ),
-                smallMetric(
-                  'Model architecture',
-                  '模型架构',
-                  portfolioModelArchitecture(row),
-                ),
-                smallMetric(
-                  'Model output',
-                  '模型输出',
-                  covered
-                      ? '${amount(model['fairValue'], text(model['currency']))} · ${percent(row['modelGap'])}'
-                      : '—',
-                ),
-                smallMetric(
-                  'Current → model',
-                  '当前 → 模型',
-                  covered
-                      ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])} (${portfolioPointDifference(structureGap)})'
-                      : '—',
-                ),
+                if (isBond) ...[
+                  if (bondYtm != null)
+                    smallMetric(
+                      isTips ? 'Real YTM' : 'YTM',
+                      isTips ? '到期实际收益率' : '到期收益率',
+                      isTips
+                          ? 'CPI ${bondYtm >= 0 ? '+' : ''}${(bondYtm * 100).toStringAsFixed(2)}%'
+                          : '${(bondYtm * 100).toStringAsFixed(2)}%',
+                    ),
+                  if (bondAnn != null && bondAnn > 0)
+                    smallMetric(
+                      'Est. Annual Coupon',
+                      '预估年化票息',
+                      hideAmounts ? '••••' : amount(bondAnn),
+                    ),
+                  if (text(bondMap['nextCouponDate']).isNotEmpty)
+                    smallMetric(
+                      'Next Coupon',
+                      '下次付息日',
+                      text(bondMap['nextCouponDate']),
+                    ),
+                ] else ...[
+                  smallMetric(
+                    'Model architecture',
+                    '模型架构',
+                    portfolioModelArchitecture(row),
+                  ),
+                  smallMetric(
+                    'Model output',
+                    '模型输出',
+                    covered
+                        ? '${amount(model['fairValue'], text(model['currency']))} · ${percent(row['modelGap'])}'
+                        : '—',
+                  ),
+                  smallMetric(
+                    'Current → model',
+                    '当前 → 模型',
+                    covered
+                        ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])} (${portfolioPointDifference(structureGap)})'
+                        : '—',
+                  ),
+                ],
               ],
             ),
           ],

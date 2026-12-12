@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {classifyBondIncomeEvent, enrichBondPosition, extractCusipFromIdentifiers} from './tipsCatalog.js';
 
 const categories = new Map([
   ['Dividends', 'dividends'],
@@ -23,7 +24,11 @@ export function brokerIncome(statement, currency, rows) {
   const events = cash.filter(r => categories.has(r.type)).map(r => {
     const sourceAmount = finite(r.amount), sourceCurrency = String(r.currency ?? '');
     const fx = sourceCurrency === currency ? 1 : finite(r.fxRateToBase);
-    const ticker = String(r.symbol ?? '').trim(), category = categories.get(r.type);
+    const category = categories.get(r.type);
+    const rawSym = String(r.symbol ?? '').trim();
+    const resolvedCusip = category === 'bond_interest' ? extractCusipFromIdentifiers(r) : null;
+    const ticker = rawSym || (category === 'bond_interest' ? (resolvedCusip || String(r.isin ?? r.securityID ?? r.conid ?? '').trim()) : '');
+    const description = String(r.description ?? '').trim() || null;
     // Same economic row without a distinct transaction ID is ambiguous, not a
     // second receipt. The account boundary is retained by the snapshot table.
     const identity = r.transactionID || r.transactionId || JSON.stringify([
@@ -31,6 +36,9 @@ export function brokerIncome(statement, currency, rows) {
     ]);
     return {eventKey: crypto.createHash('sha256').update(String(identity)).digest('hex'),
       date: iso(r.dateTime), ticker, assetCategory: String(r.assetCategory ?? ''), category,
+      ...(category === 'bond_interest' && description ? {description} : {}),
+      ...(category === 'bond_interest' && resolvedCusip ? {cusip: resolvedCusip} : {}),
+      ...(category === 'bond_interest' && r.isin ? {isin: String(r.isin).trim()} : {}),
       sourceCurrency, sourceAmount, fxRateToBase: fx,
       amount: sourceAmount !== null && fx > 0 ? sourceAmount * fx : null};
   });
@@ -47,6 +55,25 @@ export function brokerIncome(statement, currency, rows) {
   });
   const taxesValid = taxEvents.every(r => r.sourceCurrency && r.date && fromDate && toDate &&
     r.date >= fromDate && r.date <= toDate && r.amount !== null);
+  const bondPaidEvents = cash.filter(r => r.type === 'Bond Interest Paid').map((r, idx) => {
+    const sourceAmount = finite(r.amount), sourceCurrency = String(r.currency ?? '');
+    const fx = sourceCurrency === currency ? 1 : finite(r.fxRateToBase);
+    const resolvedCusip = extractCusipFromIdentifiers(r);
+    const ticker = String(r.symbol ?? '').trim() || resolvedCusip || String(r.isin ?? r.securityID ?? r.conid ?? '').trim();
+    const description = String(r.description ?? '').trim() || null;
+    const identity = r.transactionID || r.transactionId || JSON.stringify([
+      'bond_paid', idx, r.dateTime, ticker, r.description, sourceAmount, sourceCurrency, fx,
+    ]);
+    return {eventKey: crypto.createHash('sha256').update(String(identity)).digest('hex'),
+      date: iso(r.dateTime), ticker, assetCategory: String(r.assetCategory ?? 'BOND'), category: 'bond_interest_paid',
+      ...(description ? {description} : {}),
+      ...(resolvedCusip ? {cusip: resolvedCusip} : {}),
+      ...(r.isin ? {isin: String(r.isin).trim()} : {}),
+      sourceCurrency, sourceAmount, fxRateToBase: fx,
+      amount: sourceAmount !== null && fx > 0 ? sourceAmount * fx : null};
+  });
+  const bondPaidValid = bondPaidEvents.every(r => r.sourceCurrency && r.date && fromDate && toDate &&
+    r.date >= fromDate && r.date <= toDate && r.amount !== null);
   const status = !rows(statement, 'CashTransactions').length ? 'cash_section_missing' :
     !currency || !fromDate || !toDate || fromDate > toDate ||
     cash.some(r => !categories.has(r.type) && !excluded.has(r.type)) ||
@@ -55,7 +82,9 @@ export function brokerIncome(statement, currency, rows) {
     new Set(events.map(r => r.eventKey)).size !== events.length ? 'income_rows_need_review' : 'ready';
   return {incomeStatus: status, income: status === 'ready' ? events : [],
     dividendTaxStatus: status === 'ready' && taxesValid ? 'ready' : 'unavailable',
-    dividendTaxes: status === 'ready' && taxesValid ? taxEvents : []};
+    dividendTaxes: status === 'ready' && taxesValid ? taxEvents : [],
+    bondInterestPaidStatus: status === 'ready' && bondPaidValid ? 'ready' : 'unavailable',
+    bondInterestPaid: status === 'ready' && bondPaidValid ? bondPaidEvents : []};
 }
 
 export function parseOccOptionSymbol(rawSymbol) {
@@ -479,7 +508,285 @@ function summarizeOptions(optionEvents, ready = true) {
   };
 }
 
-function buildTickerBreakdown(divEvents, optionEvents, totalAmount) {
+function summarizeBondInterest(receivedEvents, paidEvents, ready = true, paidReady = false) {
+  const receivedAmount = receivedEvents.reduce((s, r) => s + r.amount, 0);
+  const paidAmount = paidEvents.reduce((s, r) => s + r.amount, 0);
+  const amount = receivedAmount + (paidReady ? paidAmount : 0);
+  let tipsAmount = 0;
+  let tipsCount = 0;
+  for (const r of receivedEvents) {
+    if (classifyBondIncomeEvent(r).isTips) {
+      tipsAmount += r.amount;
+      tipsCount += 1;
+    }
+  }
+  if (paidReady) {
+    for (const r of paidEvents) {
+      if (classifyBondIncomeEvent(r).isTips) {
+        tipsAmount += r.amount;
+        tipsCount += 1;
+      }
+    }
+  }
+  return {
+    status: ready ? 'ready' : 'cash_history_required',
+    amount: ready ? amount : null,
+    receivedAmount: ready ? receivedAmount : null,
+    paidAmount: ready && paidReady ? paidAmount : null,
+    tipsAmount: ready ? tipsAmount : null,
+    tipsCount,
+    netOfAccruedPaid: Boolean(ready && paidReady),
+    eventCount: receivedEvents.length + (paidReady ? paidEvents.length : 0),
+    receivedCount: receivedEvents.length,
+    paidCount: paidReady ? paidEvents.length : 0,
+  };
+}
+
+function collectBondSchedule(accounts, baseCurrency, {positions = null, asOf = null} = {}) {
+  const reportDates = (accounts ?? []).map(a => iso(a.reportDate)).filter(Boolean).sort();
+  const refDate = iso(asOf) || reportDates.at(-1) || new Date().toISOString().slice(0, 10);
+  const byKey = new Map();
+
+  const addBondRow = (row) => {
+    if (!row || !(row.parValue > 0 || row.marketValue > 0)) return;
+    const key = row.cusip || row.displayLabel || row.ticker;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, {...row, upcomingPayments: [...(row.upcomingPayments ?? [])]});
+      return;
+    }
+    const parValue = (prev.parValue ?? 0) + (row.parValue ?? 0);
+    const adjustedPrincipal = (prev.adjustedPrincipal ?? 0) + (row.adjustedPrincipal ?? 0);
+    const marketValue = (prev.marketValue ?? 0) + (row.marketValue ?? 0);
+    const inflationAccretion =
+      prev.inflationAccretion !== null || row.inflationAccretion !== null
+        ? Number(((prev.inflationAccretion ?? 0) + (row.inflationAccretion ?? 0)).toFixed(2))
+        : null;
+    const semiannualCoupon =
+      prev.semiannualCoupon !== null || row.semiannualCoupon !== null
+        ? Number(((prev.semiannualCoupon ?? 0) + (row.semiannualCoupon ?? 0)).toFixed(2))
+        : null;
+    const annualEstimatedCoupon =
+      prev.annualEstimatedCoupon !== null || row.annualEstimatedCoupon !== null
+        ? Number(((prev.annualEstimatedCoupon ?? 0) + (row.annualEstimatedCoupon ?? 0)).toFixed(2))
+        : null;
+    const mergedPayMap = new Map();
+    for (const pay of [...(prev.upcomingPayments ?? []), ...(row.upcomingPayments ?? [])]) {
+      const existing = mergedPayMap.get(pay.date);
+      mergedPayMap.set(pay.date, existing ? {...existing, amount: Number((existing.amount + pay.amount).toFixed(2))} : {...pay});
+    }
+    byKey.set(key, {
+      ...prev,
+      parValue: Number(parValue.toFixed(2)),
+      adjustedPrincipal: Number(adjustedPrincipal.toFixed(2)),
+      marketValue: Number(marketValue.toFixed(2)),
+      inflationAccretion,
+      semiannualCoupon,
+      annualEstimatedCoupon,
+      currentYield: annualEstimatedCoupon !== null && marketValue > 0 ? Number((annualEstimatedCoupon / marketValue).toFixed(6)) : prev.currentYield,
+      upcomingPayments: [...mergedPayMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    });
+  };
+
+  if (Array.isArray(positions) && positions.length) {
+    for (const p of positions) {
+      if (p?.kind !== 'bond' || !p.bond) continue;
+      if (finite(p.quantity) !== null && p.quantity <= 0) continue;
+      const b = p.bond;
+      addBondRow({
+        ticker: p.ticker,
+        originalTicker: p.originalTicker || p.ticker,
+        displayLabel: b.displayTicker || p.ticker,
+        name: p.name || b.displayTicker || p.ticker,
+        cusip: b.cusip || p.cusip || null,
+        isin: b.isin || p.isin || null,
+        isTips: Boolean(b.isTips),
+        bondType: b.bondType || 'bond',
+        series: b.series ?? null,
+        securityTerm: b.securityTerm ?? null,
+        maturityDate: b.maturityDate ?? null,
+        yearsToMaturity: b.yearsToMaturity ?? null,
+        couponRate: b.couponRate ?? null,
+        realYieldToMaturity: b.realYieldToMaturity ?? null,
+        currentYield: b.currentYield ?? null,
+        parValue: b.parValue ?? null,
+        indexRatio: b.indexRatio ?? 1,
+        indexDate: b.indexDate ?? null,
+        adjustedPrincipal: b.adjustedPrincipal ?? null,
+        inflationAccretion: b.inflationAccretion ?? null,
+        marketValue: finite(p.value) ?? null,
+        cleanPrice: b.cleanPrice ?? null,
+        semiannualCoupon: b.semiannualCoupon ?? null,
+        annualEstimatedCoupon: b.annualEstimatedCoupon ?? null,
+        nextCouponDate: b.nextCouponDate ?? null,
+        couponMonths: b.couponMonths ?? [],
+        upcomingPayments: b.upcomingPayments ?? [],
+        source: b.source ?? 'us_treasury_fiscal_data',
+      });
+    }
+  } else {
+    for (const account of accounts ?? []) {
+      if (baseCurrency && account.currency !== baseCurrency) continue;
+      for (const pos of account.positions ?? []) {
+        const qty = finite(pos.quantity);
+        if (qty !== null && qty <= 0) continue;
+        const quoteCurrency = String(pos.currency ?? account.currency ?? '');
+        const fx = quoteCurrency && quoteCurrency === account.currency ? 1 : finite(pos.fxRateToBase);
+        if (!(fx > 0)) continue;
+        const value = finite(pos.localValue) !== null ? finite(pos.localValue) * fx : null;
+        const b = enrichBondPosition(pos, {asOf: refDate, fxRateToBase: fx, value});
+        if (!b) continue;
+        addBondRow({
+          ticker: b.displayTicker,
+          originalTicker: pos.originalTicker || pos.ticker,
+          displayLabel: b.displayTicker,
+          name: pos.name || b.displayTicker,
+          cusip: b.cusip || pos.cusip || null,
+          isin: b.isin || pos.isin || null,
+          isTips: Boolean(b.isTips),
+          bondType: b.bondType,
+          series: b.series ?? null,
+          securityTerm: b.securityTerm ?? null,
+          maturityDate: b.maturityDate ?? null,
+          yearsToMaturity: b.yearsToMaturity ?? null,
+          couponRate: b.couponRate ?? null,
+          realYieldToMaturity: b.realYieldToMaturity ?? null,
+          currentYield: b.currentYield ?? null,
+          parValue: b.parValue ?? null,
+          indexRatio: b.indexRatio ?? 1,
+          indexDate: b.indexDate ?? null,
+          adjustedPrincipal: b.adjustedPrincipal ?? null,
+          inflationAccretion: b.inflationAccretion ?? null,
+          marketValue: value,
+          cleanPrice: b.cleanPrice ?? null,
+          semiannualCoupon: b.semiannualCoupon ?? null,
+          annualEstimatedCoupon: b.annualEstimatedCoupon ?? null,
+          nextCouponDate: b.nextCouponDate ?? null,
+          couponMonths: b.couponMonths ?? [],
+          upcomingPayments: b.upcomingPayments ?? [],
+          source: b.source,
+        });
+      }
+    }
+  }
+
+  const rows = [...byKey.values()].sort((a, b) =>
+    String(a.maturityDate ?? '9999-99-99').localeCompare(String(b.maturityDate ?? '9999-99-99')) ||
+    (b.marketValue ?? 0) - (a.marketValue ?? 0)
+  );
+
+  const tipsRows = rows.filter(r => r.isTips);
+  const totalParValue = Number(rows.reduce((s, r) => s + (r.parValue ?? 0), 0).toFixed(2));
+  const totalAdjustedPrincipal = Number(rows.reduce((s, r) => s + (r.adjustedPrincipal ?? r.parValue ?? 0), 0).toFixed(2));
+  const totalMarketValue = Number(rows.reduce((s, r) => s + (r.marketValue ?? 0), 0).toFixed(2));
+  const totalInflationAccretion = tipsRows.length
+    ? Number(tipsRows.reduce((s, r) => s + (r.inflationAccretion ?? 0), 0).toFixed(2))
+    : 0;
+  const annualEstimatedCoupon = Number(rows.reduce((s, r) => s + (r.annualEstimatedCoupon ?? 0), 0).toFixed(2));
+  const monthlyEquivalent = Number((annualEstimatedCoupon / 12).toFixed(2));
+
+  const couponWeightDenom = rows.reduce((s, r) => s + (r.couponRate !== null && r.adjustedPrincipal > 0 ? r.adjustedPrincipal : 0), 0);
+  const weightedRealCoupon = couponWeightDenom > 0
+    ? Number((rows.reduce((s, r) => s + (r.couponRate !== null && r.adjustedPrincipal > 0 ? r.couponRate * r.adjustedPrincipal : 0), 0) / couponWeightDenom).toFixed(6))
+    : null;
+
+  const ytmWeightDenom = rows.reduce((s, r) => s + (r.realYieldToMaturity !== null && r.marketValue > 0 ? r.marketValue : 0), 0);
+  const weightedRealYtm = ytmWeightDenom > 0
+    ? Number((rows.reduce((s, r) => s + (r.realYieldToMaturity !== null && r.marketValue > 0 ? r.realYieldToMaturity * r.marketValue : 0), 0) / ytmWeightDenom).toFixed(6))
+    : null;
+
+  const upcomingPayments = rows
+    .flatMap(r => (r.upcomingPayments ?? []).map(p => ({
+      date: p.date,
+      month: p.month,
+      ticker: r.ticker,
+      displayLabel: r.displayLabel,
+      cusip: r.cusip,
+      isTips: r.isTips,
+      couponRate: r.couponRate,
+      indexRatio: r.indexRatio,
+      amount: p.amount,
+    })))
+    .sort((a, b) => a.date.localeCompare(b.date) || b.amount - a.amount);
+
+  let nextPayout = null;
+  if (upcomingPayments.length) {
+    const nextDate = upcomingPayments[0].date;
+    const sameDate = upcomingPayments.filter(p => p.date === nextDate);
+    nextPayout = {
+      date: nextDate,
+      amount: Number(sameDate.reduce((s, p) => s + p.amount, 0).toFixed(2)),
+      count: sameDate.length,
+    };
+  }
+
+  return {
+    count: rows.length,
+    tipsCount: tipsRows.length,
+    totalParValue,
+    totalAdjustedPrincipal,
+    totalMarketValue,
+    totalInflationAccretion,
+    annualEstimatedCoupon,
+    monthlyEquivalent,
+    weightedRealCoupon,
+    weightedRealYtm,
+    currentYield: totalMarketValue > 0 && annualEstimatedCoupon > 0 ? Number((annualEstimatedCoupon / totalMarketValue).toFixed(6)) : null,
+    nextPayout,
+    upcomingPayments,
+    confirmed: false,
+    asOf: refDate,
+    rows,
+  };
+}
+
+function resolveAccountBondInterest(account) {
+  const passiveSlot = account?.passiveHistoryEvidence;
+  const currentHist = account?.historyEvidence;
+  const recMap = new Map();
+  for (const src of [passiveSlot?.income, currentHist?.income]) {
+    for (const r of src ?? []) {
+      if (r?.category !== 'bond_interest') continue;
+      const amt = finite(r.amount);
+      const dt = iso(r.date);
+      if (!dt || amt === null || !(amt > 0)) continue;
+      const key = r.eventKey || crypto.createHash('sha256').update(`bond_rec:${dt}:${r.ticker}:${amt}`).digest('hex');
+      recMap.set(key, {...r, eventKey: key, date: dt, amount: amt, category: 'bond_interest'});
+    }
+  }
+  const received = [...recMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+
+  const slotPaidReady = passiveSlot?.bondInterestPaidStatus === 'ready' && Array.isArray(passiveSlot.bondInterestPaid);
+  const curPaidReady = currentHist?.bondInterestPaidStatus === 'ready' && Array.isArray(currentHist.bondInterestPaid);
+  const curFrom = iso(currentHist?.fromDate);
+  const hasEarlyRecBeforeCur = Boolean(curFrom && received.some(r => r.date < curFrom));
+  const paidReady = slotPaidReady || (curPaidReady && !hasEarlyRecBeforeCur);
+
+  const paidMap = new Map();
+  if (paidReady) {
+    for (const src of [slotPaidReady ? passiveSlot.bondInterestPaid : null, curPaidReady ? currentHist.bondInterestPaid : null]) {
+      for (const r of src ?? []) {
+        const amt = finite(r.amount);
+        const dt = iso(r.date);
+        if (!dt || amt === null || amt === 0) continue;
+        const signedAmt = amt > 0 ? -amt : amt;
+        const key = r.eventKey || crypto.createHash('sha256').update(`bond_paid:${dt}:${r.ticker}:${signedAmt}`).digest('hex');
+        paidMap.set(key, {
+          ...r,
+          eventKey: key,
+          date: dt,
+          ticker: String(r.ticker || 'BOND').trim(),
+          amount: signedAmt,
+          category: 'bond_interest_paid',
+        });
+      }
+    }
+  }
+  const paid = [...paidMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+  return {received, paid, paidReady};
+}
+
+function buildTickerBreakdown(divEvents, bondEvents, optionEvents, totalAmount) {
   const map = new Map();
   const ensure = ticker => {
     const key = ticker || 'OTHER';
@@ -487,12 +794,14 @@ function buildTickerBreakdown(divEvents, optionEvents, totalAmount) {
       map.set(key, {
         ticker: key,
         dividends: 0,
+        bondInterest: 0,
         callPnl: 0,
         putPnl: 0,
         optionsPnl: 0,
         expiredCalls: 0,
         total: 0,
         dividendCount: 0,
+        bondInterestCount: 0,
         callCount: 0,
         putCount: 0,
         optionCount: 0,
@@ -505,6 +814,17 @@ function buildTickerBreakdown(divEvents, optionEvents, totalAmount) {
     tb.dividends += r.amount;
     tb.total += r.amount;
     tb.dividendCount += 1;
+  }
+  for (const r of bondEvents) {
+    const meta = classifyBondIncomeEvent(r);
+    const tb = ensure(r.ticker || meta.cusip || 'BOND');
+    tb.bondInterest += r.amount;
+    tb.total += r.amount;
+    tb.bondInterestCount += 1;
+    tb.isBond = true;
+    tb.isTips = Boolean(tb.isTips || meta.isTips);
+    if (meta.displayLabel && !tb.displayLabel) tb.displayLabel = meta.displayLabel;
+    if (meta.cusip && !tb.cusip) tb.cusip = meta.cusip;
   }
   for (const r of optionEvents) {
     const tb = ensure(r.ticker || 'OPT');
@@ -526,7 +846,7 @@ function buildTickerBreakdown(divEvents, optionEvents, totalAmount) {
     .sort((a, b) => Math.abs(b.total) - Math.abs(a.total) || b.total - a.total || a.ticker.localeCompare(b.ticker));
 }
 
-function buildConfirmedEventRows(divEvents, optionEvents, limit = 50) {
+function buildConfirmedEventRows(divEvents, bondEvents, optionEvents, limit = 50) {
   return [
     ...divEvents.map(r => ({
       date: r.date,
@@ -541,6 +861,29 @@ function buildConfirmedEventRows(divEvents, optionEvents, limit = 50) {
       expiry: null,
       amount: r.amount,
     })),
+    ...bondEvents.map(r => {
+      const meta = classifyBondIncomeEvent(r);
+      const isPaid = r.category === 'bond_interest_paid' || r.amount < 0;
+      return {
+        date: r.date,
+        ticker: r.ticker || meta.cusip || 'BOND',
+        displayLabel: meta.displayLabel,
+        cusip: meta.cusip,
+        isBond: true,
+        isTips: meta.isTips,
+        kind: isPaid ? 'bond_interest_paid' : (meta.isTips ? 'tips_coupon' : 'bond_interest'),
+        right: null,
+        outcome: null,
+        category: r.category || (isPaid ? 'bond_interest_paid' : 'bond_interest'),
+        label: isPaid
+          ? (meta.isTips ? 'TIPS accrued interest paid' : 'Accrued bond interest paid')
+          : (meta.isTips ? 'US TIPS coupon' : 'Bond coupon / interest'),
+        contracts: null,
+        strike: null,
+        expiry: meta.maturityDate,
+        amount: r.amount,
+      };
+    }),
     ...optionEvents.map(r => ({
       date: r.date,
       ticker: r.ticker,
@@ -558,10 +901,11 @@ function buildConfirmedEventRows(divEvents, optionEvents, limit = 50) {
     .slice(0, limit);
 }
 
-export function portfolioPassiveIncome(accounts, baseCurrency = null) {
+export function portfolioPassiveIncome(accounts, baseCurrency = null, {positions = null, asOf = null} = {}) {
   const scoped = baseCurrency ? (accounts ?? []).filter(a => a.currency === baseCurrency) : (accounts ?? []);
   const pendingShortCalls = collectPendingShortCalls(scoped, baseCurrency);
   const pendingShortPuts = collectPendingShortPuts(scoped, baseCurrency);
+  const bondSchedule = collectBondSchedule(scoped, baseCurrency, {positions, asOf});
   const histories = scoped.map(a => a.passiveHistoryEvidence ?? a.historyEvidence);
   const covered = histories.length > 0 && histories.every(h => h?.fromDate && h?.toDate);
   const fromDate = covered ? histories.map(h => h.fromDate).sort().at(-1) : null;
@@ -580,6 +924,16 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
         r.date <= toDate
       )
     : [];
+  const bondResolved = dividendsReady ? scoped.map(resolveAccountBondInterest) : [];
+  const bondReceivedEvents = dividendsReady
+    ? bondResolved.flatMap(b => b.received).filter(r => r.date >= fromDate && r.date <= toDate)
+    : [];
+  const bondPaidReady = dividendsReady && bondResolved.length > 0 && bondResolved.every(b => b.paidReady);
+  const bondPaidEvents = dividendsReady
+    ? bondResolved.flatMap(b => b.paidReady ? b.paid : []).filter(r => r.date >= fromDate && r.date <= toDate)
+    : [];
+  const bondEvents = [...bondReceivedEvents, ...bondPaidEvents];
+
   const taxReady = dividendsReady && histories.every(h => h.dividendTaxStatus === 'ready' && Array.isArray(h.dividendTaxes));
   const taxEvents = taxReady
     ? histories.flatMap(h => h.dividendTaxes ?? []).filter(r => r.date >= fromDate && r.date <= toDate)
@@ -592,10 +946,12 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
   const dividendsGross = dividendsReady ? dividendEvents.reduce((s, r) => s + r.amount, 0) : null;
   const withholdingTax = taxReady ? taxEvents.reduce((s, r) => s + r.amount, 0) : null;
   const dividendsNet = dividendsReady && withholdingTax !== null ? dividendsGross + withholdingTax : null;
+  const bondSummary = summarizeBondInterest(bondReceivedEvents, bondPaidEvents, dividendsReady, bondPaidReady || bondPaidEvents.length > 0);
+  const bondTotal = bondSummary.amount;
   const optionsSummary = summarizeOptions(optionEvents, optionsReady);
   const optionsTotal = optionsSummary.amount;
-  const totalConfirmed = ready ? dividendsGross + optionsTotal : null;
-  const totalConfirmedNet = ready ? (dividendsNet ?? dividendsGross) + optionsTotal : null;
+  const totalConfirmed = ready ? dividendsGross + bondTotal + optionsTotal : null;
+  const totalConfirmedNet = ready ? (dividendsNet ?? dividendsGross) + bondTotal + optionsTotal : null;
 
   const monthMap = new Map(
     (ready ? enumerateMonths(fromDate, toDate) : []).map(m => [
@@ -603,12 +959,14 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
       {
         month: m,
         dividends: 0,
+        bondInterest: 0,
         callPnl: 0,
         putPnl: 0,
         optionsPnl: 0,
         expiredCalls: 0,
         total: 0,
         dividendCount: 0,
+        bondInterestCount: 0,
         callCount: 0,
         putCount: 0,
         optionCount: 0,
@@ -624,6 +982,15 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
         bucket.dividends += r.amount;
         bucket.total += r.amount;
         bucket.dividendCount += 1;
+      }
+    }
+    for (const r of bondEvents) {
+      const ym = r.date.slice(0, 7);
+      const bucket = monthMap.get(ym);
+      if (bucket) {
+        bucket.bondInterest += r.amount;
+        bucket.total += r.amount;
+        bucket.bondInterestCount += 1;
       }
     }
     for (const r of optionEvents) {
@@ -645,8 +1012,8 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
     }
   }
 
-  const byTicker = ready ? buildTickerBreakdown(dividendEvents, optionEvents, totalConfirmed) : [];
-  const recentEvents = ready ? buildConfirmedEventRows(dividendEvents, optionEvents, 50) : [];
+  const byTicker = ready ? buildTickerBreakdown(dividendEvents, bondEvents, optionEvents, totalConfirmed) : [];
+  const recentEvents = ready ? buildConfirmedEventRows(dividendEvents, bondEvents, optionEvents, 50) : [];
 
   const availableYears = [];
   const annual = {};
@@ -660,15 +1027,20 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
       const yrStart = fromDate > `${yr}-01-01` ? fromDate : `${yr}-01-01`;
       const yrEnd = toDate < `${yr}-12-31` ? toDate : `${yr}-12-31`;
       const yrDivs = dividendEvents.filter(r => r.date >= yrStart && r.date <= yrEnd);
+      const yrBondRec = bondReceivedEvents.filter(r => r.date >= yrStart && r.date <= yrEnd);
+      const yrBondPaid = bondPaidEvents.filter(r => r.date >= yrStart && r.date <= yrEnd);
+      const yrBonds = [...yrBondRec, ...yrBondPaid];
       const yrTaxes = taxEvents.filter(r => r.date >= yrStart && r.date <= yrEnd);
       const yrOpts = optionEvents.filter(r => r.date >= yrStart && r.date <= yrEnd);
 
       const yrDivGross = yrDivs.reduce((s, r) => s + r.amount, 0);
+      const yrBondSummary = summarizeBondInterest(yrBondRec, yrBondPaid, true, bondPaidReady || bondPaidEvents.length > 0);
+      const yrBondSum = yrBondSummary.amount;
       const yrTaxSum = taxReady ? yrTaxes.reduce((s, r) => s + r.amount, 0) : null;
       const yrDivNet = yrTaxSum !== null ? yrDivGross + yrTaxSum : null;
       const yrOptSummary = summarizeOptions(yrOpts, true);
       const yrOptSum = yrOptSummary.amount;
-      const yrTotal = yrDivGross + yrOptSum;
+      const yrTotal = yrDivGross + yrBondSum + yrOptSum;
 
       const monthly12 = [];
       for (let m = 1; m <= 12; m += 1) {
@@ -681,18 +1053,21 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
           month: ym,
           covered: Boolean(curBucket),
           dividends: curBucket?.dividends ?? 0,
+          bondInterest: curBucket?.bondInterest ?? 0,
           callPnl: curBucket?.callPnl ?? 0,
           putPnl: curBucket?.putPnl ?? 0,
           optionsPnl: curBucket?.optionsPnl ?? 0,
           expiredCalls: curBucket?.optionsPnl ?? 0,
           total: curBucket?.total ?? 0,
           dividendCount: curBucket?.dividendCount ?? 0,
+          bondInterestCount: curBucket?.bondInterestCount ?? 0,
           callCount: curBucket?.callCount ?? 0,
           putCount: curBucket?.putCount ?? 0,
           optionCount: curBucket?.optionCount ?? 0,
           priorYearMonth: priorYm,
           priorYearCovered: Boolean(prevBucket),
           priorYearDividends: prevBucket?.dividends ?? 0,
+          priorYearBondInterest: prevBucket?.bondInterest ?? 0,
           priorYearCallPnl: prevBucket?.callPnl ?? 0,
           priorYearPutPnl: prevBucket?.putPnl ?? 0,
           priorYearOptions: prevBucket?.optionsPnl ?? 0,
@@ -713,18 +1088,24 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
         const currDivComp = dividendEvents
           .filter(r => r.date >= compCurrStart && r.date <= compCurrEnd)
           .reduce((s, r) => s + r.amount, 0);
+        const currBondComp = bondEvents
+          .filter(r => r.date >= compCurrStart && r.date <= compCurrEnd)
+          .reduce((s, r) => s + r.amount, 0);
         const currOptComp = optionEvents
           .filter(r => r.date >= compCurrStart && r.date <= compCurrEnd)
           .reduce((s, r) => s + r.amount, 0);
-        const currTotalComp = currDivComp + currOptComp;
+        const currTotalComp = currDivComp + currBondComp + currOptComp;
 
         const priorDivComp = dividendEvents
+          .filter(r => r.date >= overlapPriorStart && r.date <= overlapPriorEnd)
+          .reduce((s, r) => s + r.amount, 0);
+        const priorBondComp = bondEvents
           .filter(r => r.date >= overlapPriorStart && r.date <= overlapPriorEnd)
           .reduce((s, r) => s + r.amount, 0);
         const priorOptComp = optionEvents
           .filter(r => r.date >= overlapPriorStart && r.date <= overlapPriorEnd)
           .reduce((s, r) => s + r.amount, 0);
-        const priorTotalComp = priorDivComp + priorOptComp;
+        const priorTotalComp = priorDivComp + priorBondComp + priorOptComp;
         const fullSamePeriod = overlapPriorStart === targetPriorStart && overlapPriorEnd === targetPriorEnd;
 
         yoy = {
@@ -750,6 +1131,10 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
           priorDividends: priorDivComp,
           deltaDividends: currDivComp - priorDivComp,
           pctDividends: priorDivComp > 0 ? (currDivComp - priorDivComp) / priorDivComp : null,
+          currentBondInterest: currBondComp,
+          priorBondInterest: priorBondComp,
+          deltaBondInterest: currBondComp - priorBondComp,
+          pctBondInterest: priorBondComp > 0 ? (currBondComp - priorBondComp) / priorBondComp : null,
         };
       } else {
         yoy = {
@@ -775,6 +1160,10 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
           priorDividends: null,
           deltaDividends: null,
           pctDividends: null,
+          currentBondInterest: yrBondSum,
+          priorBondInterest: null,
+          deltaBondInterest: null,
+          pctBondInterest: null,
         };
       }
 
@@ -791,6 +1180,7 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
           netAmount: yrDivNet,
           eventCount: yrDivs.length,
         },
+        bondInterest: yrBondSummary,
         options: {
           amount: yrOptSummary.amount,
           callAmount: yrOptSummary.callAmount,
@@ -813,8 +1203,8 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
           contractCount: yrOptSummary.contractCount,
         },
         monthly: monthly12,
-        byTicker: buildTickerBreakdown(yrDivs, yrOpts, yrTotal),
-        recentEvents: buildConfirmedEventRows(yrDivs, yrOpts, 60),
+        byTicker: buildTickerBreakdown(yrDivs, yrBonds, yrOpts, yrTotal),
+        recentEvents: buildConfirmedEventRows(yrDivs, yrBonds, yrOpts, 60),
         yoy,
       };
     }
@@ -833,6 +1223,7 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
       netAmount: dividendsNet,
       eventCount: dividendEvents.length,
     },
+    bondInterest: bondSummary,
     options: optionsSummary,
     expiredCalls: {
       status: optionsReady ? 'ready' : 'trade_history_required',
@@ -847,7 +1238,8 @@ export function portfolioPassiveIncome(accounts, baseCurrency = null) {
     recentEvents,
     pendingShortCalls,
     pendingShortPuts,
-    basis: 'confirmed_broker_cash_dividends_plus_realized_call_put_option_fifo_pnl',
+    bondSchedule,
+    basis: 'confirmed_broker_cash_dividends_bond_interest_plus_realized_call_put_option_fifo_pnl',
   };
 }
 

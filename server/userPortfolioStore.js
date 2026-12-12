@@ -355,10 +355,12 @@ function extractPassiveSlot(account, index) {
     toDate: h.toDate,
     incomeStatus: "ready",
     dividendTaxStatus: h.dividendTaxStatus === "ready" ? "ready" : "unavailable",
+    bondInterestPaidStatus: h.bondInterestPaidStatus === "ready" ? "ready" : "unavailable",
     expiredCallsStatus: hasExpiredCalls ? "ready" : "unavailable",
     realizedOptionsStatus: hasRealizedOptions ? "ready" : "unavailable",
-    income: (h.income || []).filter(r => r?.eventKey && (r.category === "dividends" || r.category === "substitute_dividends")),
+    income: (h.income || []).filter(r => r?.eventKey && (r.category === "dividends" || r.category === "substitute_dividends" || r.category === "bond_interest")),
     dividendTaxes: h.dividendTaxStatus === "ready" ? (h.dividendTaxes || []).filter(r => r?.eventKey) : [],
+    bondInterestPaid: h.bondInterestPaidStatus === "ready" ? (h.bondInterestPaid || []).filter(r => r?.eventKey) : [],
     expiredShortCalls: hasExpiredCalls ? (h.expiredShortCalls || []).filter(r => r?.eventKey) : [],
     realizedOptions: hasRealizedOptions ? (h.realizedOptions || []).filter(r => r?.eventKey) : [],
   };
@@ -375,6 +377,11 @@ function mergePassiveLedgerSlots(previousSlots = [], analysisAccounts = []) {
     const contiguous = prev.fromDate <= nextIsoDay(current.toDate) && current.fromDate <= nextIsoDay(prev.toDate);
     if (!contiguous) return current.toDate >= prev.toDate ? current : prev;
     const taxReady = prev.dividendTaxStatus === "ready" && current.dividendTaxStatus === "ready";
+    const prevHasBondBeforeCurrent = (prev.income || []).some(
+      r => r?.category === "bond_interest" && r?.date && r.date < current.fromDate
+    );
+    const bondPaidReady = current.bondInterestPaidStatus === "ready" &&
+      (prev.bondInterestPaidStatus === "ready" || !prevHasBondBeforeCurrent);
     const prevRealizedOpts = prev.realizedOptionsStatus === "ready" && Array.isArray(prev.realizedOptions)
       ? prev.realizedOptions
       : (prev.expiredShortCalls || []).filter(r => r?.date && r.date < current.fromDate);
@@ -389,10 +396,14 @@ function mergePassiveLedgerSlots(previousSlots = [], analysisAccounts = []) {
       toDate: prev.toDate > current.toDate ? prev.toDate : current.toDate,
       incomeStatus: "ready",
       dividendTaxStatus: taxReady ? "ready" : "unavailable",
+      bondInterestPaidStatus: bondPaidReady ? "ready" : "unavailable",
       expiredCallsStatus: "ready",
       realizedOptionsStatus: realizedReady ? "ready" : "unavailable",
       income: dedupeByEventKey(prev.income, current.income),
       dividendTaxes: taxReady ? dedupeByEventKey(prev.dividendTaxes, current.dividendTaxes) : [],
+      bondInterestPaid: bondPaidReady
+        ? dedupeByEventKey(prev.bondInterestPaidStatus === "ready" ? prev.bondInterestPaid : [], current.bondInterestPaid)
+        : [],
       expiredShortCalls: dedupeByEventKey(prev.expiredShortCalls, current.expiredShortCalls),
       realizedOptions: realizedReady ? dedupeByEventKey(prevRealizedOpts, curRealizedOpts) : [],
     };

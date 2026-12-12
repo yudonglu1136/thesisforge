@@ -471,4 +471,112 @@ void main() {
       expect(t.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'TIPS bond holdings render in dedicated Bonds/TIPS tab and open Bond Detail Sheet (ZH desktop & EN 390x844 mobile)',
+    (t) async {
+      final api = _TipsHomeApi();
+      // Desktop ZH
+      await mount(t, api, size: const Size(1280, 960), lang: AppLanguage.zh);
+      expect(find.byKey(const ValueKey('home-holdings-kind-bond')), findsOneWidget);
+      expect(find.text('1 只债券/TIPS'), findsOneWidget);
+      await fixtures.tap(t, find.byKey(const ValueKey('home-holdings-kind-bond')));
+      expect(find.text('TIPS 2.375% 2055-02'), findsOneWidget);
+      expect(find.textContaining('CPI +2.35%'), findsWidgets);
+      await fixtures.tap(
+        t,
+        find.byKey(const ValueKey('home-position-TIPS-912810UH9')),
+      );
+      expect(find.byKey(const ValueKey('bond-position-detail-sheet')), findsOneWidget);
+      expect(find.textContaining('CPI 指数系数'), findsOneWidget);
+      expect(find.text('×1.06758'), findsOneWidget);
+      expect(find.textContaining('预估年化被动票息'), findsOneWidget);
+      expect(find.text('期权合约'), findsNothing);
+      expect(t.takeException(), isNull);
+
+      // Reset route stack cleanly before mounting mobile 390x844 EN
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+
+      // Mobile 390x844 EN — assert zero overflow & zero CJK
+      await mount(t, api, size: const Size(390, 844), lang: AppLanguage.en);
+      expect(find.byKey(const ValueKey('home-holdings-kind-bond')), findsOneWidget);
+      await fixtures.tap(t, find.byKey(const ValueKey('home-holdings-kind-bond')));
+      await fixtures.tap(
+        t,
+        find.byKey(const ValueKey('home-position-TIPS-912810UH9')),
+      );
+      expect(find.byKey(const ValueKey('bond-position-detail-sheet')), findsOneWidget);
+      expect(find.textContaining('Inflation-Adjusted Principal'), findsOneWidget);
+      final cjk = RegExp(r'[\u4e00-\u9fff]');
+      for (final widget in t.widgetList<Text>(find.byType(Text))) {
+        final s = widget.data ?? '';
+        expect(cjk.hasMatch(s), isFalse, reason: 'Unexpected CJK in EN mode: $s');
+      }
+      expect(t.takeException(), isNull);
+    },
+  );
+}
+
+class _TipsHomeApi extends HomeApi {
+  @override
+  Map<String, dynamic> group(String c) {
+    final base = super.group(c);
+    final basePositions = List<Map<String, dynamic>>.from(
+      (base['positions'] as List).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    final tipsPos = <String, dynamic>{
+      'id': 'TIPS-912810UH9',
+      'ticker': 'TIPS 2.375% 2055-02',
+      'originalTicker': 'TII 2 3/8 02/15/55',
+      'name': 'US Treasury TIPS · 30-Year · CUSIP 912810UH9',
+      'cusip': '912810UH9',
+      'isin': 'US912810UH94',
+      'assetCategory': 'BOND',
+      'kind': 'bond',
+      'isBond': true,
+      'isTips': true,
+      'currency': c,
+      'reportDate': '2026-11-30',
+      'quantity': 50000,
+      'price': 101.25,
+      'value': 54046.24,
+      'costBasis': 51000,
+      'unrealizedPnl': 3046.24,
+      'unrealizedPct': 0.0597,
+      'netWeight': 0.45,
+      'modelStatus': 'outside_model_scope',
+      'bond': {
+        'isBond': true,
+        'isTips': true,
+        'bondType': 'us_tips',
+        'displayTicker': 'TIPS 2.375% 2055-02',
+        'cusip': '912810UH9',
+        'isin': 'US912810UH94',
+        'series': 'TIPS of February 2055',
+        'securityTerm': '30-Year',
+        'maturityDate': '2055-02-15',
+        'yearsToMaturity': 28.2,
+        'couponRate': 0.02375,
+        'realYieldToMaturity': 0.02351,
+        'currentYield': 0.02346,
+        'parValue': 50000,
+        'indexRatio': 1.06758,
+        'indexDate': '2026-11-30',
+        'adjustedPrincipal': 53379,
+        'inflationAccretion': 3379,
+        'cleanPrice': 101.25,
+        'semiannualCoupon': 633.88,
+        'annualEstimatedCoupon': 1267.75,
+        'nextCouponDate': '2027-02-15',
+      },
+    };
+    basePositions.add(tipsPos);
+    return {
+      ...base,
+      'bondValue': 54046.24,
+      'tipsValue': 54046.24,
+      'positions': basePositions,
+    };
+  }
 }

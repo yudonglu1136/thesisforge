@@ -1498,6 +1498,16 @@ class _PortfolioResearchPanelState extends State<PortfolioResearchPanel> {
             ),
           ],
           const SizedBox(height: 12),
+          if (number(g['bondValue']).abs() > 0.01)
+            valueRow(
+              number(g['tipsValue']).abs() > 0.01
+                  ? 'US TIPS & bonds · report marks'
+                  : 'Bonds & fixed income · report marks',
+              number(g['tipsValue']).abs() > 0.01
+                  ? 'TIPS 与债券 · 报告市值'
+                  : '债券与固收 · 报告市值',
+              amount(g['bondValue']),
+            ),
           valueRow(
             'Short positions · report marks',
             '空头 · 报告市值',

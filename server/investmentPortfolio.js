@@ -8,6 +8,7 @@ import {portfolioAnalysisIdentity,portfolioAnalysisQueue} from './portfolioAnaly
 import {portfolioConnectionRevision,readUserPortfolioAnalysis,writeUserPortfolioAnalysis} from './userPortfolioStore.js';
 import {dataReleaseStatus} from './dataReleaseContext.js';
 import {analysisFailureCode} from './analysisFailure.js';
+import {enrichBondPosition, isTipsEtfTicker} from './tipsCatalog.js';
 
 const n = x => finite(x) ? x : null;
 const sum = xs => xs.reduce((s, x) => s + x, 0);
@@ -90,6 +91,9 @@ function stripLotInternals(lot) {
 
 function canAggregateLot(lot) {
   if (['cash', 'accrual'].includes(lot.kind)) return false;
+  if (lot.kind === 'bond') {
+    return Boolean((lot.cusip || lot.ticker) && lot.reportDate && finite(lot.value) && finite(lot.quantity) && lot.quantity !== 0 && finite(lot.fxRateToBase) && lot.fxRateToBase > 0 && finite(lot._localValue));
+  }
   if (!symbol(lot.ticker) || lot.modelStatus === 'identity_unresolved') return false;
   if (!lot.reportDate || !finite(lot.value) || !finite(lot.quantity) || lot.quantity === 0) return false;
   if (!finite(lot.price) || !(lot.price > 0) || !finite(lot.fxRateToBase) || !(lot.fxRateToBase > 0)) return false;
@@ -99,6 +103,38 @@ function canAggregateLot(lot) {
   return Math.abs(lot.quantity * lot.price * contractFactor - lot._localValue) <= Math.max(1, Math.abs(lot._localValue) * .01);
 }
 
+function aggregateBondDetails(lots, value) {
+  const firstBond = lots[0].bond;
+  if (!firstBond) return null;
+  const sumNullable = key => lots.some(l => finite(l.bond?.[key]))
+    ? Number(sum(lots.map(l => finite(l.bond?.[key]) ? l.bond[key] : 0)).toFixed(2))
+    : null;
+  const parValue = sumNullable('parValue');
+  const adjustedPrincipal = sumNullable('adjustedPrincipal');
+  const inflationAccretion = firstBond.isTips ? sumNullable('inflationAccretion') : null;
+  const accruedInterest = sumNullable('accruedInterest');
+  const semiannualCoupon = sumNullable('semiannualCoupon');
+  const annualEstimatedCoupon = sumNullable('annualEstimatedCoupon');
+  const payByDate = new Map();
+  for (const lot of lots) {
+    for (const p of lot.bond?.upcomingPayments ?? []) {
+      const prev = payByDate.get(p.date);
+      payByDate.set(p.date, prev ? {...prev, amount: Number((prev.amount + p.amount).toFixed(2))} : {...p});
+    }
+  }
+  return {
+    ...firstBond,
+    parValue,
+    adjustedPrincipal,
+    inflationAccretion,
+    accruedInterest,
+    semiannualCoupon,
+    annualEstimatedCoupon,
+    currentYield: annualEstimatedCoupon !== null && value > 0 ? Number((annualEstimatedCoupon / value).toFixed(6)) : firstBond.currentYield,
+    upcomingPayments: [...payByDate.values()].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}
+
 function aggregateGroupPositions(lotPositions) {
   const buckets = [];
   for (const lot of lotPositions) {
@@ -106,18 +142,26 @@ function aggregateGroupPositions(lotPositions) {
       buckets.push({key: null, cusip: lot.cusip || null, lots: [lot]});
       continue;
     }
-    const key = [
-      lot.ticker,
-      lot.kind,
-      lot.assetCategory,
-      lot.currency,
-      lot.reportDate,
-      lot.quantity > 0 ? 'long' : 'short',
-      lot.multiplier ?? '',
-      lot.strike ?? '',
-      lot.expiry ?? '',
-      lot.modelStatus,
-    ].join('|');
+    const key = lot.kind === 'bond'
+      ? [
+          'bond',
+          lot.cusip || lot.ticker,
+          lot.currency,
+          lot.reportDate,
+          lot.quantity > 0 ? 'long' : 'short',
+        ].join('|')
+      : [
+          lot.ticker,
+          lot.kind,
+          lot.assetCategory,
+          lot.currency,
+          lot.reportDate,
+          lot.quantity > 0 ? 'long' : 'short',
+          lot.multiplier ?? '',
+          lot.strike ?? '',
+          lot.expiry ?? '',
+          lot.modelStatus,
+        ].join('|');
     const existing = buckets.find(b =>
       b.key === key && (!b.cusip || !lot.cusip || b.cusip === lot.cusip)
     );
@@ -136,7 +180,10 @@ function aggregateGroupPositions(lotPositions) {
     const totalLocalValue = sum(lots.map(l => l._localValue));
     const value = sum(lots.map(l => l.value));
     const contractFactor = first.multiplier > 0 ? first.multiplier : 1;
-    const price = totalLocalValue / (quantity * contractFactor);
+    const isBond = first.kind === 'bond';
+    const price = isBond
+      ? (finite(first.price) ? first.price : totalLocalValue / (quantity * contractFactor))
+      : totalLocalValue / (quantity * contractFactor);
     const fxRateToBase = totalLocalValue !== 0 ? value / totalLocalValue : first.fxRateToBase;
     const covered = first.modelStatus === 'covered';
     const modelValue = covered ? sum(lots.map(l => l.modelValue)) : null;
@@ -144,9 +191,12 @@ function aggregateGroupPositions(lotPositions) {
     const modelGap = covered ? (value > 0 ? modelValue / value - 1 : first.model.fairValue / price - 1) : null;
     const unrealizedPnl = lots.every(l => finite(l.unrealizedPnl)) ? sum(lots.map(l => l.unrealizedPnl)) : null;
     const costBasis = lots.every(l => finite(l.costBasis)) ? sum(lots.map(l => l.costBasis)) : null;
-    const avgCost = costBasis !== null && quantity !== 0 && fxRateToBase > 0
-      ? (costBasis / fxRateToBase) / (quantity * contractFactor)
-      : null;
+    const bond = isBond ? aggregateBondDetails(lots, value) : null;
+    const avgCost = isBond
+      ? (costBasis !== null && bond?.adjustedPrincipal > 0 ? Number(((costBasis / bond.adjustedPrincipal) * 100).toFixed(4)) : null)
+      : (costBasis !== null && quantity !== 0 && fxRateToBase > 0
+          ? (costBasis / fxRateToBase) / (quantity * contractFactor)
+          : null);
     const unrealizedPct = unrealizedPnl !== null && costBasis !== null && Math.abs(costBasis) > 0
       ? unrealizedPnl / Math.abs(costBasis) : null;
     return {
@@ -163,6 +213,7 @@ function aggregateGroupPositions(lotPositions) {
       avgCost,
       unrealizedPnl,
       unrealizedPct,
+      ...(bond ? {bond} : {}),
       modelValue,
       modelGap,
       modelDelta,
@@ -193,6 +244,12 @@ export function analysePortfolio(payload, {asOf, valuations = new Map(), books =
       const fx = base && quoteCurrency === base ? 1 : n(h.fxRateToBase);
       const value = base && quoteCurrency && fx > 0 && finite(h.localValue) ? h.localValue * fx : null;
       const quantity = n(h.quantity), price = n(h.price), ticker = symbol(h.ticker);
+      const bondMeta = !cash && !stock && kind !== 'ACCRUAL' && kind !== 'OPT'
+        ? enrichBondPosition(h, {asOf: reportDate || asOf, fxRateToBase: fx, value})
+        : null;
+      const isBond = Boolean(bondMeta);
+      const isTips = Boolean(bondMeta?.isTips);
+      const isTipsEtf = Boolean(stock && ticker && isTipsEtfTicker(ticker));
       // An ETF or derivative having an underlying ticker is never given that
       // underlying's DCF. No guessed shares, pence conversion or ADR matching.
       const consistent = quantity !== null && price > 0 && finite(h.localValue) &&
@@ -207,20 +264,51 @@ export function analysePortfolio(payload, {asOf, valuations = new Map(), books =
       const covered = modelStatus === 'covered';
       const costBasis = finite(h.costBasisMoney) && fx > 0 ? h.costBasisMoney * fx : null;
       const mult = n(h.multiplier) > 0 ? n(h.multiplier) : 1;
-      const avgCost = quantity !== null && quantity !== 0 && finite(h.costBasisMoney)
-        ? h.costBasisMoney / (quantity * mult)
-        : null;
+      const avgCost = isBond
+        ? (costBasis !== null && bondMeta?.adjustedPrincipal > 0
+            ? Number(((costBasis / bondMeta.adjustedPrincipal) * 100).toFixed(4))
+            : (costBasis !== null && bondMeta?.parValue > 0
+                ? Number(((costBasis / bondMeta.parValue) * 100).toFixed(4))
+                : null))
+        : (quantity !== null && quantity !== 0 && finite(h.costBasisMoney)
+            ? h.costBasisMoney / (quantity * mult)
+            : null);
       const unrealizedPnl = stock && consistent && value !== null && finite(h.costBasisMoney)
-        ? (h.localValue-h.costBasisMoney)*fx : null;
+        ? (h.localValue-h.costBasisMoney)*fx
+        : isBond && value !== null && finite(h.costBasisMoney)
+          ? (h.localValue - h.costBasisMoney) * fx
+          : isBond && finite(h.fifoPnlUnrealized) && fx > 0
+            ? h.fifoPnlUnrealized * fx
+            : null;
       const unrealizedPct = unrealizedPnl !== null && costBasis !== null && Math.abs(costBasis) > 0
         ? unrealizedPnl / Math.abs(costBasis) : null;
+      const resolvedTicker = isBond
+        ? bondMeta.displayTicker
+        : (ticker ?? String(h.ticker ?? 'Unresolved'));
+      const rawName = String(h.name ?? h.ticker ?? '').trim();
+      const resolvedName = isBond && (!rawName || rawName === bondMeta.cusip)
+        ? [
+            isTips ? 'US Treasury TIPS' : (bondMeta.bondType === 'treasury_bill' ? 'US Treasury Bill' : 'US Treasury Bond'),
+            bondMeta.securityTerm,
+            bondMeta.cusip ? `CUSIP ${bondMeta.cusip}` : null,
+          ].filter(Boolean).join(' · ')
+        : rawName;
+      const resolvedSector = isBond
+        ? (isTips ? 'US TIPS' : (bondMeta.bondType === 'us_treasury' || bondMeta.bondType === 'treasury_bill' ? 'US Treasury' : 'Fixed Income'))
+        : (sectors.get(ticker) ?? null);
       return {id: `${base ?? 'unknown'}:${ai}:${hi}`, accountNumber: ai + 1, accountNumbers: [ai + 1],
-        ticker: ticker ?? String(h.ticker ?? 'Unresolved'),
-        name: String(h.name ?? h.ticker ?? ''), cusip: h.cusip || null, assetCategory: kind,
-        kind: cash ? 'cash' : kind==='ACCRUAL'?'accrual':stock ? 'equity' : 'other', currency: quoteCurrency, reportDate,
-        quantity, price, _localValue: n(h.localValue), _consistent: consistent, value, fxRateToBase: n(fx), sector: sectors.get(ticker) ?? null,
+        ticker: resolvedTicker,
+        ...(isBond ? {originalTicker: String(h.originalTicker ?? h.ticker ?? '')} : {}),
+        name: resolvedName, cusip: bondMeta?.cusip || h.cusip || null,
+        ...(bondMeta?.isin || h.isin ? {isin: bondMeta?.isin || h.isin} : {}),
+        assetCategory: kind,
+        kind: cash ? 'cash' : kind==='ACCRUAL'?'accrual':stock ? 'equity' : isBond ? 'bond' : 'other',
+        ...(isBond ? {isBond: true, isTips, bond: bondMeta} : {}),
+        ...(isTipsEtf ? {isTipsEtf: true} : {}),
+        currency: quoteCurrency, reportDate,
+        quantity, price, _localValue: n(h.localValue), _consistent: consistent, value, fxRateToBase: n(fx), sector: resolvedSector,
         costBasis, avgCost, unrealizedPnl, unrealizedPct,
-        multiplier:n(h.multiplier),strike:n(h.strike),expiry:day(h.expiry),
+        multiplier:n(h.multiplier),strike:n(h.strike),expiry:day(h.expiry) || (isBond ? bondMeta?.maturityDate ?? null : null),
         modelStatus, model: covered ? model : null,
         modelValue: covered ? quantity * model.fairValue * fx : null,
         modelGap: covered ? model.fairValue / price - 1 : null,
@@ -265,13 +353,34 @@ export function analysePortfolio(payload, {asOf, valuations = new Map(), books =
       reportDate: day(a.reportDate),
       reportedNav: finite(a.reportedNav) ? a.reportedNav : null,
     }));
+    const bonds = known.filter(p => p.kind === 'bond');
+    const bondValue = sum(bonds.map(p => p.value));
+    const tipsPositions = bonds.filter(p => p.isTips);
+    const tipsValue = sum(tipsPositions.map(p => p.value));
+    const homeData = portfolioHome(accounts,positions,base,{asOf});
+    const bondSchedule = homeData?.passiveIncome?.bondSchedule ?? null;
     groups.push({currency: base, accountCount: accounts.length, accountMeta,
       reportDates: [...new Set(accounts.map(a => day(a.reportDate)))],
       netValue: net, reportedNav, reconciliation: finite(net) && finite(reportedNav) ? net - reportedNav : null,
       unpriced, positions, cash: sum(known.filter(p => p.kind === 'cash').map(p => p.value)),
       grossExposure: sum(known.filter(p => !['cash','accrual'].includes(p.kind)).map(p => Math.abs(p.value))),
-      longValue, equityValue, shortValue: sum(known.filter(p => !['cash','accrual'].includes(p.kind) && p.value < 0).map(p => p.value)),
+      longValue, equityValue, bondValue, tipsValue,
+      shortValue: sum(known.filter(p => !['cash','accrual'].includes(p.kind) && p.value < 0).map(p => p.value)),
       otherValue: sum(known.filter(p => p.kind === 'other').map(p => p.value)),
+      ...(bonds.length ? {fixedIncome: {
+        bondCount: bonds.length,
+        tipsCount: tipsPositions.length,
+        bondValue,
+        tipsValue,
+        totalParValue: bondSchedule?.totalParValue ?? null,
+        totalAdjustedPrincipal: bondSchedule?.totalAdjustedPrincipal ?? null,
+        totalInflationAccretion: bondSchedule?.totalInflationAccretion ?? null,
+        annualEstimatedCoupon: bondSchedule?.annualEstimatedCoupon ?? null,
+        monthlyEquivalent: bondSchedule?.monthlyEquivalent ?? null,
+        weightedRealCoupon: bondSchedule?.weightedRealCoupon ?? null,
+        weightedRealYtm: bondSchedule?.weightedRealYtm ?? null,
+        nextPayout: bondSchedule?.nextPayout ?? null,
+      }} : {}),
       coverage: {count: covered.length, total: long.length, marketValue: coveredMark,
         weight: ratio(coveredMark, longValue), denominator: 'known_positive_non_cash_market_value'},
       valuation: {coveredMark, coveredModel: covered.length ? coveredModel : null,
@@ -280,7 +389,7 @@ export function analysePortfolio(payload, {asOf, valuations = new Map(), books =
       concentration, top5Weight: longValue ? sum(concentration.slice(0, 5).map(x => x.weight)) : null,
       sectors: [...bySector].map(([name, value]) => ({name, value, weight: ratio(value, longValue)})).sort((a,b)=>b.value-a.value),
       stress, comparisons,
-      home: portfolioHome(accounts,positions,base),
+      home: homeData,
     });
   }
   return {version: 'portfolio-research-v1', status: payload.connection.status === 'linked_partial' ? 'partial_accounts' : 'ready', asOf,

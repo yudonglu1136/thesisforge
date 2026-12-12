@@ -117,10 +117,17 @@ test('passiveIncome confirms cash dividends plus all realized Call & Put expirat
   const accs=accounts(s);
   const passive=portfolioPassiveIncome(accs,'USD');
   assert.equal(passive.status,'ready');
-  // Dividends (100) + PIL Dividends (15) = 115; Bond/Cash interest excluded from dividend stream
+  // Dividends (100) + PIL Dividends (15) = 115; Cash interest excluded from dividend stream
   assert.equal(passive.dividends.grossAmount,115);
   assert.equal(passive.dividends.withholdingTax,-15);
   assert.equal(passive.dividends.netAmount,100);
+  // Bond Interest Received (+80) netted against Bond Interest Paid (-4) = +76 net bond coupon/interest
+  assert.equal(passive.bondInterest.status,'ready');
+  assert.equal(passive.bondInterest.receivedAmount,80);
+  assert.equal(passive.bondInterest.paidAmount,-4);
+  assert.equal(passive.bondInterest.amount,76);
+  assert.equal(passive.bondInterest.netOfAccruedPaid,true);
+  assert.equal(passive.bondInterest.eventCount,2);
   // Realized Call + Put net P&L: Call (+240 +90 -15 = +315) + Put (+180 -120 = +60) = +375
   assert.equal(passive.options.amount,375);
   assert.equal(passive.options.callAmount,315);
@@ -130,25 +137,35 @@ test('passiveIncome confirms cash dividends plus all realized Call & Put expirat
   assert.equal(passive.options.winCount,3);
   assert.equal(passive.options.lossCount,2);
   assert.equal(passive.expiredCalls.amount,375);
-  assert.equal(passive.totalConfirmed,490); // 115 + 375
-  assert.equal(passive.totalConfirmedNet,475); // 100 + 375
+  assert.equal(passive.totalConfirmed,566); // 115 div + 76 net bond + 375 options
+  assert.equal(passive.totalConfirmedNet,551); // 100 net div + 76 net bond + 375 options
   assert.equal(passive.monthly.length,2);
   assert.equal(passive.monthly[0].month,'2026-01');
   assert.equal(passive.monthly[0].dividends,115);
+  assert.equal(passive.monthly[0].bondInterest,76);
   assert.equal(passive.monthly[0].callPnl,225); // +240 - 15
   assert.equal(passive.monthly[0].putPnl,180);
   assert.equal(passive.monthly[0].optionsPnl,405);
+  assert.equal(passive.monthly[0].total,596);
   assert.equal(passive.monthly[1].month,'2026-02');
+  assert.equal(passive.monthly[1].bondInterest,0);
   assert.equal(passive.monthly[1].callPnl,90);
   assert.equal(passive.monthly[1].putPnl,-120);
   assert.equal(passive.monthly[1].optionsPnl,-30);
   assert.equal(passive.monthly[1].total,-30);
+  // BOND ticker reflects net bond interest (+80 - 4 = +76)
+  const bondRow=passive.byTicker.find(r=>r.ticker==='BOND');
+  assert.ok(bondRow);
+  assert.equal(bondRow.bondInterest,76);
+  assert.equal(bondRow.total,76);
   // QQQ has net negative (-15 - 120 = -135) and MUST remain visible in byTicker!
   const qqqRow=passive.byTicker.find(r=>r.ticker==='QQQ');
   assert.ok(qqqRow);
   assert.equal(qqqRow.callPnl,-15);
   assert.equal(qqqRow.putPnl,-120);
   assert.equal(qqqRow.total,-135);
+  assert.ok(passive.recentEvents.some(e=>e.kind==='bond_interest'&&e.ticker==='BOND'&&e.amount===80));
+  assert.ok(passive.recentEvents.some(e=>e.kind==='bond_interest_paid'&&e.ticker==='BOND'&&e.amount===-4));
   assert.equal(passive.pendingShortCalls.confirmed,false);
   assert.equal(passive.pendingShortCalls.count,1);
   assert.equal(passive.pendingShortCalls.totalContracts,3);
@@ -165,13 +182,14 @@ test('passiveIncome confirms cash dividends plus all realized Call & Put expirat
   assert.equal(fallback.options.amount,375);
   assert.equal(fallback.options.callAmount,315);
   assert.equal(fallback.options.putAmount,60);
+  assert.equal(fallback.bondInterest.amount,76);
 
-  // Also verify pre-upgrade passiveHistoryEvidence (only expiredShortCalls) merges full realized from historyEvidence
+  // Also verify pre-upgrade passiveHistoryEvidence (no bond_interest in slot.income) still resolves bond_interest from historyEvidence
   const legacySlotAcc=structuredClone(accs[0]);
   legacySlotAcc.passiveHistoryEvidence={
     fromDate:'2026-01-01',toDate:'2026-02-28',
     incomeStatus:'ready',dividendTaxStatus:'ready',expiredCallsStatus:'ready',
-    income:legacySlotAcc.historyEvidence.income,
+    income:legacySlotAcc.historyEvidence.income.filter(r=>r.category!=='bond_interest'),
     dividendTaxes:legacySlotAcc.historyEvidence.dividendTaxes,
     expiredShortCalls:legacySlotAcc.historyEvidence.expiredShortCalls,
   };
@@ -181,6 +199,26 @@ test('passiveIncome confirms cash dividends plus all realized Call & Put expirat
   assert.equal(upgraded.status,'ready');
   assert.equal(upgraded.options.amount,375);
   assert.equal(upgraded.options.putAmount,60);
+  assert.equal(upgraded.bondInterest.amount,76);
+});
+
+test('passiveIncome nets same-day bond accrued interest to zero while preserving net coupon earned',()=>{
+  const s=statement();
+  s.fromDate='20260101';s.toDate='20260331';
+  s.CashTransactions={CashTransaction:[
+    receipt('Bond Interest Paid',-291.64,'T 2 1/4 08/15/46',{transactionID:'BP1',assetCategory:'BOND',dateTime:'20260120;120000'}),
+    receipt('Bond Interest Received',291.64,'T 2 1/4 08/15/46',{transactionID:'BR1',assetCategory:'BOND',dateTime:'20260120;150000'}),
+    receipt('Bond Interest Received',24.50,'TII 2 3/8 02/15/55',{transactionID:'BR2',assetCategory:'BOND',dateTime:'20260215;120000'}),
+  ]};
+  s.Trades={Trade:[]};
+  const passive=portfolioPassiveIncome(accounts(s),'USD');
+  assert.equal(passive.status,'ready');
+  assert.ok(Math.abs(passive.bondInterest.amount-24.5)<1e-9);
+  assert.ok(Math.abs(passive.totalConfirmed-24.5)<1e-9);
+  const sameDayRow=passive.byTicker.find(r=>r.ticker==='T 2 1/4 08/15/46');
+  assert.ok(sameDayRow && Math.abs(sameDayRow.total)<1e-9);
+  const tipsRow=passive.byTicker.find(r=>r.ticker==='TII 2 3/8 02/15/55');
+  assert.ok(tipsRow && Math.abs(tipsRow.bondInterest-24.5)<1e-9);
 });
 
 test('passiveIncome computes multi-year annual summaries and strict same-period YoY comparisons',()=>{

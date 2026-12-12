@@ -1,4 +1,5 @@
 import {brokerStatementHistory} from './portfolioHistory.js';
+import {extractCusipFromIdentifiers, isBondAssetCategory} from './tipsCatalog.js';
 // Untouched broker units, one account/report grain. No legacy display guesses.
 export function reportRows(value, key) {
   if(!value || typeof value!=='object')return [];
@@ -59,14 +60,34 @@ export function reportAnalysisAccounts(parsed, {historyParsed=null}={}) {
     const rows=['OpenPosition','Position','Holding'].flatMap(k=>reportRows(s,k));
     const positions=rows.map(r=>{
       const originalTicker=String(r.symbol||r.ticker||'').trim();
+      const assetCategory=String(r.assetCategory||r.category||'');
       const lseg=(r.isin||r.securityID)==='GB00B0SWJX34'&&r.currency==='GBP'&&r.listingExchange==='LSE';
+      const resolvedCusip=extractCusipFromIdentifiers({
+        cusip:r.cusip,isin:r.isin,securityID:r.securityID,securityIDType:r.securityIDType,
+        ticker:originalTicker,name:r.description||r.name,
+      })||(r.cusip||null);
+      const resolvedIsin=r.isin||(String(r.securityIDType||'').toUpperCase()==='ISIN'?r.securityID:null)||null;
+      const maturity=date(r.maturity||r.maturityDate||(isBondAssetCategory(assetCategory)?r.expiry:null));
+      const principalAdjustFactor=num(r.principalAdjustFactor);
+      const accruedInterest=num(r.accruedInt??r.accruedInterest);
+      const couponRate=num(r.coupon??r.interestRate);
+      const fifoPnlUnrealized=num(r.fifoPnlUnrealized??r.unrealizedPnl);
+      const subCategory=r.subCategory?String(r.subCategory).trim():null;
       return {ticker:lseg?'LSEG':originalTicker.toUpperCase(),originalTicker,
-        name:String(r.description||r.name||originalTicker),cusip:r.cusip||null,isin:r.isin||null,
-        assetCategory:String(r.assetCategory||r.category||''),currency:String(r.currency||r.currencyPrimary||''),
+        name:String(r.description||r.name||originalTicker),cusip:resolvedCusip,isin:resolvedIsin,
+        assetCategory,currency:String(r.currency||r.currencyPrimary||''),
         quantity:first(r,['quantity','position','shares','units']),price:first(r,['markPrice','price','closePrice']),
         localValue:first(r,['positionValue','marketValue','value']),fxRateToBase:first(r,['fxRateToBase','fxRate']),
         costBasisMoney:num(r.costBasisMoney),
         multiplier:num(r.multiplier),strike:num(r.strike),expiry:date(r.expiry),
+        ...(maturity?{maturity}:{}),
+        ...(subCategory?{subCategory}:{}),
+        ...(principalAdjustFactor!==null?{principalAdjustFactor}:{}),
+        ...(accruedInterest!==null?{accruedInterest}:{}),
+        ...(couponRate!==null?{couponRate}:{}),
+        ...(fifoPnlUnrealized!==null?{fifoPnlUnrealized}:{}),
+        ...(r.issuer?{issuer:String(r.issuer).trim()}:{}),
+        ...(r.conid?{conid:String(r.conid).trim()}:{}),
         identity:lseg?'ISIN_GB00B0SWJX34_LSE_GBP':'reported_symbol'};
     });
     const cashRows=reportRows(s,'CashReportCurrency').filter(r=>r.currency==='BASE_SUMMARY'||r.levelOfDetail==='BaseCurrency');
