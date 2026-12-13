@@ -1082,6 +1082,14 @@ Whenever UI modules are redesigned OR a major quarterly earnings / 13F data refr
   - Captures `Bond Interest Received` (including empty-symbol CUSIP/ISIN fallback) and nets `Bond Interest Paid` (accrued interest paid on purchase) inside `portfolioPassiveIncome()` (`bondInterest`, `tipsAmount`, monthly stacked amber-gold bar segment, YoY, source breakdown, and confirmed `tips_coupon`/`bond_interest`/`bond_interest_paid` ledger) while preserving `bond_interest` and `bondInterestPaid` in `portfolio_passive_ledgers`.
   - Attaches projected `bondSchedule` (`annualEstimatedCoupon`, `monthlyEquivalent`, `totalInflationAccretion`, `weightedRealYtm`, `nextPayout`, `upcomingPayments`, `rows`, `confirmed: false`) directly inside `PortfolioPassiveIncomeCard` and Mobile Income screens, and adds dedicated `Bonds / TIPS` (`债券/TIPS`) category filters, Real YTM / annual coupon pills, and `_showBondPositionDetailSheet` across Desktop Home, Desktop Full Analysis, and Mobile `390×844` views.
 
+### 13. Supabase Auth Hibernation Keepalive, 526 Pre-Flight Warmup & Error Sanitization (2026-12-13)
+
+- **Root Cause & Guardrail (`server/auth/supabaseKeepalive.js`, `server/auth/verifyAuth.js`, `server/authHandoffRoutes.js`, `server/index.js`, `lib/main.dart`, `web/index.html`)**:
+  - Prevents idle Supabase projects in `ap-northeast-2` from entering `hibernation-pool` (which triggered Cloudflare `526: Invalid SSL certificate` raw HTML responses during cold wake-up) via a lightweight, non-blocking background heartbeat (`startSupabaseKeepalive`, startup + every 4 hours pinging `/auth/v1/health` and `/auth/v1/settings` with `apikey` and automatic retry on transient `5xx`/`52x`).
+  - Exposes public `GET /api/auth/warmup` (5s ready cache, in-flight dedup, IP rate-limited, up to 3 wake-up attempts) and upgrades `verifyAuth.js` (`fetchSupabaseUser`) and `startEmailHandoff` to retry transient `5xx`/`52x`/HTML gateway errors and return structured `503` (`supabase_ssl_526` / `supabase_gateway_error`) rather than `400` or leaking raw HTML.
+  - Pre-warms Supabase via `_warmSupabaseAuthGateway()` BEFORE wiping local storage or redirecting the browser tab into Google OAuth (`_signInWithGoogle`), retries transient gateway errors once in OTP/password flows, and enforces `sanitizeAuthErrorMessage()` across `AuthGate`, `LoginScreen`, and `web/index.html` so raw HTML error payloads can never render on screen.
+
+
 
 
 

@@ -1135,6 +1135,98 @@ bool _supabaseReady = false;
 Object? _supabaseInitError;
 Future<bool>? _supabaseInitFuture;
 
+bool isRawHtmlAuthPayload(String value) {
+  final sample = value.trim().toLowerCase();
+  if (sample.isEmpty) return false;
+  return sample.contains('<!doctype html') ||
+      sample.contains('<html') ||
+      sample.contains('<head>') ||
+      sample.contains('<title>') ||
+      sample.contains('cf-wrapper') ||
+      sample.contains('cf-error-details');
+}
+
+bool isSupabaseSsl526Error(Object? error) {
+  if (error == null) return false;
+  final raw = error.toString().toLowerCase();
+  return raw.contains('526') ||
+      raw.contains('invalid ssl certificate') ||
+      raw.contains('hibernation-pool') ||
+      raw.contains('supabase_ssl_526');
+}
+
+bool isTransientAuthGatewayError(Object? error) {
+  if (error == null) return false;
+  final raw = error.toString().toLowerCase();
+  if (isRawHtmlAuthPayload(raw) || isSupabaseSsl526Error(raw)) {
+    return true;
+  }
+  const patterns = <String>[
+    'supabase_gateway_error',
+    'supabase_unreachable',
+    'supabase_timeout',
+    'auth_unavailable',
+    'cloudflare',
+    '502 bad gateway',
+    '503 service unavailable',
+    '504 gateway timeout',
+    'error code 520',
+    'error code 521',
+    'error code 522',
+    'error code 523',
+    'error code 524',
+    'error code 525',
+    'handshakeexception',
+    'socketexception',
+    'timeoutexception',
+    'failed host lookup',
+    'failed to fetch',
+    'clientexception',
+    'statuscode: 502',
+    'statuscode: 503',
+    'statuscode: 504',
+    'statuscode: 520',
+    'statuscode: 521',
+    'statuscode: 522',
+    'statuscode: 523',
+    'statuscode: 524',
+    'statuscode: 525',
+    'statuscode: 526',
+  ];
+  for (final pattern in patterns) {
+    if (raw.contains(pattern)) return true;
+  }
+  return false;
+}
+
+String sanitizeAuthErrorMessage(Object? error, AppLanguage language) {
+  if (error == null) return '';
+  final raw = error.toString().trim();
+  if (raw.isEmpty) return '';
+  if (isSupabaseSsl526Error(raw)) {
+    return trFor(
+      language,
+      '身份验证服务正从休眠唤醒或遇到 Cloudflare 临时证书故障 (526)，请稍候 5 秒后点击重试。',
+      'Authentication service is waking from hibernation or hit a transient Cloudflare SSL error (526). Wait 5 seconds and retry.',
+    );
+  }
+  if (isTransientAuthGatewayError(raw)) {
+    return trFor(
+      language,
+      '身份验证服务暂时波动或正在唤醒中，请稍候几秒后点击重试。',
+      'Authentication service is temporarily waking up or unreachable. Please retry in a few seconds.',
+    );
+  }
+  if (raw.contains('<') || raw.contains('>') || raw.length > 220) {
+    return trFor(
+      language,
+      '身份验证请求异常，请稍候点击重试。',
+      'Authentication request failed unexpectedly. Please retry shortly.',
+    );
+  }
+  return raw;
+}
+
 Future<bool> _ensureSupabaseReady({bool retry = false}) {
   if (!_authConfigured) return Future.value(false);
   if (_supabaseReady) return Future.value(true);
@@ -1329,6 +1421,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   String? _activeHandoffId;
   String? _activePollSecret;
   bool _handoffPollInFlight = false;
+  bool _googleSignInBusy = false;
   String? _syncedPreferenceOwner;
   late final String? _returnTo = retiredModuleReturnPath(
     readBrowserQuery()['returnTo'],
@@ -1503,10 +1596,17 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         onError: (Object error, StackTrace stackTrace) {
           if (!mounted) return;
           setState(() {
-            _setAuthMessage(
-              '身份验证连接暂时中断，可在页内重试。',
-              'The auth connection was interrupted. Retry on this page.',
-            );
+            if (isSupabaseSsl526Error(error)) {
+              _setAuthMessage(
+                '身份验证服务正从休眠唤醒或遇到 Cloudflare 临时证书故障 (526)，请稍候 5 秒后点击重试。',
+                'Authentication service is waking from hibernation or hit a transient Cloudflare SSL error (526). Wait 5 seconds and retry.',
+              );
+            } else {
+              _setAuthMessage(
+                '身份验证连接暂时中断，可在页内重试。',
+                'The auth connection was interrupted. Retry on this page.',
+              );
+            }
           });
         },
       );
@@ -1574,45 +1674,152 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<({bool ready, String? errorCode})> _warmSupabaseAuthGateway() async {
+    if (!_authConfigured) {
+      return (ready: false, errorCode: 'auth_not_configured');
+    }
+    try {
+      final resp = await http
+          .get(
+            apiUri('/api/auth/warmup'),
+            headers: const {'accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 10));
+      final bodyText = resp.body.trim();
+      if (!isRawHtmlAuthPayload(bodyText) && bodyText.isNotEmpty) {
+        final decoded = jsonDecode(bodyText);
+        if (decoded is Map<String, dynamic>) {
+          if (resp.statusCode == 200 && decoded['ok'] == true) {
+            return (ready: true, errorCode: null);
+          }
+          if (resp.statusCode == 503) {
+            final code = text(decoded['error']).trim();
+            return (
+              ready: false,
+              errorCode: code.isNotEmpty ? code : 'supabase_gateway_error',
+            );
+          }
+        }
+      }
+    } catch (_) {
+      // Fall through to direct Supabase health probe when backend warmup route is unreachable.
+    }
+
+    final healthUri = Uri.tryParse(
+      '${_supabaseUrl.replaceAll(RegExp(r'/+$'), '')}/auth/v1/health',
+    );
+    if (healthUri == null) {
+      return (ready: false, errorCode: 'auth_not_configured');
+    }
+
+    String lastErrorCode = 'supabase_gateway_error';
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final resp = await http
+            .get(
+              healthUri,
+              headers: {
+                'accept': 'application/json',
+                'apikey': _supabaseAnonKey,
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+        if (resp.statusCode >= 200 &&
+            resp.statusCode < 300 &&
+            !isRawHtmlAuthPayload(resp.body)) {
+          return (ready: true, errorCode: null);
+        }
+        if (resp.statusCode == 526 || isSupabaseSsl526Error(resp.body)) {
+          lastErrorCode = 'supabase_ssl_526';
+        } else {
+          lastErrorCode = 'supabase_gateway_error';
+        }
+      } catch (error) {
+        lastErrorCode = isSupabaseSsl526Error(error)
+            ? 'supabase_ssl_526'
+            : 'supabase_unreachable';
+      }
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+      }
+    }
+    return (ready: false, errorCode: lastErrorCode);
+  }
+
   Future<void> _signInWithGoogle() async {
-    if (!await _ensureSupabaseReady()) {
+    if (_googleSignInBusy) return;
+    _googleSignInBusy = true;
+    try {
+      if (!await _ensureSupabaseReady()) {
+        if (!mounted) return;
+        setState(() {
+          _setAuthMessage(
+            '暂时无法连接 Supabase 身份验证，请在网络或 DNS 恢复后刷新。',
+            'Supabase auth is not reachable yet. Refresh after network/DNS is back.',
+          );
+        });
+        return;
+      }
+      // Pre-warm Supabase Auth gateway before redirecting the browser tab so a
+      // hibernation-pool cold wake-up / Cloudflare 526 SSL hiccup never lands
+      // the user on a raw HTML error page.
+      final warmup = await _warmSupabaseAuthGateway();
+      if (!warmup.ready) {
+        if (!mounted) return;
+        setState(() {
+          if (warmup.errorCode == 'supabase_ssl_526') {
+            _setAuthMessage(
+              '身份验证服务正从休眠唤醒或遇到 Cloudflare 临时证书故障 (526)，请稍候 5 秒后点击重试。',
+              'Authentication service is waking from hibernation or hit a transient Cloudflare SSL error (526). Wait 5 seconds and retry.',
+            );
+          } else {
+            _setAuthMessage(
+              '身份验证网关正在唤醒或暂时不可达，请稍候几秒后重试 Google 登录。',
+              'Auth gateway is waking up or temporarily unreachable. Retry Google sign-in in a few seconds.',
+            );
+          }
+        });
+        return;
+      }
+      // Always wipe any cached local session before starting a Google OAuth flow
+      // and force Google's account chooser (`prompt=select_account`) so Chrome /
+      // Safari never silently bounces back into the previous Google account.
+      await _clearClientSessionAndStorage();
+      if (mounted) {
+        setState(() {
+          _session = null;
+          _localWorkspace = false;
+          _syncedPreferenceOwner = null;
+        });
+      }
+      final base = Uri.base;
+      final nextQuery = Map<String, String>.from(base.queryParameters);
+      nextQuery.remove('launch');
+      nextQuery.remove('cache-migration');
+      nextQuery.remove('code');
+      nextQuery.remove('error');
+      nextQuery.remove('error_description');
+      nextQuery.remove('state');
+      nextQuery['lang'] = appLanguageCode(widget.language);
+      final redirectTo = base
+          .replace(queryParameters: nextQuery, fragment: '')
+          .toString();
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: redirectTo,
+        queryParams: const {'prompt': 'select_account'},
+      );
+    } catch (error) {
       if (!mounted) return;
       setState(() {
         _setAuthMessage(
-          '暂时无法连接 Supabase 身份验证，请在网络或 DNS 恢复后刷新。',
-          'Supabase auth is not reachable yet. Refresh after network/DNS is back.',
+          sanitizeAuthErrorMessage(error, AppLanguage.zh),
+          sanitizeAuthErrorMessage(error, AppLanguage.en),
         );
       });
-      return;
+    } finally {
+      _googleSignInBusy = false;
     }
-    // Always wipe any cached local session before starting a Google OAuth flow
-    // and force Google's account chooser (`prompt=select_account`) so Chrome /
-    // Safari never silently bounces back into the previous Google account.
-    await _clearClientSessionAndStorage();
-    if (mounted) {
-      setState(() {
-        _session = null;
-        _localWorkspace = false;
-        _syncedPreferenceOwner = null;
-      });
-    }
-    final base = Uri.base;
-    final nextQuery = Map<String, String>.from(base.queryParameters);
-    nextQuery.remove('launch');
-    nextQuery.remove('cache-migration');
-    nextQuery.remove('code');
-    nextQuery.remove('error');
-    nextQuery.remove('error_description');
-    nextQuery.remove('state');
-    nextQuery['lang'] = appLanguageCode(widget.language);
-    final redirectTo = base
-        .replace(queryParameters: nextQuery, fragment: '')
-        .toString();
-    await Supabase.instance.client.auth.signInWithOAuth(
-      OAuthProvider.google,
-      redirectTo: redirectTo,
-      queryParams: const {'prompt': 'select_account'},
-    );
   }
 
   void _stopHandoffPolling() {
@@ -1746,6 +1953,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
           'Too many code requests. Wait a minute or use Password direct sign-in.',
         );
       }
+      if (resp.statusCode == 503 && body is Map<String, dynamic>) {
+        final code = text(body['error']).trim();
+        return sanitizeAuthErrorMessage(
+          code.isNotEmpty ? code : 'supabase_gateway_error',
+          widget.language,
+        );
+      }
     } catch (_) {
       // Fall back to direct Supabase OTP below when local backend handoff is unavailable.
     }
@@ -1755,7 +1969,27 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         shouldCreateUser: true,
       );
       return null;
-    } catch (_) {
+    } catch (error) {
+      if (isTransientAuthGatewayError(error)) {
+        final warmup = await _warmSupabaseAuthGateway();
+        if (warmup.ready) {
+          try {
+            await Supabase.instance.client.auth.signInWithOtp(
+              email: email,
+              shouldCreateUser: true,
+            );
+            return null;
+          } catch (retryError) {
+            if (isTransientAuthGatewayError(retryError)) {
+              return sanitizeAuthErrorMessage(retryError, widget.language);
+            }
+          }
+        }
+        return sanitizeAuthErrorMessage(
+          warmup.errorCode ?? error,
+          widget.language,
+        );
+      }
       return trFor(
         widget.language,
         '发送验证码失败，请确认邮箱拼写或稍后再试。',
@@ -1871,11 +2105,28 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (currentEmail != null && currentEmail != email.toLowerCase()) {
         await _clearClientSessionAndStorage();
       }
-      final res = await Supabase.instance.client.auth.verifyOTP(
-        email: email,
-        token: code,
-        type: OtpType.email,
-      );
+      AuthResponse res;
+      try {
+        res = await Supabase.instance.client.auth.verifyOTP(
+          email: email,
+          token: code,
+          type: OtpType.email,
+        );
+      } catch (error) {
+        if (!isTransientAuthGatewayError(error)) rethrow;
+        final warmup = await _warmSupabaseAuthGateway();
+        if (!warmup.ready) {
+          return sanitizeAuthErrorMessage(
+            warmup.errorCode ?? error,
+            widget.language,
+          );
+        }
+        res = await Supabase.instance.client.auth.verifyOTP(
+          email: email,
+          token: code,
+          type: OtpType.email,
+        );
+      }
       stripBrowserAuthCallbackParams();
       if (res.session != null && mounted) {
         _stopHandoffPolling();
@@ -1886,7 +2137,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         });
       }
       return null;
-    } catch (_) {
+    } catch (error) {
+      if (isTransientAuthGatewayError(error)) {
+        return sanitizeAuthErrorMessage(error, widget.language);
+      }
       return trFor(
         widget.language,
         '验证码无效或已过期，请点击邮件确认以自动同步或重新获取 6 位验证码。',
@@ -1927,10 +2181,26 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (currentEmail != null && currentEmail != email.toLowerCase()) {
         await _clearClientSessionAndStorage();
       }
-      final res = await Supabase.instance.client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
+      AuthResponse res;
+      try {
+        res = await Supabase.instance.client.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+      } catch (error) {
+        if (!isTransientAuthGatewayError(error)) rethrow;
+        final warmup = await _warmSupabaseAuthGateway();
+        if (!warmup.ready) {
+          return sanitizeAuthErrorMessage(
+            warmup.errorCode ?? error,
+            widget.language,
+          );
+        }
+        res = await Supabase.instance.client.auth.signInWithPassword(
+          email: email,
+          password: password,
+        );
+      }
       stripBrowserAuthCallbackParams();
       if (res.session != null && mounted) {
         _stopHandoffPolling();
@@ -1942,7 +2212,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         });
       }
       return null;
-    } catch (_) {
+    } catch (error) {
+      if (isTransientAuthGatewayError(error)) {
+        return sanitizeAuthErrorMessage(error, widget.language);
+      }
       return trFor(
         widget.language,
         '邮箱或密码不正确。若您此前使用 Google 登录且尚未设置密码，请先用「6 位验证码」进入后在「账户」页一键开启直登密码。',
@@ -2075,8 +2348,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         localBypassEnabled: _authDevBypass == 'true',
         authMessage: trFor(
           widget.language,
-          _authMessageZh ?? _supabaseInitError?.toString() ?? '',
-          _authMessageEn ?? _supabaseInitError?.toString() ?? '',
+          _authMessageZh ??
+              sanitizeAuthErrorMessage(_supabaseInitError, AppLanguage.zh),
+          _authMessageEn ??
+              sanitizeAuthErrorMessage(_supabaseInitError, AppLanguage.en),
         ),
         language: widget.language,
         onLanguage: widget.onLanguage,
@@ -3259,7 +3534,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           const SizedBox(height: 14),
                           Text(
                             (widget.authMessage?.isNotEmpty ?? false)
-                                ? widget.authMessage!
+                                ? sanitizeAuthErrorMessage(
+                                    widget.authMessage,
+                                    widget.language,
+                                  )
                                 : context.tr(
                                     'Supabase 密钥未配置或身份验证暂不可用；开发环境可进入本地工作区。',
                                     'Supabase keys are not configured or auth is not reachable; local workspace mode is available for development.',

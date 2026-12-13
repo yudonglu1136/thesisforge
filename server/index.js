@@ -24,6 +24,7 @@ import { portfolioSyncResult } from "./portfolioSyncResult.js";
 import { registerAdminPortfolioUsersRoute } from "./adminPortfolioUsersRoute.js";
 import { requireAuth } from "./auth/requireAuth.js";
 import { ADMIN_OWNER_EMAIL, adminResponsePrivacy, requireAdmin } from "./auth/requireAdmin.js";
+import { startSupabaseKeepalive } from "./auth/supabaseKeepalive.js";
 import { recordLoginActivity, registerLoginActivityRoutes } from "./loginActivityRoutes.js";
 import {
   mountProtectedAuthHandoffRoutes,
@@ -1000,4 +1001,8 @@ if (process.env.DIVIDEND_CALENDAR_AUTO_REFRESH !== "false") {
 
 if (process.env.GURU_BACKTEST_AUTO_REFRESH !== "false") {
   startGuruBacktestRefresher();
+}
+
+if (process.env.SUPABASE_KEEPALIVE_ENABLED !== "false") {
+  startSupabaseKeepalive();
 }

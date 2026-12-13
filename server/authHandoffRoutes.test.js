@@ -188,3 +188,101 @@ test("6-digit pairCode from Desktop/Safari session or Email Handoff redeems clea
   });
   assert.equal(afterWindow.httpStatus, 401);
 });
+
+test("warmupSupabaseAuth and startEmailHandoff recover from transient 526 HTML and report structured 503 when down", async () => {
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevAnon = process.env.SUPABASE_ANON_KEY;
+  process.env.SUPABASE_URL = "https://ynwagccwndqxhewosjvh.supabase.co";
+  process.env.SUPABASE_ANON_KEY = "sb_publishable_test_key";
+
+  const html526 =
+    "<!DOCTYPE html><title>supabase.co | 526: Invalid SSL certificate</title>hibernation-pool-ap-northeast-2.supabase.com";
+
+  try {
+    let clock = 1_700_000_000_000;
+    let warmupCalls = 0;
+    let otpCalls = 0;
+    const recoveringService = createAuthHandoffService({
+      now: () => clock,
+      otpRetryDelayMs: 0,
+      warmupRetryDelayMs: 0,
+      fetchImpl: async (url) => {
+        if (String(url).includes("/auth/v1/health")) {
+          warmupCalls += 1;
+          if (warmupCalls === 1) {
+            return new Response(html526, {
+              status: 526,
+              headers: { "content-type": "text/html" }
+            });
+          }
+          return new Response(JSON.stringify({ name: "GoTrue" }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        otpCalls += 1;
+        if (otpCalls === 1) {
+          return new Response(html526, {
+            status: 526,
+            headers: { "content-type": "text/html" }
+          });
+        }
+        return new Response("{}", {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+
+    const firstWarm = await recoveringService.warmupSupabaseAuth({ ip: "198.51.100.20" });
+    assert.equal(firstWarm.httpStatus, 200);
+    assert.equal(firstWarm.body.ok, true);
+    assert.equal(firstWarm.body.attempts, 2);
+    assert.equal(firstWarm.body.cached, false);
+
+    // Cached for 5 seconds so rapid clicks do not spam Supabase
+    const cachedWarm = await recoveringService.warmupSupabaseAuth({ ip: "198.51.100.20" });
+    assert.equal(cachedWarm.httpStatus, 200);
+    assert.equal(cachedWarm.body.cached, true);
+    assert.equal(warmupCalls, 2);
+
+    const started = await recoveringService.startEmailHandoff({
+      email: "investor@example.com",
+      origin: "https://www.thesisforge.tech",
+      ip: "198.51.100.20"
+    });
+    assert.equal(started.httpStatus, 200);
+    assert.equal(otpCalls, 2);
+
+    // Persistent 526 maps to structured 503 supabase_ssl_526 (never 400 or raw HTML)
+    const downService = createAuthHandoffService({
+      otpRetryDelayMs: 0,
+      warmupRetryDelayMs: 0,
+      fetchImpl: async () =>
+        new Response(html526, {
+          status: 526,
+          headers: { "content-type": "text/html" }
+        })
+    });
+
+    const downWarm = await downService.warmupSupabaseAuth({ ip: "198.51.100.21" });
+    assert.equal(downWarm.httpStatus, 503);
+    assert.equal(downWarm.body.error, "supabase_ssl_526");
+    assert.equal(downWarm.body.upstreamStatus, 526);
+
+    const downOtp = await downService.startEmailHandoff({
+      email: "investor@example.com",
+      origin: "https://www.thesisforge.tech",
+      ip: "198.51.100.21"
+    });
+    assert.equal(downOtp.httpStatus, 503);
+    assert.equal(downOtp.body.error, "supabase_ssl_526");
+    assert.equal(downOtp.body.upstreamStatus, 526);
+    assert.equal(downOtp.body.message.includes("<html"), false);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevAnon === undefined) delete process.env.SUPABASE_ANON_KEY;
+    else process.env.SUPABASE_ANON_KEY = prevAnon;
+  }
+});

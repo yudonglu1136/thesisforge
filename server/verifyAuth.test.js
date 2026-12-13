@@ -107,3 +107,46 @@ test("remote cache never outlives the JWT expiry", async () => {
   assert.equal((await verifySupabaseAccessToken(expiredToken)).ok, true);
   assert.equal(calls, 2);
 });
+
+test("remote verification retries transient Cloudflare 526 hibernation HTML and recovers", async () => {
+  process.env.SUPABASE_AUTH_RETRY_DELAY_MS = "0";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(
+        "<!DOCTYPE html><title>supabase.co | 526: Invalid SSL certificate</title>",
+        { status: 526, headers: { "content-type": "text/html" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({ id: "user-526", email: "investor@example.com" }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  const accessToken = token({ exp: Math.floor(Date.now() / 1000) + 300 });
+  const result = await verifySupabaseAccessToken(accessToken);
+  assert.equal(result.ok, true);
+  assert.equal(result.user.id, "user-526");
+  assert.equal(calls, 2);
+  delete process.env.SUPABASE_AUTH_RETRY_DELAY_MS;
+});
+
+test("remote verification returns 503 without caching when 526 persists", async () => {
+  process.env.SUPABASE_AUTH_RETRY_DELAY_MS = "0";
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(
+      "<!DOCTYPE html><title>supabase.co | 526: Invalid SSL certificate</title>",
+      { status: 526, headers: { "content-type": "text/html" } }
+    );
+  };
+  const accessToken = token({ exp: Math.floor(Date.now() / 1000) + 300 });
+  const first = await verifySupabaseAccessToken(accessToken);
+  assert.equal(first.ok, false);
+  assert.equal(first.status, 503);
+  assert.equal(first.error, "auth_unavailable");
+  assert.equal(calls, 2);
+  delete process.env.SUPABASE_AUTH_RETRY_DELAY_MS;
+});

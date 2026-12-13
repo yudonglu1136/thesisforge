@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { verifiedLoginTime } from "./loginTime.js";
+import { isHtmlLikeBody, isTransientSupabaseStatus } from "./supabaseKeepalive.js";
 
 const remoteAuthCache = new Map();
 const remoteAuthInFlight = new Map();
@@ -11,10 +12,16 @@ function boundedInteger(value, fallback, minimum, maximum) {
 }
 
 function remoteAuthSettings() {
+  const timeoutMs = boundedInteger(process.env.SUPABASE_AUTH_TIMEOUT_MS, 5_000, 100, 15_000);
   return {
-    timeoutMs: boundedInteger(process.env.SUPABASE_AUTH_TIMEOUT_MS, 5_000, 100, 15_000),
+    timeoutMs,
     cacheTtlMs: boundedInteger(process.env.SUPABASE_AUTH_CACHE_TTL_MS, 30_000, 1_000, 300_000),
-    cacheMaxEntries: boundedInteger(process.env.SUPABASE_AUTH_CACHE_MAX_ENTRIES, 512, 16, 4_096)
+    cacheMaxEntries: boundedInteger(process.env.SUPABASE_AUTH_CACHE_MAX_ENTRIES, 512, 16, 4_096),
+    retryAttempts: boundedInteger(process.env.SUPABASE_AUTH_RETRY_ATTEMPTS, 2, 1, 3),
+    retryDelayMs: Math.min(
+      boundedInteger(process.env.SUPABASE_AUTH_RETRY_DELAY_MS, 350, 0, 2_000),
+      Math.max(0, timeoutMs - 25)
+    )
   };
 }
 
@@ -116,9 +123,17 @@ function unavailableAuthResult() {
   };
 }
 
-async function fetchSupabaseUser(supabaseUrl, anonKey, token, timeoutMs) {
+function delayMs(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+async function fetchSupabaseUserOnce(supabaseUrl, anonKey, token, timeoutMs) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
   try {
     const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: {
@@ -131,22 +146,61 @@ async function fetchSupabaseUser(supabaseUrl, anonKey, token, timeoutMs) {
     });
     if (!response.ok) {
       if ([400, 401, 403].includes(response.status)) {
-        return { ok: false, status: 401, error: "unauthorized", message: "Invalid bearer token" };
+        return {
+          retryable: false,
+          result: { ok: false, status: 401, error: "unauthorized", message: "Invalid bearer token" }
+        };
       }
-      return unavailableAuthResult();
+      return {
+        retryable: isTransientSupabaseStatus(response.status),
+        result: unavailableAuthResult()
+      };
     }
-    const user = await response.json();
-    if (!user?.id) return unavailableAuthResult();
+    const contentType = response.headers?.get?.("content-type") || "";
+    const bodyText = await response.text();
+    if (isHtmlLikeBody(contentType, bodyText)) {
+      return { retryable: true, result: unavailableAuthResult() };
+    }
+    const user = JSON.parse(bodyText);
+    if (!user?.id) return { retryable: false, result: unavailableAuthResult() };
     return {
-      ok: true,
-      user: mapUser({ ...user, sub: user.id }),
-      claims: { sub: user.id, email: user.email, provider: user.app_metadata?.provider }
+      retryable: false,
+      result: {
+        ok: true,
+        user: mapUser({ ...user, sub: user.id }),
+        claims: { sub: user.id, email: user.email, provider: user.app_metadata?.provider }
+      }
     };
-  } catch {
-    return unavailableAuthResult();
+  } catch (error) {
+    const timedOut = error?.name === "AbortError";
+    return {
+      retryable: !timedOut,
+      result: unavailableAuthResult()
+    };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function fetchSupabaseUser(supabaseUrl, anonKey, token, settings) {
+  const attempts = Math.max(1, settings.retryAttempts || 1);
+  let lastResult = unavailableAuthResult();
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const outcome = await fetchSupabaseUserOnce(
+      supabaseUrl,
+      anonKey,
+      token,
+      settings.timeoutMs
+    );
+    lastResult = outcome.result;
+    if (!outcome.retryable || attempt >= attempts) {
+      return lastResult;
+    }
+    if (settings.retryDelayMs > 0) {
+      await delayMs(settings.retryDelayMs * attempt);
+    }
+  }
+  return lastResult;
 }
 
 async function verifyWithSupabaseAuth(token) {
@@ -163,7 +217,7 @@ async function verifyWithSupabaseAuth(token) {
     supabaseUrl,
     anonKey,
     token,
-    settings.timeoutMs
+    settings
   ).then((result) => {
     writeRemoteCache(key, token, result, settings);
     return result;

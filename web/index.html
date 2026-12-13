@@ -201,12 +201,15 @@
         };
 
         if (!accessToken || !refreshToken) {
+          const cleanAuthErr = /526|invalid ssl|hibernation-pool|<!doctype|<html|cloudflare/i.test(authErr)
+            ? (isZh ? '身份验证服务正从休眠唤醒或遇到 Cloudflare 临时证书故障 (526)，请稍候 5 秒后回到 ThesisForge 重试。' : 'Authentication service is waking from hibernation or hit a transient Cloudflare SSL error (526). Wait 5 seconds and retry in ThesisForge.')
+            : authErr.replace(/[<>&]/g, '');
           renderHandoffCard(`
             <div style="color:#FB7185;font-size:15px;font-weight:700;margin-bottom:8px;">
               ${isZh ? '该邮件确认链接已失效或已被使用' : 'Sign-in link expired or already used'}
             </div>
             <div style="color:#94A3B8;font-size:13px;line-height:1.55;">
-              ${authErr ? authErr.replace(/[<>&]/g, '') : (isZh ? '请回到桌面 ThesisForge App 重新发送验证码，或直接使用「密码直登」秒登。' : 'Return to the ThesisForge Home Screen App to request a fresh code or sign in with password.')}
+              ${cleanAuthErr || (isZh ? '请回到桌面 ThesisForge App 重新发送验证码，或直接使用「密码直登」秒登。' : 'Return to the ThesisForge Home Screen App to request a fresh code or sign in with password.')}
             </div>
           `);
           return;

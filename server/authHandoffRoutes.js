@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
 import { verifySupabaseAccessToken } from "./auth/verifyAuth.js";
+import {
+  isHtmlLikeBody,
+  isTransientSupabaseStatus,
+  warmSupabaseAuthGateway
+} from "./auth/supabaseKeepalive.js";
 
 const DEFAULT_HANDOFF_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_PAIR_CODE_TTL_MS = 5 * 60 * 1000;
@@ -7,6 +12,9 @@ const MAX_ACTIVE_RECORDS = 512;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_STARTS_PER_WINDOW = 12;
 const MAX_FAILED_REDEEMS_PER_WINDOW = 8;
+const WARMUP_RATE_WINDOW_MS = 60 * 1000;
+const MAX_WARMUPS_PER_WINDOW = 24;
+const WARMUP_READY_CACHE_MS = 5_000;
 
 const PRODUCTION_ALLOWED_ORIGINS = new Set([
   "https://thesisforge.tech",
@@ -61,13 +69,22 @@ export function createAuthHandoffService({
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   handoffTtlMs = DEFAULT_HANDOFF_TTL_MS,
-  pairCodeTtlMs = DEFAULT_PAIR_CODE_TTL_MS
+  pairCodeTtlMs = DEFAULT_PAIR_CODE_TTL_MS,
+  otpRetryDelayMs = 650,
+  warmupRetryDelayMs = 800,
+  sleep = (ms) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  })
 } = {}) {
   const cipherKey = crypto.randomBytes(32);
   const handoffById = new Map();
   const pairByCode = new Map();
   const startAttemptsByIp = new Map();
   const failedRedeemsByIp = new Map();
+  const warmupAttemptsByIp = new Map();
+  let warmupReadyCache = null;
+  let warmupInFlight = null;
 
   function sealPayload(payload) {
     const iv = crypto.randomBytes(12);
@@ -100,7 +117,7 @@ export function createAuthHandoffService({
         pairByCode.delete(code);
       }
     }
-    for (const bucket of [startAttemptsByIp, failedRedeemsByIp]) {
+    for (const bucket of [startAttemptsByIp, failedRedeemsByIp, warmupAttemptsByIp]) {
       for (const [ip, entry] of bucket.entries()) {
         if (entry.resetAt <= currentNow) bucket.delete(ip);
       }
@@ -125,14 +142,98 @@ export function createAuthHandoffService({
     return { allowed: existing.count < limit, count: existing.count };
   }
 
-  function incrementCounter(bucket, key, currentNow = now()) {
+  function incrementCounter(bucket, key, currentNow = now(), windowMs = RATE_WINDOW_MS) {
     const existing = bucket.get(key);
     if (!existing || existing.resetAt <= currentNow) {
-      bucket.set(key, { count: 1, resetAt: currentNow + RATE_WINDOW_MS });
+      bucket.set(key, { count: 1, resetAt: currentNow + windowMs });
       return 1;
     }
     existing.count += 1;
     return existing.count;
+  }
+
+  async function warmupSupabaseAuth({ ip = "unknown" } = {}) {
+    const currentNow = now();
+    pruneExpired(currentNow);
+
+    if (!checkCounter(warmupAttemptsByIp, ip, MAX_WARMUPS_PER_WINDOW, currentNow).allowed) {
+      return {
+        httpStatus: 429,
+        body: {
+          ok: false,
+          status: "rate_limited",
+          error: "rate_limited",
+          message: "Too many auth health checks. Please wait a moment."
+        }
+      };
+    }
+    incrementCounter(warmupAttemptsByIp, ip, currentNow, WARMUP_RATE_WINDOW_MS);
+
+    if (warmupReadyCache && warmupReadyCache.expiresAt > currentNow) {
+      return {
+        httpStatus: 200,
+        body: {
+          ...warmupReadyCache.payload,
+          cached: true
+        }
+      };
+    }
+
+    if (!warmupInFlight) {
+      warmupInFlight = warmSupabaseAuthGateway({
+        fetchImpl,
+        maxAttempts: 3,
+        retryDelayMs: warmupRetryDelayMs,
+        sleep
+      }).finally(() => {
+        warmupInFlight = null;
+      });
+    }
+
+    const result = await warmupInFlight;
+    if (result.ok) {
+      const payload = {
+        ok: true,
+        status: "ready",
+        attempts: result.attempts,
+        checkedAt: result.checkedAt
+      };
+      warmupReadyCache = {
+        expiresAt: now() + WARMUP_READY_CACHE_MS,
+        payload
+      };
+      return {
+        httpStatus: 200,
+        body: { ...payload, cached: false }
+      };
+    }
+
+    if (result.status === "not_configured") {
+      return {
+        httpStatus: 503,
+        body: {
+          ok: false,
+          status: "not_configured",
+          error: "auth_not_configured",
+          message: "Supabase auth environment is not configured."
+        }
+      };
+    }
+
+    const isSsl526 = result.error === "supabase_ssl_526" || result.upstreamStatus === 526;
+    return {
+      httpStatus: 503,
+      body: {
+        ok: false,
+        status: "unavailable",
+        error: isSsl526 ? "supabase_ssl_526" : (result.error || "supabase_gateway_error"),
+        upstreamStatus: result.upstreamStatus ?? null,
+        attempts: result.attempts,
+        message: isSsl526
+          ? "Authentication gateway is waking from hibernation or encountered a transient SSL error (526). Please retry shortly."
+          : "Authentication gateway is waking up or temporarily unreachable. Please retry shortly."
+      }
+    };
   }
 
   function generateUniquePairCode() {
@@ -195,21 +296,48 @@ export function createAuthHandoffService({
     const redirectTo = `${safeOrigin}/?auth_handoff=${encodeURIComponent(handoffId)}`;
 
     const otpEndpoint = `${supabaseUrl}/auth/v1/otp?redirect_to=${encodeURIComponent(redirectTo)}`;
-    let otpResponse;
-    try {
-      otpResponse = await fetchImpl(otpEndpoint, {
-        method: "POST",
-        headers: {
-          accept: "application/json",
-          apikey: anonKey,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          email,
-          create_user: true
-        })
-      });
-    } catch {
+    let otpResponse = null;
+    let otpBodyText = "";
+    let otpContentType = "";
+    let networkFailed = false;
+    const maxOtpAttempts = 2;
+
+    for (let attempt = 1; attempt <= maxOtpAttempts; attempt += 1) {
+      networkFailed = false;
+      try {
+        otpResponse = await fetchImpl(otpEndpoint, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            apikey: anonKey,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            email,
+            create_user: true
+          })
+        });
+        otpContentType = otpResponse.headers?.get?.("content-type") || "";
+        otpBodyText = await otpResponse.text().catch(() => "");
+      } catch {
+        otpResponse = null;
+        networkFailed = true;
+      }
+
+      const transientGateway =
+        networkFailed ||
+        (otpResponse &&
+          (isTransientSupabaseStatus(otpResponse.status) ||
+            isHtmlLikeBody(otpContentType, otpBodyText)));
+      if (!transientGateway || attempt >= maxOtpAttempts) {
+        break;
+      }
+      if (otpRetryDelayMs > 0) {
+        await sleep(otpRetryDelayMs * attempt);
+      }
+    }
+
+    if (networkFailed || !otpResponse) {
       return {
         httpStatus: 503,
         body: {
@@ -220,11 +348,27 @@ export function createAuthHandoffService({
       };
     }
 
-    if (!otpResponse.ok) {
+    if (!otpResponse.ok || isHtmlLikeBody(otpContentType, otpBodyText)) {
+      if (isTransientSupabaseStatus(otpResponse.status) || isHtmlLikeBody(otpContentType, otpBodyText)) {
+        const isSsl526 =
+          otpResponse.status === 526 ||
+          otpBodyText.toLowerCase().includes("invalid ssl certificate");
+        return {
+          httpStatus: 503,
+          body: {
+            ok: false,
+            error: isSsl526 ? "supabase_ssl_526" : "supabase_gateway_error",
+            upstreamStatus: otpResponse.status,
+            message: isSsl526
+              ? "Authentication gateway is waking from hibernation or hit a transient SSL error (526). Please retry shortly."
+              : "Authentication service is temporarily unavailable. Please retry shortly."
+          }
+        };
+      }
       const status = otpResponse.status === 429 ? 429 : 400;
       let detail = "Could not send sign-in email.";
       try {
-        const errJson = await otpResponse.json();
+        const errJson = otpBodyText ? JSON.parse(otpBodyText) : null;
         detail = String(errJson?.msg || errJson?.error_description || errJson?.message || detail);
       } catch {
         // Ignore non-JSON upstream body
@@ -492,6 +636,7 @@ export function createAuthHandoffService({
   }
 
   return {
+    warmupSupabaseAuth,
     startEmailHandoff,
     completeEmailHandoff,
     pollEmailHandoff,
@@ -503,6 +648,14 @@ export function createAuthHandoffService({
 const defaultAuthHandoffService = createAuthHandoffService();
 
 export function mountPublicAuthHandoffRoutes(app, service = defaultAuthHandoffService) {
+  app.get("/api/auth/warmup", async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const result = await service.warmupSupabaseAuth({
+      ip: clientIpKey(request)
+    });
+    response.status(result.httpStatus).json(result.body);
+  });
+
   app.post("/api/auth/handoff/start", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     const result = await service.startEmailHandoff({
