@@ -1271,7 +1271,7 @@ class _InvestmentSmartMoneyCinemaPageState
     final posCount = nullableNumber(
       filing['positionCount'] ?? filing['holdingsCount'],
     );
-    final validHistory = history
+    final validHistory = history.reversed
         .where((h) => text(h['accessionNumber']).isNotEmpty)
         .take(16)
         .toList();
