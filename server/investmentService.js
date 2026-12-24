@@ -3,7 +3,10 @@ import { tickerKey } from './investmentSource.js';
 import { reviewWatch, buildOpportunities } from './investmentOpportunities.js';
 import fs from 'node:fs';
 
-const legacyValueFlowProvenance = JSON.parse(fs.readFileSync(new URL('./config/legacy-value-flow-provenance.json', import.meta.url), 'utf8'));
+const legacyValueFlowProvenanceUrl = new URL('./config/legacy-value-flow-provenance.json', import.meta.url);
+const legacyValueFlowProvenance = fs.existsSync(legacyValueFlowProvenanceUrl)
+  ? JSON.parse(fs.readFileSync(legacyValueFlowProvenanceUrl, 'utf8'))
+  : {};
 import { buildFundamentals, FUNDAMENTALS_VERSION } from './investmentFundamentals.js';
 import { worksheetState, saveWorksheet } from './investmentDrafts.js';
 import { buildResearchWorkbench, foldResearchRecords } from './researchWorkbench.js';
