@@ -28196,6 +28196,9 @@ class ApiClient {
       ('/api/investment/13f-insights', '/api/public/13f-insights'),
       ('/api/investment/13f-sectors', '/api/public/13f-sectors'),
       ('/api/investment/guru-holdings', '/api/public/guru-holdings'),
+      ('/api/investment/guru-study', '/api/public/guru-study'),
+      ('/api/investment/gurus', '/api/public/gurus'),
+      ('/api/investment/opportunities', '/api/public/opportunities'),
       ('/api/investment/companies', '/api/public/companies'),
       ('/api/investment/tips-catalog', '/api/public/tips-catalog'),
     ];

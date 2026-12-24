@@ -56,7 +56,6 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   late String _copycatInitialSubTab;
   Map<String, dynamic> _crisisSelection = const {};
   Map<String, dynamic> _ctaSelection = const {};
-  Map<String, dynamic> _copycatSelection = const {};
   late final String _asOf = DateTime.now().toIso8601String().substring(0, 10);
 
   bool get _isAdmin =>
@@ -93,13 +92,13 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
 
     var nextTab = 'radar';
     var nextEngine = 'crisis';
-    var nextCopycat = 'copycat';
+    var nextCopycat = 'gurus';
 
     if (view == 'fire' || view == 'lifecycle') {
       nextTab = 'fire';
-    } else if (view == 'copycat' || view == '13f' || view == 'gurus' || view == 'guru') {
+    } else if (view == 'copycat' || view == '13f' || view == 'gurus' || view == 'guru' || view == 'insights') {
       nextTab = 'copycat';
-      nextCopycat = view == '13f' ? '13f' : 'copycat';
+      nextCopycat = (view == '13f' || view == 'insights' || q['sub'] == '13f') ? '13f' : 'gurus';
     } else if (view == 'portfolio' ||
         view == 'book' ||
         view == 'holdings' ||
@@ -112,7 +111,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         discoverTab == 'gurus' ||
         discoverTab == 'managers') {
       nextTab = 'copycat';
-      nextCopycat = discoverTab == 'gurus' ? '13f' : 'copycat';
+      nextCopycat = discoverTab == 'gurus' ? '13f' : 'gurus';
     } else if (discoverTab == 'cta_radar') {
       nextTab = 'radar';
       nextEngine = 'cta';
@@ -197,10 +196,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         ),
         _NavTabSpec(
           id: 'copycat',
-          icon: Icons.auto_awesome_outlined,
+          icon: Icons.groups_2_outlined,
           label: context.tr('大师 13F', 'Gurus 13F'),
-          desktopTitle: context.tr('大师作业 & 13F', 'Gurus & 13F'),
-          desktopSubtitle: context.tr('80/20 作业 · 机构共识', '80/20 · Consensus'),
+          desktopTitle: context.tr('大师持仓 & 13F', 'Gurus & 13F'),
+          desktopSubtitle: context.tr('大师头像 · 季度持仓 · 13F 主动', 'Portraits · Quarterly · 13F'),
         ),
         _NavTabSpec(
           id: 'portfolio',
@@ -748,13 +747,13 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         palette: palette,
         asOf: _asOf,
         isAuthenticated: widget.isAuthenticated,
+        onLanguage: widget.onLanguage,
         initialSubTab: _copycatInitialSubTab,
         onOpenTickerSnapshot: (sym) => showCinemaTickerSnapshotDrawer(
           context,
           api: widget.api,
           initialSymbol: sym,
         ),
-        onExploreGuru: (_) {},
         onOpenPortfolioOrLogin: () {
           if (widget.isAuthenticated) {
             _selectTab('portfolio');
@@ -762,16 +761,6 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             widget.onRequestLogin();
           }
         },
-        insightsBuilder: (ctx) => _Public13fConsensusBoard(
-          api: widget.api,
-          onSelectTicker: (sym) => showCinemaTickerSnapshotDrawer(
-            ctx,
-            api: widget.api,
-            initialSymbol: sym,
-          ),
-        ),
-        copycatSelection: _copycatSelection,
-        onCopycatSelection: (sel) => _copycatSelection = sel,
       );
     } else if (_tab == 'portfolio') {
       body = InvestmentPortfolioCinemaPage(
@@ -852,210 +841,6 @@ class _NavTabSpec {
   final String label;
   final String desktopTitle;
   final String desktopSubtitle;
-}
-
-/// Lightweight Cinema KV 13F Institutional Consensus Board (powered by `/api/public/13f-insights`).
-class _Public13fConsensusBoard extends StatefulWidget {
-  const _Public13fConsensusBoard({
-    required this.api,
-    required this.onSelectTicker,
-  });
-
-  final ApiClient api;
-  final ValueChanged<String> onSelectTicker;
-
-  @override
-  State<_Public13fConsensusBoard> createState() =>
-      _Public13fConsensusBoardState();
-}
-
-class _Public13fConsensusBoardState extends State<_Public13fConsensusBoard> {
-  Map<String, dynamic>? _data;
-  bool _loading = true;
-  String _actionFilter = 'all'; // 'all' | 'net_buy' | 'net_sell'
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    try {
-      final res = await widget.api.getJson(
-        '/api/public/13f-insights?limit=30${_actionFilter == 'all' ? '' : '&action=$_actionFilter'}',
-      );
-      if (!mounted) return;
-      setState(() {
-        _data = res;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return CinemaGlassCard(
-        child: SizedBox(
-          height: 200,
-          child: Center(
-            child: Text(
-              context.tr('正在载入 8,288 家 13F 机构流向共识…', 'Loading 13F institutional consensus…'),
-              style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
-            ),
-          ),
-        ),
-      );
-    }
-    final rows = asList(_data?['rows'] ?? _data?['items'] ?? _data?['tickers'])
-        .map(asMap)
-        .toList();
-    if (rows.isEmpty) {
-      return CinemaGlassCard(
-        child: Text(
-          context.tr(
-            '当前未拉取到 13F 列表快照，可使用上方「搜个股快照」按代码查询。',
-            '13F consensus snapshot unavailable right now — use Quick Ticker Lookup above.',
-          ),
-          style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
-        ),
-      );
-    }
-
-    return CinemaGlassCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                context.tr('全美 13F 机构持仓与净增减共识榜（点击代码看快照）', 'US 13F Institutional Consensus Board (Tap ticker for snapshot)'),
-                style: const TextStyle(
-                  color: CinemaColors.text,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final f in [
-                    ('all', context.tr('全部共识', 'All')),
-                    ('net_buy', context.tr('机构净买入', 'Net Buying')),
-                    ('net_sell', context.tr('机构净卖出', 'Net Selling')),
-                  ])
-                    InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () {
-                        setState(() => _actionFilter = f.$1);
-                        _load();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: _actionFilter == f.$1
-                              ? CinemaColors.sky.withValues(alpha: 0.2)
-                              : Colors.white.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: _actionFilter == f.$1
-                                ? CinemaColors.sky.withValues(alpha: 0.55)
-                                : CinemaColors.border,
-                          ),
-                        ),
-                        child: Text(
-                          f.$2,
-                          style: TextStyle(
-                            color: _actionFilter == f.$1 ? CinemaColors.sky : CinemaColors.muted,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ...rows.take(25).map((r) {
-            final tk = text(r['ticker'], text(r['symbol']));
-            final name = text(r['name'], text(r['companyName']));
-            final holders = r['holderCount'] ?? r['holders'] ?? r['managerCount'] ?? 0;
-            final buyers = r['adds'] ?? r['buyers'] ?? r['netBuyers'] ?? r['newAndIncreased'] ?? 0;
-            final sellers = r['trims'] ?? r['sellers'] ?? r['netSellers'] ?? r['reducedAndExited'] ?? 0;
-            final netDelta = r['netFilers'] != null
-                ? number(r['netFilers'])
-                : number(buyers) - number(sellers);
-            return InkWell(
-              onTap: () => widget.onSelectTicker(tk),
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                decoration: BoxDecoration(
-                  color: CinemaColors.glassSubtle,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: CinemaColors.border),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 62,
-                      child: Text(
-                        tk,
-                        style: const TextStyle(
-                          color: CinemaColors.sky,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: CinemaColors.text, fontSize: 12),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '$holders ${context.tr('家', 'inst')}',
-                      style: const TextStyle(
-                        color: CinemaColors.muted,
-                        fontSize: 11.5,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      '${netDelta >= 0 ? '+' : ''}${netDelta.toStringAsFixed(0)} ${context.tr('净买', 'net')}',
-                      style: TextStyle(
-                        color: netDelta >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
 }
 
 /// Admin-Only Console:

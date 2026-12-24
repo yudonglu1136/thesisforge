@@ -339,7 +339,8 @@ class _CinemaTickerSnapshotDialogState
   }
 }
 
-/// Tab 3 · Copycat Playbook & 13F Institutional Flows Hub (100% Free, Zero-Login).
+/// Tab 3 · Authentic Guru Quarterly Holdings (with Portraits & Dossier) + Full 13F Institutional Insights (All vs Active).
+/// 100% Free, Zero-Login Open Terminal.
 class InvestmentCopycatHubPage extends StatefulWidget {
   const InvestmentCopycatHubPage({
     super.key,
@@ -347,26 +348,20 @@ class InvestmentCopycatHubPage extends StatefulWidget {
     required this.palette,
     required this.asOf,
     required this.isAuthenticated,
+    required this.onLanguage,
     required this.onOpenTickerSnapshot,
-    required this.onExploreGuru,
     required this.onOpenPortfolioOrLogin,
-    required this.insightsBuilder,
-    this.initialSubTab = 'copycat',
-    this.copycatSelection = const {},
-    this.onCopycatSelection,
+    this.initialSubTab = 'gurus',
   });
 
   final ApiClient api;
   final Palette palette;
   final String asOf;
   final bool isAuthenticated;
+  final ValueChanged<AppLanguage> onLanguage;
   final ValueChanged<String> onOpenTickerSnapshot;
-  final ValueChanged<String> onExploreGuru;
   final VoidCallback onOpenPortfolioOrLogin;
-  final Widget Function(BuildContext context) insightsBuilder;
-  final String initialSubTab; // 'copycat' | '13f'
-  final Map<String, dynamic> copycatSelection;
-  final ValueChanged<Map<String, dynamic>>? onCopycatSelection;
+  final String initialSubTab; // 'gurus' | '13f'
 
   @override
   State<InvestmentCopycatHubPage> createState() =>
@@ -374,7 +369,7 @@ class InvestmentCopycatHubPage extends StatefulWidget {
 }
 
 class _InvestmentCopycatHubPageState extends State<InvestmentCopycatHubPage> {
-  late String _subTab = widget.initialSubTab == '13f' ? '13f' : 'copycat';
+  late String _subTab = widget.initialSubTab == '13f' ? '13f' : 'gurus';
 
   @override
   void initState() {
@@ -386,7 +381,7 @@ class _InvestmentCopycatHubPageState extends State<InvestmentCopycatHubPage> {
   void didUpdateWidget(covariant InvestmentCopycatHubPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialSubTab != widget.initialSubTab) {
-      _subTab = widget.initialSubTab == '13f' ? '13f' : 'copycat';
+      _subTab = widget.initialSubTab == '13f' ? '13f' : 'gurus';
     }
   }
 
@@ -408,14 +403,14 @@ class _InvestmentCopycatHubPageState extends State<InvestmentCopycatHubPage> {
                 runSpacing: 8,
                 children: [
                   _subTabBtn(
-                    'copycat',
-                    Icons.auto_awesome_rounded,
-                    context.tr('大师作业 · 80% QQQ + 20% Ex-QQQ', 'Copycat Playbook · 80/20'),
+                    'gurus',
+                    Icons.groups_2_outlined,
+                    context.tr('大师持仓 · 头像与季度变动', 'Guru Holdings · Portraits & Quarters'),
                   ),
                   _subTabBtn(
                     '13f',
                     Icons.account_balance_outlined,
-                    context.tr('8,288 家 13F 机构共识', '8,288 13F Consensus'),
+                    context.tr('13F 机构洞察 · 主动/全机构', '13F Institutional · All & Active'),
                   ),
                 ],
               ),
@@ -439,18 +434,18 @@ class _InvestmentCopycatHubPageState extends State<InvestmentCopycatHubPage> {
           ),
         ),
         const SizedBox(height: 14),
-        if (_subTab == 'copycat')
-          GuruCopycatPlaybookPanel(
-            api: widget.api,
-            palette: widget.palette,
-            asOf: widget.asOf,
-            onCompany: widget.onOpenTickerSnapshot,
-            onExploreGuru: widget.onExploreGuru,
-            initialSelection: widget.copycatSelection,
-            onSelection: widget.onCopycatSelection,
-          )
-        else
-          widget.insightsBuilder(context),
+        InvestmentWorkspace(
+          api: widget.api,
+          palette: widget.palette,
+          initialPage: 'discover',
+          initialTicker: '',
+          initialAsOf: widget.asOf,
+          onLanguage: widget.onLanguage,
+          onLegacy: () {},
+          embeddedOnlyMode: _subTab == '13f' ? '13f_insights' : 'gurus',
+          onEmbeddedCompany: widget.onOpenTickerSnapshot,
+          onEmbeddedRequestLogin: widget.onOpenPortfolioOrLogin,
+        ),
         const SizedBox(height: 18),
         CinemaExecutionToolbox(
           isAuthenticated: widget.isAuthenticated,

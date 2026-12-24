@@ -25,9 +25,15 @@ class InvestmentWorkspace extends StatefulWidget {
     this.onToggleColorBlind,
     this.sessionExpired = false,
     this.adminContent,
+    this.embeddedOnlyMode,
+    this.onEmbeddedCompany,
+    this.onEmbeddedRequestLogin,
   });
   final ApiClient api;
   final Widget? adminContent;
+  final String? embeddedOnlyMode;
+  final ValueChanged<String>? onEmbeddedCompany;
+  final VoidCallback? onEmbeddedRequestLogin;
   final Palette palette;
   final String initialPage, initialTicker;
   final String? initialAsOf;
@@ -393,6 +399,24 @@ class _InvestmentWorkspaceState extends State<InvestmentWorkspace> {
     } else if (query['discoverTab'] == 'fundamentals') {
       replaceBrowserQuery({'discoverTab': 'copycat'}, replaceCurrent: true);
     }
+    if (widget.embeddedOnlyMode != null) {
+      page = 'discover';
+      discoveryTab = widget.embeddedOnlyMode == '13f_insights'
+          ? 'gurus'
+          : 'managers';
+      if (widget.embeddedOnlyMode == '13f_insights') {
+        unawaited(load13FInsights());
+      } else if (text(query['guru']).isNotEmpty) {
+        unawaited(
+          loadGuru(
+            query['guru']!,
+            filingId: query['filing'],
+            holdingTicker: query['holding'],
+          ),
+        );
+      }
+      return;
+    }
     // Guru consensus owns a compact, cacheable bootstrap payload. Loading the
     // full home dashboard here previously added an unrelated database pass to
     // first paint. Screens that consume home state still request it normally.
@@ -452,6 +476,20 @@ class _InvestmentWorkspaceState extends State<InvestmentWorkspace> {
   @override
   void didUpdateWidget(covariant InvestmentWorkspace oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.embeddedOnlyMode != null) {
+      if (widget.embeddedOnlyMode != oldWidget.embeddedOnlyMode) {
+        discoveryTab = widget.embeddedOnlyMode == '13f_insights'
+            ? 'gurus'
+            : 'managers';
+        selectedGuru = null;
+        if (widget.embeddedOnlyMode == '13f_insights' &&
+            institutional13f == null &&
+            !insightLoading) {
+          unawaited(load13FInsights());
+        }
+      }
+      return;
+    }
     if (widget.initialPage == 'admin' && page != 'admin') {
       page = 'admin';
     } else if (oldWidget.initialPage == 'admin' &&
@@ -521,6 +559,13 @@ class _InvestmentWorkspaceState extends State<InvestmentWorkspace> {
   }
 
   void navigate(String value) {
+    if (widget.embeddedOnlyMode != null) {
+      setState(() {
+        page = 'discover';
+        error = null;
+      });
+      return;
+    }
     setState(() {
       page = value;
       error = null;
@@ -600,6 +645,11 @@ class _InvestmentWorkspaceState extends State<InvestmentWorkspace> {
     Map<String, dynamic>? evidence,
     String? initialSection,
   }) async {
+    if (widget.onEmbeddedCompany != null) {
+      final clean = symbol.trim().toUpperCase();
+      if (clean.isNotEmpty) widget.onEmbeddedCompany!(clean);
+      return;
+    }
     if (!await allowLeaveDraft() || !mounted) return;
     final serial = ++requestSerial;
     calculationSerial++;
@@ -1320,7 +1370,52 @@ class _InvestmentWorkspaceState extends State<InvestmentWorkspace> {
   };
 
   @override
-  Widget build(BuildContext context) => graphiteBuild(context);
+  Widget build(BuildContext context) {
+    if (widget.embeddedOnlyMode == '13f_insights') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (insightLoading && institutional13f == null)
+            const LinearProgressIndicator(minHeight: 2),
+          ...institutional13fInsightsPage(),
+        ],
+      );
+    }
+    if (widget.embeddedOnlyMode == 'gurus') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (guruLoading) const LinearProgressIndicator(minHeight: 2),
+          if (selectedGuru != null)
+            ...guruDetailPage()
+          else
+            GuruDiscoveryDesk(
+              api: widget.api,
+              palette: p,
+              asOf: asOf,
+              gurus: asList(discoveryData?['gurus']),
+              initialSelection: guruStudySelection,
+              onSelection: (v) => guruStudySelection = v,
+              onExplore: (id, filing) =>
+                  unawaited(loadGuru(id, filingId: filing)),
+              onFollow: (guru) async {
+                if (widget.api.accessToken.isEmpty) {
+                  widget.onEmbeddedRequestLogin?.call();
+                  return;
+                }
+                await followGuru(guru);
+              },
+              onCompany: (symbol) {
+                if (widget.onEmbeddedCompany != null) {
+                  widget.onEmbeddedCompany!(symbol);
+                }
+              },
+            ),
+        ],
+      );
+    }
+    return graphiteBuild(context);
+  }
 
   void updateUI(VoidCallback change) => setState(change);
 

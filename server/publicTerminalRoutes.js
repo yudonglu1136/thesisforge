@@ -16,7 +16,11 @@ import {
   institutional13fInsights,
   institutional13fSectorDetail
 } from "./institutional13fInsights.js";
-import { buildGuruHoldingsMatrix } from "./investmentOpportunities.js";
+import {
+  buildGuruHoldingsMatrix,
+  opportunityCompanySummary
+} from "./investmentOpportunities.js";
+import { guruStudy } from "./investmentGuruStudy.js";
 import { researchCompanies } from "./investmentCompanies.js";
 import { loadGuruDashboard } from "./secClient.js";
 import { getTipsCatalogSnapshot } from "./tipsCatalog.js";
@@ -427,25 +431,75 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
         response.status(503).json({ ok: false, error: "guru_holdings_unavailable" });
         return;
       }
+      const asOf = safeAsOf(request.query.asOf);
       const matrix = await buildGuruHoldingsMatrix(
         svc.source,
-        safeAsOf(request.query.asOf),
+        asOf,
         request.query.quarter ?? null
       );
+      const catalog =
+        typeof svc.source.guruCatalog === "function"
+          ? svc.source.guruCatalog().map((g) => ({ ...g, followed: false }))
+          : gurus.map((g) => ({
+              id: g.id,
+              name: g.name,
+              chineseName: g.chineseName ?? null,
+              entityName: g.entityName ?? g.firm ?? "",
+              avatar: `/guru-avatars/${g.id}.png`,
+              style: g.style,
+              type: g.type,
+              followed: false
+            }));
       setPublicEdgeCache(response);
       response.json({
         ...matrix,
-        gurus: gurus.map((g) => ({
-          id: g.id,
-          name: g.name,
-          firm: g.firm,
-          style: g.style,
-          type: g.type
-        }))
+        gurus: catalog
       });
     } catch {
       response.setHeader("Cache-Control", "no-store");
       response.status(503).json({ ok: false, error: "guru_holdings_unavailable" });
+    }
+  });
+
+  app.get("/api/public/guru-study", async (request, response) => {
+    try {
+      const svc = getInvestmentService();
+      if (!svc?.source) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(503).json({ ok: false, error: "guru_study_unavailable" });
+        return;
+      }
+      const payload = guruStudy(
+        svc.source,
+        safeAsOf(request.query.asOf),
+        request.query.period ?? "common"
+      );
+      setPublicEdgeCache(response);
+      response.json(payload);
+    } catch {
+      response.setHeader("Cache-Control", "no-store");
+      response.status(503).json({ ok: false, error: "guru_study_unavailable" });
+    }
+  });
+
+  app.get("/api/public/opportunities/:ticker", async (request, response) => {
+    try {
+      const svc = getInvestmentService();
+      if (!svc?.source) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(503).json({ ok: false, error: "opportunity_unavailable" });
+        return;
+      }
+      const payload = opportunityCompanySummary(
+        svc.source,
+        request.params.ticker,
+        safeAsOf(request.query.asOf)
+      );
+      setPublicEdgeCache(response);
+      response.json(payload);
+    } catch {
+      response.setHeader("Cache-Control", "no-store");
+      response.status(404).json({ ok: false, error: "opportunity_not_found" });
     }
   });
 
