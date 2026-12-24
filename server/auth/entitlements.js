@@ -1,0 +1,412 @@
+import crypto from "node:crypto";
+import {
+  listAdminPortfolioUsers,
+  readUserPreferenceRecord,
+  readUserPreferenceRecordByHash,
+  writeUserPreferenceRecord,
+  writeUserPreferenceRecordByHash
+} from "../userPortfolioStore.js";
+
+export const FOUNDING_MEMBER_SEAT_CAP = 500;
+
+export const VALID_PLAN_TIERS = new Set([
+  "free",
+  "founding_member",
+  "pro",
+  "team"
+]);
+
+export const VALID_PLAN_STATUSES = new Set([
+  "active",
+  "trialing",
+  "past_due",
+  "canceled"
+]);
+
+export const FEATURE_ENTITLEMENT_MATRIX = Object.freeze({
+  "radar.public_dashboard": {
+    tier: "free_forever",
+    description: "Tab 1 Crisis Observatory, CTA Flow Radar, DBMF x KMLM, and US Macro Quality"
+  },
+  "fire.public_simulator": {
+    tier: "free_forever",
+    description: "Tab 2 45-year FIRE survival heatmap and V5 Lifecycle deposit calculator"
+  },
+  "copycat.public_13f": {
+    tier: "free_forever",
+    description: "Tab 3 Copycat Playbook, 13F Insights, and lightweight ticker snapshot"
+  },
+  "portfolio.single_account_manual": {
+    tier: "free_forever",
+    description: "Tab 4 single-account manual deposits, NAV curve, and annual targets"
+  },
+  "alerts.realtime_push": {
+    tier: "pro_ready",
+    requiredTiers: ["founding_member", "pro", "team"],
+    description: "Real-time crisis / CTA / V5 inflection alerts via Email, Telegram, or Webhook"
+  },
+  "portfolio.multi_account_limit": {
+    tier: "pro_ready",
+    requiredTiers: ["founding_member", "pro", "team"],
+    description: "Multi-broker IBKR Flex auto-sync, consolidated off-broker debt sheet, and V5 deposit orders"
+  },
+  "portfolio.annual_audit_export": {
+    tier: "pro_ready",
+    requiredTiers: ["founding_member", "pro", "team"],
+    description: "Annual portfolio/tax audit PDF/CSV export and 51-quarter 13F replay export"
+  },
+  "fire.multi_scenario_cloud_save": {
+    tier: "pro_ready",
+    requiredTiers: ["founding_member", "pro", "team"],
+    description: "Multi-scenario cloud-saved household retirement comparisons"
+  }
+});
+
+export function getBillingEnforcementMode() {
+  const raw = String(process.env.BILLING_ENFORCEMENT_MODE || "free_open")
+    .trim()
+    .toLowerCase();
+  if (raw === "soft_limit" || raw === "enforced") return raw;
+  return "free_open";
+}
+
+function normalizeEntitlementRecord(raw = {}, updatedAt = "") {
+  const tier = VALID_PLAN_TIERS.has(raw?.planTier) ? raw.planTier : "free";
+  const status = VALID_PLAN_STATUSES.has(raw?.planStatus) ? raw.planStatus : "active";
+  const foundingSeatNumber = Number.isInteger(raw?.foundingSeatNumber) && raw.foundingSeatNumber > 0
+    ? raw.foundingSeatNumber
+    : null;
+  return {
+    planTier: tier,
+    planStatus: status,
+    planExpiresAt: raw?.planExpiresAt ? String(raw.planExpiresAt) : null,
+    billingProvider: ["stripe", "lemonsqueezy"].includes(raw?.billingProvider)
+      ? raw.billingProvider
+      : "none",
+    externalCustomerId: raw?.externalCustomerId ? String(raw.externalCustomerId) : null,
+    earlyAdopterSince: raw?.earlyAdopterSince ? String(raw.earlyAdopterSince) : null,
+    foundingSeatNumber,
+    grantReason: raw?.grantReason ? String(raw.grantReason) : null,
+    updatedAt: String(raw?.updatedAt || updatedAt || "")
+  };
+}
+
+export function getUserEntitlements(user) {
+  if (!user?.id && !user?.adminPortfolioHash) {
+    return normalizeEntitlementRecord({});
+  }
+  const rec = readUserPreferenceRecord(user, "entitlements");
+  return normalizeEntitlementRecord(rec?.value || {}, rec?.updatedAt || "");
+}
+
+export function countFoundingMembers() {
+  try {
+    const users = listAdminPortfolioUsers();
+    let count = 0;
+    for (const item of users) {
+      const rec = readUserPreferenceRecordByHash(item.userHash, "entitlements");
+      if (rec?.value?.planTier === "founding_member") {
+        count += 1;
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+export function maybeGrantFoundingMember(user, reason = "portfolio_builder") {
+  if (!user?.id && !user?.adminPortfolioHash) return null;
+  const current = getUserEntitlements(user);
+  if (current.planTier !== "free") {
+    return current;
+  }
+  const claimed = countFoundingMembers();
+  if (claimed >= FOUNDING_MEMBER_SEAT_CAP) {
+    return current;
+  }
+  const now = new Date().toISOString();
+  const next = {
+    ...current,
+    planTier: "founding_member",
+    planStatus: "active",
+    earlyAdopterSince: current.earlyAdopterSince || now,
+    foundingSeatNumber: claimed + 1,
+    grantReason: reason,
+    updatedAt: now
+  };
+  writeUserPreferenceRecord(user, "entitlements", next);
+  return normalizeEntitlementRecord(next, now);
+}
+
+export function setUserEntitlementsByHash(userHash, patch = {}) {
+  const existingRec = readUserPreferenceRecordByHash(userHash, "entitlements");
+  const current = normalizeEntitlementRecord(existingRec?.value || {}, existingRec?.updatedAt || "");
+  const nextTier = patch.planTier !== undefined ? String(patch.planTier).trim() : current.planTier;
+  if (!VALID_PLAN_TIERS.has(nextTier)) {
+    throw new Error(`Unsupported planTier '${nextTier}'.`);
+  }
+  const nextStatus = patch.planStatus !== undefined
+    ? String(patch.planStatus).trim()
+    : current.planStatus;
+  if (!VALID_PLAN_STATUSES.has(nextStatus)) {
+    throw new Error(`Unsupported planStatus '${nextStatus}'.`);
+  }
+  const now = new Date().toISOString();
+  let foundingSeatNumber = current.foundingSeatNumber;
+  if (nextTier === "founding_member" && !foundingSeatNumber) {
+    foundingSeatNumber = countFoundingMembers() + 1;
+  }
+  const next = {
+    ...current,
+    planTier: nextTier,
+    planStatus: nextStatus,
+    planExpiresAt: patch.planExpiresAt !== undefined
+      ? (patch.planExpiresAt ? String(patch.planExpiresAt) : null)
+      : current.planExpiresAt,
+    billingProvider: patch.billingProvider !== undefined
+      ? (["stripe", "lemonsqueezy"].includes(patch.billingProvider) ? patch.billingProvider : "none")
+      : current.billingProvider,
+    externalCustomerId: patch.externalCustomerId !== undefined
+      ? (patch.externalCustomerId ? String(patch.externalCustomerId) : null)
+      : current.externalCustomerId,
+    earlyAdopterSince: current.earlyAdopterSince || (nextTier === "founding_member" ? now : null),
+    foundingSeatNumber,
+    grantReason: patch.grantReason !== undefined ? String(patch.grantReason || "") : current.grantReason,
+    updatedAt: now
+  };
+  writeUserPreferenceRecordByHash(userHash, "entitlements", next);
+  return normalizeEntitlementRecord(next, now);
+}
+
+export function evaluateFeatureAccess(entitlements, featureKey, mode = getBillingEnforcementMode()) {
+  const spec = FEATURE_ENTITLEMENT_MATRIX[featureKey];
+  if (!spec || spec.tier === "free_forever") {
+    return {
+      allowed: true,
+      enforced: false,
+      mode,
+      featureKey,
+      requiredTier: "free",
+      currentTier: entitlements?.planTier || "free",
+      reason: "free_forever"
+    };
+  }
+  const required = spec.requiredTiers || ["founding_member", "pro", "team"];
+  const currentTier = entitlements?.planTier || "free";
+  const status = entitlements?.planStatus || "active";
+  const expired = Boolean(
+    entitlements?.planExpiresAt &&
+    Date.parse(entitlements.planExpiresAt) < Date.now()
+  );
+  const hasTier = required.includes(currentTier) && (status === "active" || status === "trialing") && !expired;
+
+  if (mode === "free_open") {
+    return {
+      allowed: true,
+      enforced: false,
+      mode,
+      featureKey,
+      requiredTier: "pro",
+      currentTier,
+      reason: hasTier ? "entitled" : "free_open_override"
+    };
+  }
+  if (mode === "soft_limit") {
+    return {
+      allowed: true,
+      enforced: false,
+      softPrompt: !hasTier,
+      mode,
+      featureKey,
+      requiredTier: "pro",
+      currentTier,
+      reason: hasTier ? "entitled" : "soft_limit_preview"
+    };
+  }
+  return {
+    allowed: hasTier,
+    enforced: true,
+    mode,
+    featureKey,
+    requiredTier: "pro",
+    currentTier,
+    reason: hasTier ? "entitled" : "upgrade_required"
+  };
+}
+
+export function requireEntitlement(featureKey) {
+  return (request, response, next) => {
+    const entitlements = getUserEntitlements(request.user);
+    const verdict = evaluateFeatureAccess(entitlements, featureKey);
+    request.entitlementVerdict = verdict;
+    if (!verdict.allowed) {
+      response.setHeader("Cache-Control", "no-store");
+      response.status(402).json({
+        ok: false,
+        error: "entitlement_required",
+        featureKey,
+        requiredTier: verdict.requiredTier,
+        currentTier: verdict.currentTier,
+        message: "This feature requires Founding Member or Pro access."
+      });
+      return;
+    }
+    next();
+  };
+}
+
+function timingSafeHexMatch(left, right) {
+  const a = Buffer.from(String(left || ""), "utf8");
+  const b = Buffer.from(String(right || ""), "utf8");
+  if (!a.length || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function verifyBillingWebhookSignature(request, rawBodyText) {
+  const stripeSecret = String(process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+  const lemonSecret = String(process.env.LEMONSQUEEZY_WEBHOOK_SECRET || "").trim();
+  if (!stripeSecret && !lemonSecret) {
+    return { configured: false, valid: false, provider: null };
+  }
+  const lemonSig = String(request.headers?.["x-signature"] || "").trim();
+  if (lemonSecret && lemonSig) {
+    const digest = crypto
+      .createHmac("sha256", lemonSecret)
+      .update(rawBodyText)
+      .digest("hex");
+    return {
+      configured: true,
+      valid: timingSafeHexMatch(digest, lemonSig),
+      provider: "lemonsqueezy"
+    };
+  }
+  const stripeSig = String(request.headers?.["stripe-signature"] || "").trim();
+  if (stripeSecret && stripeSig) {
+    const parts = Object.fromEntries(
+      stripeSig.split(",").map((kv) => kv.split("=").map((s) => s.trim()))
+    );
+    if (!parts.t || !parts.v1) {
+      return { configured: true, valid: false, provider: "stripe" };
+    }
+    const signedPayload = `${parts.t}.${rawBodyText}`;
+    const digest = crypto
+      .createHmac("sha256", stripeSecret)
+      .update(signedPayload)
+      .digest("hex");
+    return {
+      configured: true,
+      valid: timingSafeHexMatch(digest, parts.v1),
+      provider: "stripe"
+    };
+  }
+  return { configured: true, valid: false, provider: null };
+}
+
+export function mountBillingWebhookRoute(app) {
+  app.post("/api/billing/webhook", (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const rawBody = typeof request.body === "string"
+      ? request.body
+      : JSON.stringify(request.body || {});
+    const verification = verifyBillingWebhookSignature(request, rawBody);
+    if (!verification.configured) {
+      response.status(501).json({
+        ok: false,
+        error: "billing_provider_not_configured",
+        mode: getBillingEnforcementMode(),
+        message: "Billing webhook provider secrets are not configured while operating in free-open mode."
+      });
+      return;
+    }
+    if (!verification.valid) {
+      response.status(400).json({
+        ok: false,
+        error: "invalid_webhook_signature",
+        message: "Webhook signature verification failed."
+      });
+      return;
+    }
+    response.status(200).json({
+      ok: true,
+      received: true,
+      provider: verification.provider
+    });
+  });
+}
+
+export function mountUserEntitlementRoutes(app) {
+  app.get("/api/user/me", (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    const entitlements = getUserEntitlements(request.user);
+    const mode = getBillingEnforcementMode();
+    const claimed = countFoundingMembers();
+    const features = {};
+    for (const key of Object.keys(FEATURE_ENTITLEMENT_MATRIX)) {
+      features[key] = evaluateFeatureAccess(entitlements, key, mode);
+    }
+    response.json({
+      ok: true,
+      user: {
+        id: request.user?.id || null,
+        email: request.user?.email || null,
+        name: request.user?.name || null,
+        provider: request.user?.provider || null
+      },
+      entitlements,
+      billingEnforcementMode: mode,
+      foundingMemberCap: FOUNDING_MEMBER_SEAT_CAP,
+      foundingSeatsClaimed: claimed,
+      foundingSeatsRemaining: Math.max(0, FOUNDING_MEMBER_SEAT_CAP - claimed),
+      features
+    });
+  });
+}
+
+export function mountAdminEntitlementRoutes(app) {
+  app.get("/api/admin/entitlements", (_request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    const users = listAdminPortfolioUsers();
+    const tierCounts = { free: 0, founding_member: 0, pro: 0, team: 0 };
+    const rows = users.map((item) => {
+      const rec = readUserPreferenceRecordByHash(item.userHash, "entitlements");
+      const ent = normalizeEntitlementRecord(rec?.value || {}, rec?.updatedAt || "");
+      tierCounts[ent.planTier] = (tierCounts[ent.planTier] || 0) + 1;
+      return {
+        userHash: item.userHash,
+        email: item.email,
+        name: item.name,
+        lastSeenAt: item.lastSeenAt,
+        entitlements: ent
+      };
+    });
+    response.json({
+      ok: true,
+      billingEnforcementMode: getBillingEnforcementMode(),
+      foundingMemberCap: FOUNDING_MEMBER_SEAT_CAP,
+      tierCounts,
+      totalUsers: rows.length,
+      users: rows
+    });
+  });
+
+  app.post("/api/admin/entitlements", (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    try {
+      const userHash = String(request.body?.userHash || "").trim().toLowerCase();
+      if (!/^[a-f0-9]{40}$/.test(userHash)) {
+        response.status(400).json({ ok: false, error: "invalid_user_hash" });
+        return;
+      }
+      const updated = setUserEntitlementsByHash(userHash, {
+        planTier: request.body?.planTier,
+        planStatus: request.body?.planStatus,
+        planExpiresAt: request.body?.planExpiresAt,
+        grantReason: request.body?.grantReason || "admin_grant"
+      });
+      response.json({ ok: true, userHash, entitlements: updated });
+    } catch (error) {
+      response.status(400).json({ ok: false, error: "invalid_entitlement_update", message: error.message });
+    }
+  });
+}

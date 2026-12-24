@@ -354,8 +354,6 @@ export function enableInvestmentPreview(app) {
           try{opportunityValuations(source,d);}catch{}
         }
         try{guruStudy(source,today);}catch{}
-        try{loadInvestorStyleDashboard({asOf:today,summaryOnly:true});}catch{}
-        try{loadBreakoutPullbackDashboard({asOf:today,mode:'flagship'});}catch{}
         try{loadGuruCopycatPlaybookDashboard({asOf:today,source});}catch{}
         try{loadCtaFlowRadarDashboard({asOf:today});}catch{}
         try{loadCrisisObservatoryDashboard({asOf:today});}catch{}

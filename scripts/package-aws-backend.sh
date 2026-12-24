@@ -21,6 +21,21 @@ node scripts/check-production-source.mjs >&2
 rm -f "$zip_path"
 git archive --format=zip --output="$zip_path" HEAD
 
+# Strip >13 MB of retired dead snapshot configs from the AWS production bundle
+# (2026-Q4 Business Plan Section 7.1: Breakout, Investor Styles, QQQ-SCHD, Hedge, AI Insights).
+zip -qd "$zip_path" \
+  "server/config/hot-breakout-pullback-dashboard.json" \
+  "server/config/investor-style-sp500.json" \
+  "server/config/investor-style-dashboard.json" \
+  "server/config/investor-style-nasdaq100.json" \
+  "server/config/qqq-schd-rotation-dashboard.json" \
+  "server/config/rule-universe-qqq.json" \
+  "server/config/qqq-hedge-catalog.json" \
+  "server/config/investor-strategy-taxonomy.json" \
+  "server/config/ai-insights-universe.json" \
+  "server/config/legacy-value-flow-provenance.json" \
+  2>/dev/null || true
+
 if [ "${INCLUDE_FRONTEND_DIST:-0}" = "1" ]; then
   if [ -d dist ]; then
     zip -qr "$zip_path" dist

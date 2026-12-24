@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { afterEach, beforeEach } from "node:test";
+import express from "express";
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tf-relaunch-2026q4-"));
+const originalEnv = {
+  USER_PORTFOLIO_DATA_DIR: process.env.USER_PORTFOLIO_DATA_DIR,
+  PORTFOLIO_CREDENTIALS_KEY: process.env.PORTFOLIO_CREDENTIALS_KEY,
+  TELEMETRY_DB_PATH: process.env.TELEMETRY_DB_PATH,
+  BILLING_ENFORCEMENT_MODE: process.env.BILLING_ENFORCEMENT_MODE,
+  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
+  LEMONSQUEEZY_WEBHOOK_SECRET: process.env.LEMONSQUEEZY_WEBHOOK_SECRET
+};
+
+beforeEach(() => {
+  process.env.USER_PORTFOLIO_DATA_DIR = path.join(tmpRoot, "portfolios");
+  process.env.PORTFOLIO_CREDENTIALS_KEY = "a".repeat(64);
+  process.env.TELEMETRY_DB_PATH = path.join(tmpRoot, "retention-telemetry.sqlite");
+  delete process.env.BILLING_ENFORCEMENT_MODE;
+  delete process.env.STRIPE_WEBHOOK_SECRET;
+  delete process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
+});
+
+afterEach(async () => {
+  const { resetTelemetryDbForTests } = await import("./analytics/retentionTelemetry.js");
+  resetTelemetryDbForTests();
+  for (const [k, v] of Object.entries(originalEnv)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+test("Entitlements engine defaults to free_open, auto-grants founding_member, enforces Pro when enabled, and fails closed on billing webhook", async () => {
+  const {
+    evaluateFeatureAccess,
+    getBillingEnforcementMode,
+    getUserEntitlements,
+    maybeGrantFoundingMember,
+    mountBillingWebhookRoute
+  } = await import("./auth/entitlements.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-early-1", email: "early@example.com", name: "Early User" };
+  recordPortfolioUser(user);
+
+  assert.equal(getBillingEnforcementMode(), "free_open");
+  const initial = getUserEntitlements(user);
+  assert.equal(initial.planTier, "free");
+
+  // Under free_open, even Pro-ready features pass freely
+  const freeOpenCheck = evaluateFeatureAccess(initial, "alerts.realtime_push", "free_open");
+  assert.equal(freeOpenCheck.allowed, true);
+  assert.equal(freeOpenCheck.enforced, false);
+
+  // Under enforced, free tier is blocked on pro_ready features but allowed on free_forever
+  assert.equal(evaluateFeatureAccess(initial, "radar.public_dashboard", "enforced").allowed, true);
+  assert.equal(evaluateFeatureAccess(initial, "alerts.realtime_push", "enforced").allowed, false);
+
+  // Building a portfolio grants founding_member seat #1
+  const granted = maybeGrantFoundingMember(user, "wealth_goals_builder");
+  assert.equal(granted.planTier, "founding_member");
+  assert.equal(granted.foundingSeatNumber, 1);
+  assert.equal(evaluateFeatureAccess(granted, "alerts.realtime_push", "enforced").allowed, true);
+
+  // Billing webhook returns 501 when secrets are unconfigured
+  const app = express();
+  app.use(express.json());
+  mountBillingWebhookRoute(app);
+  const server = app.listen(0);
+  const { port } = server.address();
+  try {
+    const resp = await fetch(`http://127.0.0.1:${port}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ event: "subscription_created" })
+    });
+    assert.equal(resp.status, 501);
+    const body = await resp.json();
+    assert.equal(body.error, "billing_provider_not_configured");
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});
+
+test("Zero-PII retention telemetry computes DAU/WAU/MAU, D1/D7 retention, and PQL cleanly", async () => {
+  const { recordTelemetryEvent, summarizeRetention } = await import("./analytics/retentionTelemetry.js");
+
+  recordTelemetryEvent({ visitorId: "v1", event: "page_view", tab: "radar", day: "2026-12-01" });
+  recordTelemetryEvent({ visitorId: "v1", event: "fire_simulate", tab: "fire", day: "2026-12-02" });
+  recordTelemetryEvent({ visitorId: "v1", event: "goal_saved", tab: "portfolio", day: "2026-12-08" });
+  recordTelemetryEvent({ visitorId: "v2", event: "page_view", tab: "copycat", day: "2026-12-08" });
+
+  const summary = summarizeRetention({ asOfDay: "2026-12-08" });
+  assert.equal(summary.ok, true);
+  assert.equal(summary.dau, 2);
+  assert.equal(summary.wau, 2);
+  assert.equal(summary.mau, 2);
+  assert.equal(summary.retention.d1.pct, 100);
+  assert.equal(summary.retention.d7.pct, 100);
+  assert.equal(summary.pqlCount, 1);
+});
+
+test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work cleanly", async () => {
+  const { loadDbmfKmlmDaily } = await import("./dbmfKmlmDaily.js");
+  const { loadUsMarketQualityDashboard } = await import("./usMarketQuality.js");
+  const { evaluateV5LifecyclePlan, loadFireMatrixData } = await import("./fireLifecycleService.js");
+
+  const dbmf = await loadDbmfKmlmDaily({ allowLiveRefresh: false });
+  assert.equal(dbmf.ok, true);
+  assert.ok(dbmf.dbmf.latest.positions.length > 0);
+  assert.ok(dbmf.kmlm.latest.positions.length > 0);
+  assert.ok(dbmf.jointDiagnosis.postureCode);
+
+  const macro = loadUsMarketQualityDashboard();
+  assert.equal(macro.ok, true);
+  assert.ok(macro.scopes.nasdaq100.series.length > 80);
+  assert.ok(macro.scopes.sp500.returnAttribution["long_cycle"]);
+  assert.ok(macro.sectorContributions.length >= 10);
+  assert.equal(macro.top10MegaCaps.length, 10);
+
+  const fire = loadFireMatrixData();
+  assert.ok(fire.heatmap_5x4.m4_cons.length === 4);
+  assert.ok(fire.mc_45y_conservative.M4.survival_pct > 80);
+
+  // Phase 2 + Extreme Valuation triggers 3%/mo CTA Valve
+  const phase2 = evaluateV5LifecyclePlan({
+    age: 50,
+    targetRetireAge: 55,
+    equityUsd: 900_000,
+    ctaUsd: 100_000,
+    annualSavingsUsd: 20_000,
+    depositAmount: 10_000,
+    capeLive: 36.5,
+    qqqPrice: 520,
+    qqqSma200: 475,
+    dd3yPct: -1.5
+  });
+  assert.equal(phase2.gates.phase2Active, true);
+  assert.equal(phase2.gates.extremeValveActive, true);
+  assert.ok(phase2.gates.monthlyTrimMaxUsd > 0);
+  assert.ok(phase2.plan.allocations.ctaUsd > 0);
+
+  // Phase 3 S9 Slow-Bear 180D Harvest unlocks after 180 days at -25% DD
+  const phase3 = evaluateV5LifecyclePlan({
+    age: 42,
+    targetRetireAge: 55,
+    equityUsd: 400_000,
+    ctaUsd: 120_000,
+    annualSavingsUsd: 50_000,
+    depositAmount: 5_000,
+    dd3yPct: -25.0,
+    slowBearDays: 190,
+    harvestTranchesUsed: 0
+  });
+  assert.equal(phase3.gates.harvestReadyNow, true);
+  assert.equal(phase3.gates.phaseCode, "PHASE_3_HARVEST");
+  assert.equal(phase3.plan.allocations.equityUsd, 5_000);
+});
+
+test("Wealth goals & manual cashflow ledger persist inside user_preferences without breaking backup inventory", async () => {
+  const {
+    appendUserManualCashflow,
+    deleteUserManualCashflow,
+    readUserManualCashflows,
+    readUserWealthGoals,
+    writeUserWealthGoals
+  } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+  const { discoverUserDatabases } = await import("./userDataBackup.js");
+
+  const user = { id: "user-goals-1", email: "goals@example.com", name: "Goals User" };
+  recordPortfolioUser(user);
+
+  const saved = writeUserWealthGoals(user, {
+    annualNavTargetUsd: 600_000,
+    annualDepositTargetUsd: 100_000,
+    targetRetireAge: 52,
+    offBrokerDebtUsd: 40_000,
+    weeklyDigestEnabled: true,
+    quickStartInitialNavUsd: 350_000,
+    quickStartCumulativeDepositUsd: 260_000
+  });
+  assert.equal(saved.goals.annualNavTargetUsd, 600_000);
+  assert.equal(saved.goals.weeklyDigestEnabled, true);
+  assert.equal(saved.entitlements.planTier, "founding_member");
+
+  const reloaded = readUserWealthGoals(user);
+  assert.equal(reloaded.configured, true);
+  assert.equal(reloaded.offBrokerDebtUsd, 40_000);
+
+  const added = appendUserManualCashflow(user, {
+    date: "2026-12-20",
+    kind: "deposit",
+    amountUsd: 5_000,
+    navAfterUsd: 356_000,
+    note: "Monthly salary deposit"
+  });
+  assert.equal(added.deposits.length, 1);
+  assert.equal(readUserManualCashflows(user).deposits[0].amountUsd, 5_000);
+
+  const removed = deleteUserManualCashflow(user, added.item.id);
+  assert.equal(removed.deleted, true);
+  assert.equal(readUserManualCashflows(user).deposits.length, 0);
+
+  // Verify encrypted backup inventory accepts all databases without error!
+  const inventory = discoverUserDatabases({
+    portfolios: path.join(tmpRoot, "portfolios"),
+    registry: path.join(tmpRoot, "portfolios", "portfolio-admin.sqlite"),
+    login: path.join(tmpRoot, "portfolios", "login-activity.sqlite"),
+    research: path.join(tmpRoot, "research.sqlite"),
+    investment: null
+  });
+  assert.ok(inventory.length >= 2);
+});
+
+test("Public terminal routes expose Edge CDN Cache-Control and never require login", async () => {
+  const { mountPublicTerminalRoutes, PUBLIC_EDGE_CACHE_HEADER } = await import("./publicTerminalRoutes.js");
+  const app = express();
+  app.use(express.json());
+  mountPublicTerminalRoutes(app);
+  const server = app.listen(0);
+  const { port } = server.address();
+  try {
+    for (const ep of [
+      "/api/public/dbmf-kmlm-daily",
+      "/api/public/us-market-quality",
+      "/api/public/fire-matrix",
+      "/api/public/tips-catalog"
+    ]) {
+      const resp = await fetch(`http://127.0.0.1:${port}${ep}`);
+      assert.equal(resp.status, 200, ep);
+      const cc = resp.headers.get("cache-control") || "";
+      assert.ok(cc.includes("public"), `${ep} cache-control=${cc}`);
+      assert.ok(cc.includes("s-maxage="), `${ep} cache-control=${cc}`);
+    }
+    const verResp = await fetch(`http://127.0.0.1:${port}/api/public/verdict`);
+    assert.equal(verResp.status, 200);
+    assert.equal(verResp.headers.get("cache-control"), PUBLIC_EDGE_CACHE_HEADER);
+    const verJson = await verResp.json();
+    assert.equal(verJson.ok, true);
+    assert.ok(verJson.verdict.headlineZh.length > 10);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
+});

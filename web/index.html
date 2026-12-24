@@ -20,7 +20,19 @@
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="format-detection" content="telephone=no">
-  <meta name="description" content="ThesisForge: evidence-first public-equity research, valuation, 13F intelligence, and portfolio analysis.">
+  <meta name="description" content="ThesisForge: 100% free zero-login US equity risk radar, DBMF x KMLM daily CTA tracker, PIT US Macro Quality & Net Buyback gauge, 45Y FIRE simulator, and 13F Copycat Playbook.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ThesisForge">
+  <meta property="og:title" content="ThesisForge · 免费开放美股全天候风控与宏观质量终端">
+  <meta property="og:description" content="100% 免费免登录开放：危机观测 Plan D、CTA 资金流、DBMF × KMLM 每日持仓、美股 PIT 净回购温度计、45 年退休压测与大师作业 13F。">
+  <meta property="og:image" content="https://www.thesisforge.tech/og/og-home.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@thesisforger">
+  <meta name="twitter:title" content="ThesisForge · Open Risk & Research Terminal">
+  <meta name="twitter:description" content="100% Free Zero-Login Crisis Observatory, CTA Flow Radar, DBMF x KMLM Daily, PIT US Macro Quality, 45Y FIRE Simulator & 13F Copycat Playbook.">
+  <meta name="twitter:image" content="https://www.thesisforge.tech/og/og-home.png">
 
   <!-- iOS meta tags, icons & full-screen standalone startup splash screens -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -59,14 +71,28 @@
       position: fixed;
       inset: 0;
       z-index: 2147483647;
-      display: grid;
-      place-items: center;
-      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: max(20px, env(safe-area-inset-top, 0px)) 18px max(20px, env(safe-area-inset-bottom, 0px));
       box-sizing: border-box;
-      color: #e8f0f5;
-      background: #000000;
+      color: #edf1f5;
+      background:
+        radial-gradient(circle at 35% 12%, rgba(18, 32, 50, 0.92), #06090e 58%, #04070c 100%);
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
       transition: opacity 180ms ease;
+    }
+
+    #app-loading-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(to right, rgba(130, 175, 220, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(130, 175, 220, 0.06) 1px, transparent 1px);
+      background-size: 44px 44px;
     }
 
     #app-loading-shell[data-hidden="true"] {
@@ -74,41 +100,107 @@
       pointer-events: none;
     }
 
-    .app-loading-content {
+    .app-loading-stage {
+      position: relative;
+      width: 100%;
+      max-width: 720px;
+      padding: 22px 20px;
+      border-radius: 18px;
+      background: rgba(13, 20, 30, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
       display: flex;
       flex-direction: column;
+      gap: 16px;
+    }
+
+    .app-loading-header {
+      display: flex;
       align-items: center;
-      gap: 14px;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .app-loading-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
     }
 
     .app-loading-mark {
-      width: 42px;
-      height: 42px;
-      display: grid;
-      place-items: center;
+      width: 34px;
+      height: 34px;
       object-fit: contain;
-      background: #000000;
-      font-size: 22px;
-      font-weight: 800;
+      border-radius: 9px;
+      padding: 4px;
+      background: #06090e;
+      border: 1px solid rgba(255, 255, 255, 0.12);
     }
 
     .app-loading-title {
       font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .app-loading-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.01em;
+      color: #5ce0b5;
+      background: rgba(92, 224, 181, 0.12);
+      border: 1px solid rgba(92, 224, 181, 0.35);
+    }
+
+    .app-loading-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #5ce0b5;
+      box-shadow: 0 0 8px #5ce0b5;
+    }
+
+    .app-skeleton-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (min-width: 640px) {
+      .app-skeleton-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .app-skeleton-tile {
+      height: 58px;
+      border-radius: 11px;
+      background: linear-gradient(90deg, rgba(255,255,255,0.03) 25%, rgba(128,198,168,0.09) 50%, rgba(255,255,255,0.03) 75%);
+      background-size: 200% 100%;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      animation: app-shimmer 1.4s ease-in-out infinite;
     }
 
     .app-loading-status {
-      color: #8ea1af;
+      color: #94a5b6;
       font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
     }
 
     .app-loading-progress {
-      width: 124px;
+      width: 116px;
       height: 2px;
       overflow: hidden;
       border-radius: 999px;
       background: rgba(142, 161, 175, 0.18);
+      flex-shrink: 0;
     }
 
     .app-loading-progress::after {
@@ -117,8 +209,13 @@
       width: 44%;
       height: 100%;
       border-radius: inherit;
-      background: #f5f5f5;
+      background: #5ce0b5;
       animation: app-loading-slide 1.1s ease-in-out infinite;
+    }
+
+    @keyframes app-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
     }
 
     @keyframes app-loading-slide {
@@ -127,17 +224,34 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .app-loading-progress::after { animation: none; }
+      .app-loading-progress::after,
+      .app-skeleton-tile { animation: none; }
     }
   </style>
 </head>
 <body>
   <div id="app-loading-shell" role="status" aria-live="polite">
-    <div class="app-loading-content">
-      <img class="app-loading-mark" src="brand/thesisforge-black-mark-192.png?v=20261119" alt="">
-      <div class="app-loading-title">ThesisForge</div>
-      <div class="app-loading-status">Loading your research workspace…</div>
-      <div class="app-loading-progress" aria-hidden="true"></div>
+    <div class="app-loading-stage">
+      <div class="app-loading-header">
+        <div class="app-loading-brand">
+          <img class="app-loading-mark" src="brand/thesisforge-black-mark-192.png?v=20261119" alt="">
+          <div class="app-loading-title">ThesisForge</div>
+        </div>
+        <div class="app-loading-pill">
+          <span class="app-loading-dot"></span>
+          <span>OPEN RISK TERMINAL</span>
+        </div>
+      </div>
+      <div class="app-skeleton-grid" aria-hidden="true">
+        <div class="app-skeleton-tile"></div>
+        <div class="app-skeleton-tile"></div>
+        <div class="app-skeleton-tile"></div>
+        <div class="app-skeleton-tile"></div>
+      </div>
+      <div class="app-loading-status">
+        <span class="app-loading-status-text">Loading live Crisis Observatory, CTA Flow &amp; PIT Macro Quality…</span>
+        <div class="app-loading-progress" aria-hidden="true"></div>
+      </div>
     </div>
   </div>
   <script>
@@ -165,9 +279,9 @@
       }
       if (rawLang.startsWith('zh')) {
         if (document.documentElement) document.documentElement.lang = 'zh-CN';
-        document.title = 'ThesisForge · 投研工作台';
-        const statusEl = document.querySelector && document.querySelector('.app-loading-status');
-        if (statusEl) statusEl.textContent = '正在载入投研工作台…';
+        document.title = 'ThesisForge · 免费开放投研与风控终端';
+        const statusEl = document.querySelector && document.querySelector('.app-loading-status-text');
+        if (statusEl) statusEl.textContent = '正在载入危机观测、CTA 资金流与美股宏观质量终端…';
       }
       const authHandoffId = (currentUrl.searchParams.get('auth_handoff') || '').trim();
       if (authHandoffId) {

@@ -1,11 +1,30 @@
-// Product retirement is explicit: old clients must not reach the abandoned
-// snapshot service or accidentally receive the current application's HTML.
+// Product retirement is explicit: old clients must not reach abandoned
+// snapshot services or accidentally receive the current application's HTML.
 const retiredPrefixes = [
-  '/api/ontology', '/api/dbmf', '/api/strategies', '/api/decision', '/api/market'
+  '/api/ontology',
+  '/api/dbmf',
+  '/api/strategies',
+  '/api/decision',
+  '/api/market',
+  '/api/investment/breakout-pullback',
+  '/api/investment/qqq-schd-rotation',
+  '/api/investment/ai-insights',
+  '/api/investment/investor-styles',
+  '/api/investment/strategy-rules',
+  '/api/investment/strategy-lab',
+  '/api/investment/strategy-backtests',
+  '/api/investment/hedge',
+  '/api/investment/fundamentals',
+  '/api/investment/fundamental-observations'
 ];
 const retiredExactPaths = new Set([
-  '/api/overview', '/api/graph', '/api/methodology', '/api/timeline',
-  '/api/rankings', '/api/snapshot', '/api/investment/value-flow'
+  '/api/overview',
+  '/api/graph',
+  '/api/methodology',
+  '/api/timeline',
+  '/api/rankings',
+  '/api/snapshot',
+  '/api/investment/value-flow'
 ]);
 
 export function isRetiredApiPath(value) {

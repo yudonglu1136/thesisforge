@@ -91,6 +91,42 @@ bool writeAppLanguagePreference(String code) {
   return saved;
 }
 
+String? readAppCurrencyPreference() {
+  try {
+    final stored = web.window.localStorage.getItem('thesisforge.currency.v1');
+    if (stored != null && stored.trim().isNotEmpty) {
+      return stored.trim().toUpperCase();
+    }
+  } catch (_) {}
+  return null;
+}
+
+bool writeAppCurrencyPreference(String code) {
+  final normalized = code.trim().toUpperCase() == 'CNY' ? 'CNY' : 'USD';
+  try {
+    web.window.localStorage.setItem('thesisforge.currency.v1', normalized);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+String readOrCreateVisitorId() {
+  const storageKey = 'thesisforge.visitor.v1';
+  try {
+    final existing = web.window.localStorage.getItem(storageKey);
+    if (existing != null && existing.trim().length >= 12) {
+      return existing.trim();
+    }
+    final generated =
+        'v${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
+    web.window.localStorage.setItem(storageKey, generated);
+    return generated;
+  } catch (_) {
+    return 'v-ephemeral';
+  }
+}
+
 Map<String, String> readBrowserQuery() => Uri.base.queryParameters;
 
 String readBrowserPath() => Uri.base.path;

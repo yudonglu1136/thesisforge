@@ -26,6 +26,16 @@ bool writeAppLanguagePreference(String code) {
   return true;
 }
 
+String? _appCurrencyPreference;
+String? readAppCurrencyPreference() => _appCurrencyPreference;
+bool writeAppCurrencyPreference(String code) {
+  _appCurrencyPreference = code;
+  return true;
+}
+
+String _visitorId = 'test-visitor-stub';
+String readOrCreateVisitorId() => _visitorId;
+
 String readBrowserPath() => Uri.base.path;
 
 void replaceBrowserQuery(

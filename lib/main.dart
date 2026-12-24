@@ -67,6 +67,13 @@ part 'investment_cta_flow_radar.dart';
 part 'investment_crisis_observatory.dart';
 part 'investment_hedge.dart';
 part 'investment_strategy_hedge.dart';
+part 'cinema_kv_theme.dart';
+part 'investment_dbmf_macro_sections.dart';
+part 'investment_radar_home.dart';
+part 'investment_fire_lifecycle.dart';
+part 'investment_copycat_hub.dart';
+part 'investment_portfolio_cinema.dart';
+part 'investment_open_terminal.dart';
 
 const investmentWorkflowEnabled = bool.fromEnvironment(
   'INVESTMENT_WORKFLOW_ENABLED',
@@ -1275,9 +1282,13 @@ class _GuruTerminalAppState extends State<GuruTerminalApp>
   AppLanguage _language = parseAppLanguage(
     readBrowserQuery()['lang'] ?? readAppLanguagePreference(),
   );
+  AppCurrency _currency = parseAppCurrency(
+    readBrowserQuery()['currency'] ?? readAppCurrencyPreference(),
+  );
   Uri _routeUri = Uri.base;
   int _routeRevision = 0;
   Future<void> Function(AppLanguage language)? _accountLanguageSaver;
+  Future<void> Function(AppCurrency currency)? _accountCurrencySaver;
 
   @override
   void initState() {
@@ -1286,6 +1297,10 @@ class _GuruTerminalAppState extends State<GuruTerminalApp>
     final explicitLang = readBrowserQuery()['lang'];
     if (explicitLang != null && explicitLang.trim().isNotEmpty) {
       writeAppLanguagePreference(appLanguageCode(_language));
+    }
+    final explicitCur = readBrowserQuery()['currency'];
+    if (explicitCur != null && explicitCur.trim().isNotEmpty) {
+      writeAppCurrencyPreference(appCurrencyCode(_currency));
     }
   }
 
@@ -1335,51 +1350,68 @@ class _GuruTerminalAppState extends State<GuruTerminalApp>
     setState(() => _language = language);
   }
 
+  void _setCurrency(AppCurrency currency) {
+    final code = appCurrencyCode(currency);
+    writeAppCurrencyPreference(code);
+    final saver = _accountCurrencySaver;
+    if (saver != null) {
+      unawaited(saver(currency));
+    }
+    if (_currency == currency) return;
+    setState(() => _currency = currency);
+  }
+
   @override
   Widget build(BuildContext context) {
     final baseTheme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: Palette(false).background,
+      scaffoldBackgroundColor: CinemaColors.bgDeep,
       fontFamily: blackEditionPreview ? 'TFInter' : null,
       fontFamilyFallback: kCjkFontFallback,
       colorScheme: ColorScheme.fromSeed(
         brightness: Brightness.dark,
-        seedColor: Palette(false).accent,
-        surface: Palette(false).panel,
+        seedColor: CinemaColors.mintGlow,
+        surface: CinemaColors.glass,
       ),
     );
-    return LanguageScope(
-      language: _language,
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        locale: _language == AppLanguage.zh
-            ? const Locale('zh', 'CN')
-            : const Locale('en', 'US'),
-        supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        title: trFor(
-          _language,
-          'ThesisForge · 投研工作台',
-          'ThesisForge',
-        ),
-        theme: baseTheme.copyWith(
-          textTheme: baseTheme.textTheme.apply(
-            fontFamilyFallback: kCjkFontFallback,
+    return CurrencyScope(
+      currency: _currency,
+      child: LanguageScope(
+        language: _language,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          locale: _language == AppLanguage.zh
+              ? const Locale('zh', 'CN')
+              : const Locale('en', 'US'),
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          title: trFor(
+            _language,
+            'ThesisForge · 免费开放投研与风控终端',
+            'ThesisForge · Open Risk & Research Terminal',
           ),
-        ),
-        home: AuthGate(
-          key: const ValueKey(investmentWorkflowBuildMarker),
-          language: _language,
-          routeUri: _routeUri,
-          routeRevision: _routeRevision,
-          onLanguage: _setLanguage,
-          onAccountLanguage: _applyAccountLanguage,
-          onRegisterLanguageSaver: (saver) => _accountLanguageSaver = saver,
+          theme: baseTheme.copyWith(
+            textTheme: baseTheme.textTheme.apply(
+              fontFamilyFallback: kCjkFontFallback,
+            ),
+          ),
+          home: AuthGate(
+            key: const ValueKey(investmentWorkflowBuildMarker),
+            language: _language,
+            currency: _currency,
+            routeUri: _routeUri,
+            routeRevision: _routeRevision,
+            onLanguage: _setLanguage,
+            onCurrency: _setCurrency,
+            onAccountLanguage: _applyAccountLanguage,
+            onRegisterLanguageSaver: (saver) => _accountLanguageSaver = saver,
+            onRegisterCurrencySaver: (saver) => _accountCurrencySaver = saver,
+          ),
         ),
       ),
     );
@@ -1390,20 +1422,27 @@ class AuthGate extends StatefulWidget {
   const AuthGate({
     super.key,
     required this.language,
+    this.currency = AppCurrency.usd,
     required this.routeUri,
     this.routeRevision = 0,
     required this.onLanguage,
+    this.onCurrency,
     this.onAccountLanguage,
     this.onRegisterLanguageSaver,
+    this.onRegisterCurrencySaver,
   });
 
   final AppLanguage language;
+  final AppCurrency currency;
   final Uri routeUri;
   final int routeRevision;
   final ValueChanged<AppLanguage> onLanguage;
+  final ValueChanged<AppCurrency>? onCurrency;
   final ValueChanged<AppLanguage>? onAccountLanguage;
   final ValueChanged<Future<void> Function(AppLanguage language)?>?
-  onRegisterLanguageSaver;
+      onRegisterLanguageSaver;
+  final ValueChanged<Future<void> Function(AppCurrency currency)?>?
+      onRegisterCurrencySaver;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -2332,67 +2371,141 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     _authMessageEn = en;
   }
 
+  bool _loginModalOpen = false;
+  BuildContext? _loginModalContext;
+
+  void _dismissLoginModalIfOpen() {
+    if (_loginModalOpen && _loginModalContext != null) {
+      final ctx = _loginModalContext!;
+      _loginModalOpen = false;
+      _loginModalContext = null;
+      if (ctx.mounted) {
+        Navigator.of(ctx).maybePop();
+      }
+    }
+  }
+
+  Future<void> _openLoginModal(BuildContext hostContext) async {
+    if (_loginModalOpen) return;
+    _loginModalOpen = true;
+    await showDialog<void>(
+      context: hostContext,
+      barrierColor: Colors.black.withValues(alpha: 0.78),
+      builder: (dialogCtx) {
+        _loginModalContext = dialogCtx;
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+          child: Stack(
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480, maxHeight: 740),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: LoginScreen(
+                    authConfigured: _authConfigured && _supabaseReady,
+                    localBypassEnabled: _authDevBypass == 'true',
+                    authMessage: trFor(
+                      widget.language,
+                      _authMessageZh ??
+                          sanitizeAuthErrorMessage(
+                            _supabaseInitError,
+                            AppLanguage.zh,
+                          ),
+                      _authMessageEn ??
+                          sanitizeAuthErrorMessage(
+                            _supabaseInitError,
+                            AppLanguage.en,
+                          ),
+                    ),
+                    language: widget.language,
+                    onLanguage: widget.onLanguage,
+                    onGoogle: _signInWithGoogle,
+                    onSendOtp: _sendEmailOtp,
+                    onVerifyOtp: _verifyEmailOtp,
+                    onPasswordSignIn: _signInWithPassword,
+                    onLocal: () {
+                      _enterLocalWorkspace();
+                      _dismissLoginModalIfOpen();
+                    },
+                    onRetry: _retryBootstrap,
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 8,
+                right: 8,
+                child: IconButton(
+                  key: const ValueKey('login-modal-close'),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black.withValues(alpha: 0.5),
+                  ),
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    _loginModalOpen = false;
+    _loginModalContext = null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final token = _localWorkspace ? _localDevToken : _session?.accessToken;
     final authenticated = token != null && token.isNotEmpty;
-
-    Widget content;
-    if (_loading) {
-      content = const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
-    } else if (!authenticated) {
-      content = LoginScreen(
-        authConfigured: _authConfigured && _supabaseReady,
-        localBypassEnabled: _authDevBypass == 'true',
-        authMessage: trFor(
-          widget.language,
-          _authMessageZh ??
-              sanitizeAuthErrorMessage(_supabaseInitError, AppLanguage.zh),
-          _authMessageEn ??
-              sanitizeAuthErrorMessage(_supabaseInitError, AppLanguage.en),
-        ),
-        language: widget.language,
-        onLanguage: widget.onLanguage,
-        onGoogle: _signInWithGoogle,
-        onSendOtp: _sendEmailOtp,
-        onVerifyOtp: _verifyEmailOtp,
-        onPasswordSignIn: _signInWithPassword,
-        onLocal: _enterLocalWorkspace,
-        onRetry: _retryBootstrap,
-      );
-    } else {
-      final user = _localWorkspace
-          ? trFor(widget.language, '本地工作区', 'Local Workspace')
-          : (_session?.user.userMetadata?['full_name']?.toString() ??
-                _session?.user.email ??
-                trFor(widget.language, '研究用户', 'Research user'));
-      final userEmail = _localWorkspace
-          ? 'local-dev@guru-analysis.test'
-          : (_session?.user.email ?? '');
-      content = TerminalHome(
-        key: ValueKey(_localWorkspace ? 'local-workspace' : _session!.user.id),
-        accessToken: token,
-        userId: _localWorkspace ? '' : _session!.user.id,
-        userName: user,
-        userEmail: userEmail,
-        language: widget.language,
-        routeUri: widget.routeUri,
-        routeRevision: widget.routeRevision,
-        onLanguage: widget.onLanguage,
-        onLogout: _logout,
-        onSwitchAccount: _authConfigured ? _switchGoogleAccount : null,
-        onUpdatePassword: _authConfigured && !_localWorkspace
-            ? _updateAppPassword
-            : null,
-        onCreatePairCode: _authConfigured && !_localWorkspace
-            ? _createDevicePairCode
-            : null,
-      );
+    if (authenticated && _loginModalOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _dismissLoginModalIfOpen();
+      });
     }
 
-    return content;
+    final user = !authenticated
+        ? ''
+        : (_localWorkspace
+            ? trFor(widget.language, '本地工作区', 'Local Workspace')
+            : (_session?.user.userMetadata?['full_name']?.toString() ??
+                _session?.user.email ??
+                trFor(widget.language, '研究用户', 'Research user')));
+    final userEmail = !authenticated
+        ? ''
+        : (_localWorkspace
+            ? 'local-dev@guru-analysis.test'
+            : (_session?.user.email ?? ''));
+
+    final apiClient = ApiClient(
+      () => token ?? '',
+      sessionUserId: _localWorkspace ? '' : (_session?.user.id ?? ''),
+      onSessionExpired: authenticated ? _logout : null,
+    );
+
+    return OpenTerminalShell(
+      key: const ValueKey('thesisforge-open-terminal-shell'),
+      api: apiClient,
+      isAuthenticated: authenticated,
+      userEmail: userEmail,
+      userName: user,
+      language: widget.language,
+      currency: widget.currency,
+      routeUri: widget.routeUri,
+      routeRevision: widget.routeRevision,
+      onLanguage: widget.onLanguage,
+      onCurrency: widget.onCurrency ?? (_) {},
+      onRequestLogin: () => unawaited(_openLoginModal(context)),
+      onLogout: _logout,
+      onSwitchAccount: _authConfigured ? _switchGoogleAccount : null,
+      onUpdatePassword:
+          _authConfigured && authenticated && !_localWorkspace
+              ? _updateAppPassword
+              : null,
+      onCreatePairCode:
+          _authConfigured && authenticated && !_localWorkspace
+              ? _createDevicePairCode
+              : null,
+    );
   }
 }
 
@@ -28060,16 +28173,48 @@ class ApiClient {
   }
 
   Map<String, String> _headersFor(String token) => {
-    'authorization': 'Bearer $token',
+    if (token.isNotEmpty) 'authorization': 'Bearer $token',
     'content-type': 'application/json',
   };
+
+  Map<String, String> _getHeadersFor(String token) => {
+    if (token.isNotEmpty) 'authorization': 'Bearer $token',
+    'accept': 'application/json',
+  };
+
+  /// Transparently routes public read-only market endpoints onto `/api/public/*`
+  /// so BOTH unauthenticated guests and signed-in users hit Vercel Edge CDN (`s-maxage=300`).
+  String _resolvePublicReadPath(String rawPath) {
+    final normalized = rawPath.startsWith('/') ? rawPath : '/$rawPath';
+    const rewrites = <(String, String)>[
+      ('/api/investment/crisis-observatory', '/api/public/crisis-observatory'),
+      ('/api/discover/crisis-observatory', '/api/public/crisis-observatory'),
+      ('/api/investment/tail-surface', '/api/public/tail-surface'),
+      ('/api/discover/tail-surface', '/api/public/tail-surface'),
+      ('/api/investment/cta-flow-radar', '/api/public/cta-flow-radar'),
+      ('/api/investment/guru-copycat-playbook', '/api/public/guru-copycat-playbook'),
+      ('/api/investment/13f-insights', '/api/public/13f-insights'),
+      ('/api/investment/13f-sectors', '/api/public/13f-sectors'),
+      ('/api/investment/guru-holdings', '/api/public/guru-holdings'),
+      ('/api/investment/companies', '/api/public/companies'),
+      ('/api/investment/tips-catalog', '/api/public/tips-catalog'),
+    ];
+    for (final rule in rewrites) {
+      if (normalized == rule.$1 ||
+          normalized.startsWith('${rule.$1}?') ||
+          normalized.startsWith('${rule.$1}/')) {
+        return rule.$2 + normalized.substring(rule.$1.length);
+      }
+    }
+    return normalized;
+  }
 
   Future<http.Response> _sendWithAuthRetry(
     Future<http.Response> Function(String token) send, {
     bool retryTransient = false,
   }) async {
     var response = await _sendOnce(send, retryTransient: retryTransient);
-    if (response.statusCode == 401) {
+    if (response.statusCode == 401 && accessToken.isNotEmpty) {
       if (await _refreshSession()) {
         response = await _sendOnce(send, retryTransient: retryTransient);
       } else if (isSessionActive?.call() != false) {
@@ -28120,9 +28265,11 @@ class ApiClient {
   }
 
   Future<Map<String, dynamic>> getJson(String path) async {
-    final uri = apiUri(path);
+    final resolvedPath = _resolvePublicReadPath(path);
+    final uri = apiUri(resolvedPath);
+    final isPublic = resolvedPath.startsWith('/api/public/');
     final response = await _sendWithAuthRetry(
-      (token) => http.get(uri, headers: {'authorization': 'Bearer $token'}),
+      (token) => http.get(uri, headers: _getHeadersFor(isPublic ? '' : token)),
       retryTransient: true,
     );
     return _decodeObject(response);
@@ -28132,8 +28279,23 @@ class ApiClient {
     String path,
     Map<String, dynamic> body,
   ) async {
+    final isPublic = path.startsWith('/api/public/');
     final response = await _sendWithAuthRetry(
       (token) => http.post(
+        apiUri(path),
+        headers: _headersFor(isPublic ? '' : token),
+        body: jsonEncode(body),
+      ),
+    );
+    return _decodeObject(response);
+  }
+
+  Future<Map<String, dynamic>> putJson(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _sendWithAuthRetry(
+      (token) => http.put(
         apiUri(path),
         headers: _headersFor(token),
         body: jsonEncode(body),

@@ -1712,26 +1712,85 @@ function normalizeLanguagePref(value) {
   return null;
 }
 
+function normalizeCurrencyPref(value) {
+  const text = cleanString(value).toUpperCase();
+  if (text === "USD" || text === "$") return "USD";
+  if (text === "CNY" || text === "RMB" || text === "¥") return "CNY";
+  return null;
+}
+
+export function readUserPreferenceRecord(user, key) {
+  const cleanKey = cleanString(key);
+  if (!cleanKey) return null;
+  const id = userIdFromUser(user);
+  const adminHash = cleanPortfolioHash(user?.adminPortfolioHash);
+  if (!id && !adminHash) return null;
+  const dbPath = userDbPath(user);
+  if (!fs.existsSync(dbPath)) return null;
+  const db = openUserDb(user);
+  const row = db
+    .prepare("SELECT value_json, updated_at FROM user_preferences WHERE key = ?")
+    .get(cleanKey);
+  if (!row) return null;
+  return {
+    value: parsePayload(row.value_json) || {},
+    updatedAt: cleanString(row.updated_at)
+  };
+}
+
+export function writeUserPreferenceRecord(user, key, payload) {
+  const cleanKey = cleanString(key);
+  if (!cleanKey) throw new Error("Preference key is required.");
+  const id = userIdFromUser(user);
+  const adminHash = cleanPortfolioHash(user?.adminPortfolioHash);
+  if (!id && !adminHash) {
+    throw new Error("Authenticated user id is required.");
+  }
+  const now = new Date().toISOString();
+  const db = openUserDb(user);
+  db.prepare(`
+    INSERT INTO user_preferences (key, value_json, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value_json = excluded.value_json,
+      updated_at = excluded.updated_at
+  `).run(cleanKey, JSON.stringify(payload ?? {}), now);
+  return { value: payload ?? {}, updatedAt: now };
+}
+
+export function readUserPreferenceRecordByHash(userHashValue, key) {
+  const hash = cleanPortfolioHash(userHashValue);
+  if (!hash) return null;
+  return readUserPreferenceRecord({ adminPortfolioHash: hash }, key);
+}
+
+export function writeUserPreferenceRecordByHash(userHashValue, key, payload) {
+  const hash = cleanPortfolioHash(userHashValue);
+  if (!hash) throw new Error("Valid user hash is required.");
+  return writeUserPreferenceRecord({ adminPortfolioHash: hash }, key, payload);
+}
+
 export function readUserPreferences(user) {
   const id = userIdFromUser(user);
   const adminHash = cleanPortfolioHash(user?.adminPortfolioHash);
   if (!id && !adminHash) {
-    return { configured: false, language: null, colorBlind: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
   }
   const dbPath = userDbPath(user);
   if (!fs.existsSync(dbPath)) {
-    return { configured: false, language: null, colorBlind: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
   }
   const db = openUserDb(user);
   const row = db.prepare("SELECT value_json, updated_at FROM user_preferences WHERE key = ?").get("ui");
   if (!row) {
-    return { configured: false, language: null, colorBlind: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
   }
   const parsed = parsePayload(row.value_json) || {};
   return {
     configured: true,
     language: normalizeLanguagePref(parsed.language),
     colorBlind: typeof parsed.colorBlind === "boolean" ? parsed.colorBlind : null,
+    currency: normalizeCurrencyPref(parsed.currency),
     updatedAt: cleanString(row.updated_at)
   };
 }
@@ -1749,12 +1808,19 @@ export function writeUserPreferences(user, input = {}) {
   if (input.language !== undefined && !nextLanguage) {
     throw new Error("Unsupported language code. Expected 'zh' or 'en'.");
   }
+  const nextCurrency = input.currency !== undefined
+    ? normalizeCurrencyPref(input.currency)
+    : current.currency;
+  if (input.currency !== undefined && !nextCurrency) {
+    throw new Error("Unsupported currency code. Expected 'USD' or 'CNY'.");
+  }
   const nextColorBlind = typeof input.colorBlind === "boolean"
     ? input.colorBlind
     : current.colorBlind;
   const payload = {
     language: nextLanguage,
-    colorBlind: nextColorBlind
+    colorBlind: nextColorBlind,
+    currency: nextCurrency
   };
   const now = new Date().toISOString();
   const db = openUserDb(user);
@@ -1769,6 +1835,7 @@ export function writeUserPreferences(user, input = {}) {
     configured: true,
     language: nextLanguage,
     colorBlind: nextColorBlind,
+    currency: nextCurrency,
     updatedAt: now
   };
 }

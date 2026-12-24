@@ -3023,25 +3023,25 @@ void main() {
   });
 
   testWidgets(
-    'renders first-visit auth shell with login only and no public case CTA',
+    'renders first-visit zero-login open terminal shell with 4-tab navigation and no forced login wall',
     (WidgetTester tester) async {
-      await tester.pumpWidget(const GuruTerminalApp());
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
 
+      await tester.pumpWidget(const GuruTerminalApp());
       await tester.pump();
 
-      expect(find.text('RESEARCH TERMINAL'), findsOneWidget);
+      expect(find.byKey(const ValueKey('thesisforge-open-terminal-shell')), findsOneWidget);
       expect(find.text('ThesisForge'), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-rail-radar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-rail-fire')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-rail-copycat')), findsOneWidget);
+      expect(find.byKey(const ValueKey('nav-rail-portfolio')), findsOneWidget);
+      expect(find.byKey(const ValueKey('topbar-login-btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('currency-toggle-usd')), findsOneWidget);
+      expect(find.byKey(const ValueKey('currency-toggle-cny')), findsOneWidget);
       expect(find.textContaining('Guru Intelligence'), findsNothing);
-      expect(find.text('GURU INTELLIGENCE'), findsNothing);
-      expect(find.text('Continue with Google'), findsOneWidget);
-      expect(find.text('Chinese'), findsOneWidget);
-      expect(find.text('English'), findsOneWidget);
-      expect(find.textContaining('ISRG'), findsNothing);
-      expect(
-        find.byKey(const ValueKey('explore-public-isrg-case')),
-        findsNothing,
-      );
-      expect(find.text('研究终端'), findsNothing);
     },
   );
 

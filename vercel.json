@@ -53,8 +53,27 @@
     },
     {
       "src": "^/$",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(Twitterbot|facebookexternalhit|LinkedInBot|Slackbot|Discordbot|TelegramBot).*"
+        }
+      ],
+      "dest": "/api/og.js"
+    },
+    {
+      "src": "^/$",
       "headers": {
         "Cache-Control": "public, max-age=0, must-revalidate"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/og/[^/]+\\.png$",
+      "headers": {
+        "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+        "X-Content-Type-Options": "nosniff"
       },
       "continue": true
     },

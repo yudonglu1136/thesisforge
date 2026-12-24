@@ -25,6 +25,15 @@ import { registerAdminPortfolioUsersRoute } from "./adminPortfolioUsersRoute.js"
 import { requireAuth } from "./auth/requireAuth.js";
 import { ADMIN_OWNER_EMAIL, adminResponsePrivacy, requireAdmin } from "./auth/requireAdmin.js";
 import { startSupabaseKeepalive } from "./auth/supabaseKeepalive.js";
+import {
+  maybeGrantFoundingMember,
+  mountAdminEntitlementRoutes,
+  mountBillingWebhookRoute,
+  mountUserEntitlementRoutes
+} from "./auth/entitlements.js";
+import { mountAdminTelemetryRoutes } from "./analytics/retentionTelemetry.js";
+import { mountPublicTerminalRoutes } from "./publicTerminalRoutes.js";
+import { mountPortfolioGoalsRoutes } from "./portfolioGoalsRoutes.js";
 import { recordLoginActivity, registerLoginActivityRoutes } from "./loginActivityRoutes.js";
 import {
   mountProtectedAuthHandoffRoutes,
@@ -126,7 +135,7 @@ app.use(cors({
     }
     callback(new Error("Origin is not allowed"));
   },
-  methods: ["GET", "POST", "DELETE", "OPTIONS"],
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["authorization", "content-type", "if-none-match"]
 }));
 installJsonTransport(app);
@@ -481,10 +490,19 @@ app.use("/api/admin", adminResponsePrivacy);
 const {mountBrokerRoutes, mountFutuConnectorRoute} = await import('./readOnlyBrokers.js');
 mountFutuConnectorRoute(app);
 mountPublicAuthHandoffRoutes(app);
+mountBillingWebhookRoute(app);
+let activeInvestmentService = null;
+mountPublicTerminalRoutes(app, {
+  getInvestmentService: () => activeInvestmentService
+});
 app.use("/api", requireAuth);
 mountProtectedAuthHandoffRoutes(app);
+mountUserEntitlementRoutes(app);
+mountPortfolioGoalsRoutes(app);
 // Apply the owner gate to every current and future Admin route, before reads.
 app.use("/api/admin", requireAdmin);
+mountAdminEntitlementRoutes(app);
+mountAdminTelemetryRoutes(app);
 app.get('/api/admin/data-pipeline/status',(_request,response)=>response.json(dataReleaseStatus()??{status:'not_activated'}));
 app.use("/api", recordLoginActivity);
 
@@ -500,7 +518,7 @@ app.use("/api", (request, _response, next) => {
   recordPortfolioRequestUser(request);
   next();
 });
-enableInvestmentPreview(app);
+activeInvestmentService = enableInvestmentPreview(app);
 registerLoginActivityRoutes(app);
 
 
@@ -572,6 +590,7 @@ app.post("/api/portfolio/connection", async (request, response) => {
   try {
     recordPortfolioRequestUser(request);
     savePortfolioConnection(request.user, request.body || {});
+    maybeGrantFoundingMember(request.user, "ibkr_portfolio_builder");
     clearPortfolioCache(request.user);
     const payload = await loadPortfolioDashboard({ forceRefresh: true, user: request.user });
     response.json({
