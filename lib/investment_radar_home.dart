@@ -120,11 +120,12 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       CinemaStatusBeacon(label: badgeText, color: toneColor),
-                      const SizedBox(width: 8),
                       Text(
                         context.tr('今日 3 秒人话总判', '3-SECOND VERDICT'),
                         style: const TextStyle(

@@ -459,7 +459,7 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
         return;
       }
       const payload = await researchCompanies(svc.source, safeAsOf(request.query.asOf), {
-        search: request.query.search,
+        search: request.query.search ?? request.query.q,
         limit: Math.min(25, Number(request.query.limit || 12))
       });
       setPublicEdgeCache(response);
@@ -482,56 +482,84 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
       }
       const svc = getInvestmentService();
       const asOf = safeAsOf(request.query.asOf);
-      const [insightDetail, macro, copycat] = await Promise.all([
-        svc?.source
-          ? institutional13fInsightDetail(svc.source, symbol, asOf, null, "all").catch(() => null)
-          : Promise.resolve(null),
-        Promise.resolve(loadUsMarketQualityDashboard()),
-        loadGuruCopycatPlaybookDashboardLive({ asOf, source: svc?.source ?? null }).catch(() => null)
-      ]);
-      const megaCap = (macro?.top10MegaCaps || []).find((m) => m.ticker === symbol) || null;
-      const guruHolders = [];
-      for (const h of insightDetail?.holders || insightDetail?.managers || []) {
-        guruHolders.push({
-          name: h.managerName || h.name || h.investorName || "",
-          firm: h.firm || "",
-          weightPct: h.weightPct ?? h.portfolioWeightPct ?? null,
-          action: h.action || h.changeType || "",
-          valueUsd: h.valueUsd ?? h.value ?? null
-        });
+      let insightDetail = null;
+      if (svc?.source) {
+        try {
+          insightDetail = await Promise.resolve(
+            institutional13fInsightDetail(svc.source, symbol, asOf, null, "all")
+          );
+        } catch {
+          insightDetail = null;
+        }
       }
-      const companyMeta = insightDetail?.company || insightDetail?.summary || {};
+      const macro = loadUsMarketQualityDashboard();
+      const copycat = await loadGuruCopycatPlaybookDashboardLive({
+        asOf,
+        source: svc?.source ?? null
+      }).catch(() => null);
+
+      const megaCap = (macro?.top10MegaCaps || []).find((m) => m.ticker === symbol) || null;
+      const row = insightDetail?.row || {};
+      const details = insightDetail?.details || {};
+      const rawHolders = [
+        ...(Array.isArray(details.increased) ? details.increased.slice(0, 5) : []),
+        ...(Array.isArray(details.new) ? details.new.slice(0, 3) : []),
+        ...(Array.isArray(details.reduced) ? details.reduced.slice(0, 4) : [])
+      ];
+      const guruHolders = rawHolders.map((h) => ({
+        name: h.name || h.managerName || h.investorName || "",
+        firm: h.firm || h.investorId || "",
+        weightPct:
+          h.currentWeight != null
+            ? Number((Number(h.currentWeight) * 100).toFixed(2))
+            : h.weightPct ?? null,
+        action: h.action || h.changeType || "",
+        valueUsd: h.currentValueM != null ? Number(h.currentValueM) * 1e6 : h.valueUsd ?? null
+      }));
+      const copycatHoldings =
+        copycat?.activeSnapshot?.holdings ||
+        copycat?.latestBlotterSnapshot?.holdings ||
+        [];
       const inCopycat = Boolean(
-        (copycat?.latestHoldings || copycat?.currentPositions || []).some(
-          (p) => String(p.ticker || p.symbol || "").toUpperCase() === symbol
-        )
+        Array.isArray(copycatHoldings) &&
+          copycatHoldings.some(
+            (p) => String(p.ticker || p.symbol || "").toUpperCase() === symbol
+          )
       );
+      const marketCapB =
+        megaCap?.marketCapB ??
+        (row.marketCapM != null ? Number((Number(row.marketCapM) / 1000).toFixed(1)) : null);
 
       setPublicEdgeCache(response);
       response.json({
         ok: true,
         symbol,
         asOf,
-        name: companyMeta.name || megaCap?.name || symbol,
-        sector: companyMeta.sector || megaCap?.sector || "",
+        name: row.name || megaCap?.name || symbol,
+        sector: megaCap?.sector || "",
         inCopycatPlaybook: inCopycat,
         megaCapBuyback: megaCap,
         fundamentals: {
-          marketCapB: megaCap?.marketCapB ?? companyMeta.marketCapB ?? null,
-          roicPct: companyMeta.roicPct ?? null,
-          fcfMarginPct: companyMeta.fcfMarginPct ?? null,
-          grossMarginPct: companyMeta.grossMarginPct ?? null,
-          revenueGrowthPct: companyMeta.revenueGrowthPct ?? null,
-          pe: companyMeta.pe ?? null
+          marketCapB,
+          institutionalOwnershipPct:
+            row.institutionalOwnershipPct != null
+              ? Number(Number(row.institutionalOwnershipPct).toFixed(1))
+              : null,
+          capexToOcfPct: megaCap?.capexToOcfPct ?? null,
+          netBuybackYieldPct: megaCap?.netBuybackYieldPct ?? null
         },
         institutional13f: {
-          holderCount:
-            insightDetail?.holderCount ??
-            insightDetail?.summary?.holderCount ??
-            guruHolders.length,
-          netBuyers: insightDetail?.summary?.netBuyers ?? null,
-          netSellers: insightDetail?.summary?.netSellers ?? null,
-          consensusAction: insightDetail?.summary?.consensusAction ?? null,
+          reportDate: insightDetail?.reportDate || null,
+          holderCount: row.holders ?? guruHolders.length,
+          netBuyers: row.adds ?? null,
+          netSellers: row.trims ?? null,
+          netFilers: row.netFilers ?? null,
+          consensusAction:
+            row.netFilers != null
+              ? row.netFilers >= 0
+                ? "NET_BUY"
+                : "NET_SELL"
+              : null,
           topHolders: guruHolders.slice(0, 12)
         }
       });

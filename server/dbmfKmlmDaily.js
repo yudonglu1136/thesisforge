@@ -60,7 +60,7 @@ function buildJointCtaDiagnosis(dataset) {
   let actionEn =
     "DBMF remains net-long equities without systemic short flips; accumulate CTA steadily as ballast — no slow-bear harvest trigger yet.";
 
-  if (eqNetDbmf <= -0.10 && (dbmf60dPct ?? 0) >= 6.0 && (spy60dPct ?? 0) <= -8.0) {
+  if (eqNetDbmf <= -10.0 && (dbmf60dPct ?? 0) >= 6.0 && (spy60dPct ?? 0) <= -8.0) {
     postureCode = "SLOW_BEAR_HARVEST_WATCH";
     postureZh = "慢熊对冲兑现期 · 关注 S9 止盈换 QQQ 窗口";
     postureEn = "Slow-Bear Hedge Payoff · Watch S9 Equity Harvest";
@@ -85,12 +85,12 @@ function buildJointCtaDiagnosis(dataset) {
     actionZh,
     actionEn,
     metrics: {
-      dbmfEquityNetPct: Number((eqNetDbmf * 100).toFixed(1)),
-      dbmfRatesNetPct: Number((ratesNetDbmf * 100).toFixed(1)),
-      kmlmRatesNetPct: Number((ratesNetKmlm * 100).toFixed(1)),
-      kmlmCommoditiesNetPct: Number((cmdNetKmlm * 100).toFixed(1)),
-      dbmfFxNetPct: Number((fxNetDbmf * 100).toFixed(1)),
-      kmlmFxNetPct: Number((fxNetKmlm * 100).toFixed(1)),
+      dbmfEquityNetPct: Number(eqNetDbmf.toFixed(1)),
+      dbmfRatesNetPct: Number(ratesNetDbmf.toFixed(1)),
+      kmlmRatesNetPct: Number(ratesNetKmlm.toFixed(1)),
+      kmlmCommoditiesNetPct: Number(cmdNetKmlm.toFixed(1)),
+      dbmfFxNetPct: Number(fxNetDbmf.toFixed(1)),
+      kmlmFxNetPct: Number(fxNetKmlm.toFixed(1)),
       dbmf60dReturnPct: dbmf60dPct,
       spy60dReturnPct: spy60dPct,
       recentFlipCount: flips.length,

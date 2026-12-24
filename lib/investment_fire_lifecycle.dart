@@ -248,16 +248,18 @@ class _InvestmentFireLifecyclePageState
       );
     }
 
+    List<dynamic> rawList(dynamic v) => v is List ? v : const [];
+
     final hm = asMap(_fireData!['heatmap_5x4']);
-    final colsUsd = asList(hm['nw_usd_m'])
+    final colsUsd = rawList(hm['nw_usd_m'])
         .map((e) => number(e) * 1e6)
         .toList();
-    final rowsSpendUsd = asList(hm['spend_usd_k'])
+    final rowsSpendUsd = rawList(hm['spend_usd_k'])
         .map((e) => number(e) * 1e3)
         .toList();
 
-    List<List<double>> parseMatrix(String key) => asList(hm[key])
-        .map((row) => asList(row).map(number).toList())
+    List<List<double>> parseMatrix(String key) => rawList(hm[key])
+        .map((row) => rawList(row).map(number).toList())
         .toList();
 
     final schdMatrix = _taxMode == 'wht30'
@@ -400,26 +402,31 @@ class _InvestmentFireLifecyclePageState
                           _taxChip('ucits', context.tr('爱尔兰 UCITS', 'Irish UCITS')),
                         ],
                       ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Switch.adaptive(
-                            value: _guardrailsOn,
-                            activeThumbColor: CinemaColors.mintGlow,
-                            onChanged: (v) {
-                              setState(() => _guardrailsOn = v);
-                              fireTelemetryEvent('fire_simulate', tab: 'fire', detail: 'guardrail_$v');
-                            },
-                          ),
-                          Text(
-                            context.tr('启用 Guyton-Klinger 弹性护栏 (-20% 熊市减支)', 'Enable Guyton-Klinger Guardrails (-20% bear trim)'),
-                            style: const TextStyle(
-                              color: CinemaColors.text,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Switch.adaptive(
+                              value: _guardrailsOn,
+                              activeThumbColor: CinemaColors.mintGlow,
+                              onChanged: (v) {
+                                setState(() => _guardrailsOn = v);
+                                fireTelemetryEvent('fire_simulate', tab: 'fire', detail: 'guardrail_$v');
+                              },
                             ),
-                          ),
-                        ],
+                            Flexible(
+                              child: Text(
+                                context.tr('启用 Guyton-Klinger 弹性护栏 (-20% 熊市减支)', 'Enable Guyton-Klinger Guardrails (-20% bear trim)'),
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1249,11 +1256,19 @@ class _FireNightmarePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    List<double> extractTraj(dynamic modeNode) {
+      if (modeNode is List) return modeNode.map(number).toList();
+      final m = asMap(modeNode);
+      final raw = m['real_traj_m'];
+      if (raw is List) return raw.map(number).toList();
+      return const [];
+    }
+
     final modes = asMap(nightmare['modes']);
-    final m4 = asList(modes['M4']).map(number).toList();
-    final schd = asList(modes['SCHD']).map(number).toList();
-    final m0 = asList(modes['M0']).map(number).toList();
-    final m1 = asList(modes['M1']).map(number).toList();
+    final m4 = extractTraj(modes['M4']);
+    final schd = extractTraj(modes['SCHD']);
+    final m0 = extractTraj(modes['M0']);
+    final m1 = extractTraj(modes['M1']);
     if (m4.length < 2) return;
 
     const padL = 42.0;
@@ -1305,7 +1320,8 @@ class _FireNightmarePainter extends CustomPainter {
       _paintText(canvas, '● QQQ ${m0.last.toStringAsFixed(2)}M', const Offset(padL + 250, 2), CinemaColors.lilac, 10.5, bold: true);
     }
 
-    final dates = asList(nightmare['dates']);
+    final rawDates = nightmare['dates'];
+    final dates = rawDates is List ? rawDates : const [];
     if (dates.length >= 2) {
       _paintText(canvas, text(dates.first), Offset(padL, padT + h + 5), CinemaColors.faint, 9.5);
       _paintText(canvas, text(dates.last), Offset(padL + w - 46, padT + h + 5), CinemaColors.faint, 9.5);

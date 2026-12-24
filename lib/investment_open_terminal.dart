@@ -595,6 +595,35 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               palette: Palette(false),
             ),
           const SizedBox(width: 6),
+          if (!desktop && _isAdmin) ...[
+            InkWell(
+              key: const ValueKey('mobile-admin-btn'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _selectTab('admin'),
+              child: Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: _tab == 'admin'
+                      ? CinemaColors.amber.withValues(alpha: 0.22)
+                      : CinemaColors.glassSubtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: _tab == 'admin'
+                        ? CinemaColors.amber.withValues(alpha: 0.55)
+                        : CinemaColors.border,
+                  ),
+                ),
+                child: Icon(
+                  Icons.admin_panel_settings_outlined,
+                  size: 16,
+                  color: _tab == 'admin' ? CinemaColors.amber : CinemaColors.muted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
           if (!widget.isAuthenticated)
             FilledButton.tonal(
               key: const ValueKey('topbar-login-btn'),
@@ -765,7 +794,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         onCreatePairCode: widget.onCreatePairCode,
       );
     } else if (_tab == 'admin' && _isAdmin) {
-      body = _RetentionAdminBoard(api: widget.api);
+      body = _RetentionAdminBoard(api: widget.api, palette: palette);
     } else {
       body = InvestmentRadarHomePage(
         api: widget.api,
@@ -962,9 +991,11 @@ class _Public13fConsensusBoardState extends State<_Public13fConsensusBoard> {
             final tk = text(r['ticker'], text(r['symbol']));
             final name = text(r['name'], text(r['companyName']));
             final holders = r['holderCount'] ?? r['holders'] ?? r['managerCount'] ?? 0;
-            final buyers = r['buyers'] ?? r['netBuyers'] ?? r['newAndIncreased'] ?? 0;
-            final sellers = r['sellers'] ?? r['netSellers'] ?? r['reducedAndExited'] ?? 0;
-            final netDelta = number(buyers) - number(sellers);
+            final buyers = r['adds'] ?? r['buyers'] ?? r['netBuyers'] ?? r['newAndIncreased'] ?? 0;
+            final sellers = r['trims'] ?? r['sellers'] ?? r['netSellers'] ?? r['reducedAndExited'] ?? 0;
+            final netDelta = r['netFilers'] != null
+                ? number(r['netFilers'])
+                : number(buyers) - number(sellers);
             return InkWell(
               onTap: () => widget.onSelectTicker(tk),
               borderRadius: BorderRadius.circular(10),
@@ -1027,10 +1058,14 @@ class _Public13fConsensusBoardState extends State<_Public13fConsensusBoard> {
   }
 }
 
-/// Admin-Only Retention Telemetry & Entitlements Dashboard (`GET /api/admin/retention-summary` & `/api/admin/entitlements`).
+/// Admin-Only Console:
+/// 1) Zero-PII Retention Telemetry & Entitlements (`GET /api/admin/retention-summary` & `/api/admin/entitlements`)
+/// 2) Full Multi-User Read-Only Portfolio Inspector (`AdminPortfolioDashboard` via `/api/admin/portfolio-users` & `:hash`)
+/// 3) Login Activity Audit (`AdminLoginActivityPanel` via `/api/admin/login-activity`)
 class _RetentionAdminBoard extends StatefulWidget {
-  const _RetentionAdminBoard({required this.api});
+  const _RetentionAdminBoard({required this.api, required this.palette});
   final ApiClient api;
+  final Palette palette;
 
   @override
   State<_RetentionAdminBoard> createState() => _RetentionAdminBoardState();
@@ -1039,6 +1074,8 @@ class _RetentionAdminBoard extends StatefulWidget {
 class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
   Map<String, dynamic>? _retention;
   Map<String, dynamic>? _entitlements;
+  Map<String, dynamic>? _portfolioUsers;
+  String? _portfolioUsersError;
   bool _loading = true;
 
   @override
@@ -1049,14 +1086,25 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
 
   Future<void> _load() async {
     try {
+      String? usersErr;
       final res = await Future.wait([
-        widget.api.getJson('/api/admin/retention-summary').catchError((_) => <String, dynamic>{}),
-        widget.api.getJson('/api/admin/entitlements').catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/admin/retention-summary')
+            .catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/admin/entitlements')
+            .catchError((_) => <String, dynamic>{}),
+        widget.api.getJson('/api/admin/portfolio-users').catchError((Object err) {
+          usersErr = err.toString();
+          return <String, dynamic>{};
+        }),
       ]);
       if (!mounted) return;
       setState(() {
         _retention = res[0];
         _entitlements = res[1];
+        _portfolioUsers = res[2].isNotEmpty ? res[2] : null;
+        _portfolioUsersError = usersErr;
         _loading = false;
       });
     } catch (_) {
@@ -1065,10 +1113,29 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
     }
   }
 
+  Future<void> _refreshPortfolioUsers() async {
+    try {
+      final data = await widget.api.getJson('/api/admin/portfolio-users');
+      if (!mounted) return;
+      setState(() {
+        _portfolioUsers = data;
+        _portfolioUsersError = null;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() => _portfolioUsersError = err.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()));
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: CircularProgressIndicator(),
+        ),
+      );
     }
     final r = _retention ?? const {};
     final e = _entitlements ?? const {};
@@ -1076,38 +1143,119 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
     final readiness = asMap(r['monetizationReadiness']);
     final tierCounts = asMap(e['tierCounts']);
 
-    return CinemaGlassCard(
-      showViewfinderTicks: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CinemaGlassCard(
+          showViewfinderTicks: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                context.tr('创始人留存黏性与收费就绪看板 (Zero-PII)', 'Founder Retention & Monetization Readiness'),
-                style: const TextStyle(color: CinemaColors.text, fontSize: 15, fontWeight: FontWeight.w800),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    context.tr(
+                      '创始人留存黏性与收费就绪看板 (Zero-PII)',
+                      'Founder Retention & Monetization Readiness',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  CinemaStatusBeacon(
+                    label: 'Mode: ${text(e['billingEnforcementMode'], 'free_open')}',
+                    color: CinemaColors.mintGlow,
+                    compact: true,
+                  ),
+                ],
               ),
-              const Spacer(),
-              CinemaStatusBeacon(
-                label: 'Mode: ${text(e['billingEnforcementMode'], 'free_open')}',
-                color: CinemaColors.mintGlow,
-                compact: true,
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: 'DAU / WAU / MAU',
+                      value: '${r['dau'] ?? 0} / ${r['wau'] ?? 0} / ${r['mau'] ?? 0}',
+                      accent: CinemaColors.mintGlow,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: 'D1 / D7 / D30',
+                      value:
+                          '${asMap(ret['d1'])['pct'] ?? 0}% / ${asMap(ret['d7'])['pct'] ?? 0}% / ${asMap(ret['d30'])['pct'] ?? 0}%',
+                      accent: CinemaColors.sky,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: context.tr('PQL (高黏性付费前置)', 'PQL (High-Habit)'),
+                      value: '${r['pqlCount'] ?? 0} / ${readiness['targetPql'] ?? 200}',
+                      accent: CinemaColors.amber,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: context.tr('创世成员席位', 'Founding Members'),
+                      value:
+                          '${tierCounts['founding_member'] ?? 0} / ${e['foundingMemberCap'] ?? 500}',
+                      accent: CinemaColors.lilac,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              SizedBox(width: 170, child: CinemaKpiPill(label: 'DAU / WAU / MAU', value: '${r['dau'] ?? 0} / ${r['wau'] ?? 0} / ${r['mau'] ?? 0}', accent: CinemaColors.mintGlow)),
-              SizedBox(width: 170, child: CinemaKpiPill(label: 'D1 / D7 / D30', value: '${asMap(ret['d1'])['pct'] ?? 0}% / ${asMap(ret['d7'])['pct'] ?? 0}% / ${asMap(ret['d30'])['pct'] ?? 0}%', accent: CinemaColors.sky)),
-              SizedBox(width: 170, child: CinemaKpiPill(label: 'PQL (高黏性付费前置)', value: '${r['pqlCount'] ?? 0} / ${readiness['targetPql'] ?? 200}', accent: CinemaColors.amber)),
-              SizedBox(width: 170, child: CinemaKpiPill(label: 'Founding Members', value: '${tierCounts['founding_member'] ?? 0} / ${e['foundingMemberCap'] ?? 500}', accent: CinemaColors.lilac)),
-            ],
+        ),
+        const SizedBox(height: 16),
+        if (_portfolioUsers != null)
+          AdminPortfolioDashboard(
+            data: _portfolioUsers!,
+            api: widget.api,
+            palette: widget.palette,
+            onRefresh: _refreshPortfolioUsers,
+          )
+        else
+          CinemaGlassCard(
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: CinemaColors.amber),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _portfolioUsersError ??
+                        context.tr(
+                          '暂时无法拉取用户组合目录，请重试。',
+                          'Unable to load user portfolio directory right now.',
+                        ),
+                    style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _refreshPortfolioUsers,
+                  child: Text(context.tr('重试', 'Retry')),
+                ),
+              ],
+            ),
           ),
-        ],
-      ),
+        const SizedBox(height: 16),
+        AdminLoginActivityPanel(
+          api: widget.api,
+          palette: widget.palette,
+        ),
+      ],
     );
   }
 }

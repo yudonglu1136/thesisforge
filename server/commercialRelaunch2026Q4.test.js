@@ -114,6 +114,14 @@ test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work
   assert.ok(dbmf.dbmf.latest.positions.length > 0);
   assert.ok(dbmf.kmlm.latest.positions.length > 0);
   assert.ok(dbmf.jointDiagnosis.postureCode);
+  assert.ok(
+    Math.abs(dbmf.jointDiagnosis.metrics.dbmfEquityNetPct) < 150,
+    `dbmfEquityNetPct must not be double-scaled: ${dbmf.jointDiagnosis.metrics.dbmfEquityNetPct}`
+  );
+  assert.ok(
+    Math.abs(dbmf.jointDiagnosis.metrics.dbmfRatesNetPct) < 250,
+    `dbmfRatesNetPct must not be double-scaled: ${dbmf.jointDiagnosis.metrics.dbmfRatesNetPct}`
+  );
 
   const macro = loadUsMarketQualityDashboard();
   assert.equal(macro.ok, true);
@@ -243,6 +251,13 @@ test("Public terminal routes expose Edge CDN Cache-Control and never require log
     const verJson = await verResp.json();
     assert.equal(verJson.ok, true);
     assert.ok(verJson.verdict.headlineZh.length > 10);
+
+    const snapResp = await fetch(`http://127.0.0.1:${port}/api/public/ticker-snapshot/NVDA`);
+    assert.equal(snapResp.status, 200);
+    const snapJson = await snapResp.json();
+    assert.equal(snapJson.ok, true);
+    assert.equal(snapJson.symbol, "NVDA");
+    assert.ok(snapJson.megaCapBuyback && snapJson.fundamentals.marketCapB > 100);
   } finally {
     server.closeAllConnections?.();
     server.close();

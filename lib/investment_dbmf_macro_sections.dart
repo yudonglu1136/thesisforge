@@ -210,8 +210,8 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                           label: context.tr('DBMF 股指净敞口', 'DBMF Equity Net'),
                           value: '${dbmfEq >= 0 ? '+' : ''}${dbmfEq.toStringAsFixed(1)}%',
                           subtext: context.tr(
-                            '总杠杆 ${(number(dbmfLatest['grossExposure']) * 100).toStringAsFixed(0)}%',
-                            'Gross ${(number(dbmfLatest['grossExposure']) * 100).toStringAsFixed(0)}%',
+                            '总杠杆 ${number(dbmfLatest['grossExposure']).toStringAsFixed(0)}%',
+                            'Gross ${number(dbmfLatest['grossExposure']).toStringAsFixed(0)}%',
                           ),
                           accent: dbmfEq >= 0 ? CinemaColors.mint : CinemaColors.coral,
                         ),
@@ -292,7 +292,7 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                             : ft == 'NEW_POSITION'
                                 ? context.tr('新开仓', 'New')
                                 : context.tr('清仓', 'Closed');
-                    final curPct = (number(f['currentWeight']) * 100).toStringAsFixed(1);
+                    final curPct = number(f['currentWeight']).toStringAsFixed(1);
                     return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
@@ -351,8 +351,8 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                 ),
                 const SizedBox(height: 10),
                 ...crossMatrix.map((row) {
-                  final dbmfW = number(row['dbmfWeight']) * 100;
-                  final kmlmW = number(row['kmlmWeight']) * 100;
+                  final dbmfW = number(row['dbmfWeight']);
+                  final kmlmW = number(row['kmlmWeight']);
                   final status = text(row['status']);
                   final sc = status == 'CONSENSUS_LONG'
                       ? CinemaColors.mint
@@ -564,8 +564,8 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
     final sorted = List<Map<String, dynamic>>.from(rows)
       ..sort((a, b) => number(b['weight']).abs().compareTo(number(a['weight']).abs()));
     final maxAbs = sorted.isEmpty
-        ? 0.2
-        : math.max(0.15, number(sorted.first['weight']).abs());
+        ? 20.0
+        : math.max(15.0, number(sorted.first['weight']).abs());
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -581,7 +581,7 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
         const SizedBox(height: 8),
         ...sorted.take(12).map((p) {
           final w = number(p['weight']);
-          final pct = w * 100;
+          final pct = w;
           final barFrac = (w.abs() / maxAbs).clamp(0.04, 1.0);
           final color = w >= 0 ? longColor : CinemaColors.coral;
           return Padding(
@@ -761,8 +761,10 @@ class _UsMarketQualityGaugePanelState extends State<UsMarketQualityGaugePanel> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         context.tr(
@@ -776,7 +778,6 @@ class _UsMarketQualityGaugePanelState extends State<UsMarketQualityGaugePanel> {
                           letterSpacing: -0.2,
                         ),
                       ),
-                      const SizedBox(width: 8),
                       CinemaGlossaryTip(
                         term: 'PIT SF1 + DFII10',
                         explanationZh:

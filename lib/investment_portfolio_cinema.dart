@@ -352,16 +352,17 @@ class _InvestmentPortfolioCinemaPageState
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       CinemaStatusBeacon(
                         label: context.tr('脱敏模拟演示态 · 零个人隐私', 'ZERO-PII DEMO PREVIEW'),
                         color: CinemaColors.amber,
                         compact: true,
                       ),
-                      if (_foundingSeatsRemaining != null) ...[
-                        const SizedBox(width: 8),
+                      if (_foundingSeatsRemaining != null)
                         CinemaStatusBeacon(
                           label: context.tr(
                             'Founding Member 余 $_foundingSeatsRemaining/500 席',
@@ -370,7 +371,6 @@ class _InvestmentPortfolioCinemaPageState
                           color: CinemaColors.mintGlow,
                           compact: true,
                         ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 8),
