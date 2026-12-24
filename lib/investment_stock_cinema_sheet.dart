@@ -1039,6 +1039,69 @@ class _CinemaStockResearchDialogState
       builder: (_, c) {
         final cols = c.maxWidth < 520 ? 2 : (c.maxWidth < 820 ? 3 : 5);
         final w = (c.maxWidth - (cols - 1) * 8) / cols;
+        if (cols == 2 && pills.length == 5) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: pills
+                    .take(4)
+                    .map((p) => SizedBox(width: w, child: p))
+                    .toList(),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: CinemaColors.surface1,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: CinemaColors.lilac.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      context.tr('13F 持有机构', '13F Filers'),
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      holderCount != null ? formatCinemaInt(holderCount) : '—',
+                      style: const TextStyle(
+                        color: CinemaColors.lilac,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (instOwnPct != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        '· ${context.tr('机构持股', 'Held')} ${instOwnPct.toStringAsFixed(1)}%',
+                        style: const TextStyle(
+                          color: CinemaColors.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
         return Wrap(
           spacing: 8,
           runSpacing: 8,

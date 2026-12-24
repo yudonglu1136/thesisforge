@@ -1443,6 +1443,49 @@ class _InvestmentSmartMoneyCinemaPageState
                     ),
                   ),
                 ),
+                Tooltip(
+                  message: context.tr('复制大师档案直达链接', 'Copy guru dossier link'),
+                  child: InkWell(
+                    key: const ValueKey('dossier-share-link-btn'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () async {
+                      final url =
+                          'https://www.thesisforge.tech/?view=smart-money&guru=$_selectedGuruId';
+                      final toast = context.tr(
+                        '已复制 $gName 季报直达链接',
+                        'Copied $gName 13F dossier link',
+                      );
+                      await Clipboard.setData(ClipboardData(text: url));
+                      fireTelemetryEvent(
+                        'share_link_copied',
+                        tab: 'smart_money',
+                        detail: _selectedGuruId,
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(
+                          duration: const Duration(seconds: 2),
+                          content: Text(toast),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: CinemaColors.surface1,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: CinemaColors.border),
+                      ),
+                      child: const Icon(
+                        Icons.link_rounded,
+                        size: 16,
+                        color: CinemaColors.muted,
+                      ),
+                    ),
+                  ),
+                ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: CinemaColors.mintGlow,

@@ -50,9 +50,21 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
   );
   String _pulseScope = 'nasdaq100';
   bool _runningTool = false;
+  bool _playgroundAutoRan = false;
   int? _lastLatencyMs;
   String? _toolResponseJson;
   String? _toolError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_tab == 'playground') {
+      _playgroundAutoRan = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_runLiveTool());
+      });
+    }
+  }
 
   static const _toolDefs = <({String id, String zh, String en, String descZh, String descEn})>[
     (
@@ -245,25 +257,39 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
                   (
                     id: 'claude',
                     icon: Icons.auto_awesome_rounded,
-                    label: context.tr('Claude 接入', 'Claude'),
+                    label: compact
+                        ? context.tr('Claude', 'Claude')
+                        : context.tr('Claude 接入', 'Claude'),
                   ),
                   (
                     id: 'cursor',
                     icon: Icons.terminal_rounded,
-                    label: context.tr('Cursor / IDE', 'Cursor / CLI'),
+                    label: compact
+                        ? context.tr('Cursor', 'Cursor')
+                        : context.tr('Cursor / IDE', 'Cursor / CLI'),
                   ),
                   (
                     id: 'chatgpt',
                     icon: Icons.api_rounded,
-                    label: context.tr('ChatGPT GPT', 'ChatGPT API'),
+                    label: compact
+                        ? context.tr('GPT', 'GPT')
+                        : context.tr('ChatGPT GPT', 'ChatGPT API'),
                   ),
                   (
                     id: 'playground',
                     icon: Icons.play_circle_outline_rounded,
-                    label: context.tr('在线实测 8 工具', 'Live Playground'),
+                    label: compact
+                        ? context.tr('在线实测', 'Live Test')
+                        : context.tr('在线实测 8 工具', 'Live Playground'),
                   ),
                 ],
-                onSelected: (next) => setState(() => _tab = next),
+                onSelected: (next) {
+                  setState(() => _tab = next);
+                  if (next == 'playground' && !_playgroundAutoRan && !_runningTool) {
+                    _playgroundAutoRan = true;
+                    unawaited(_runLiveTool());
+                  }
+                },
               ),
             ),
             Expanded(

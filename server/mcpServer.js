@@ -249,8 +249,26 @@ export const MCP_TOOLS = [
   }
 ];
 
+const MCP_RESULT_CACHE_TTL_MS = 90_000;
+const mcpResultCache = new Map();
+
 export async function executeMcpTool(name, args = {}, { getInvestmentService = () => null } = {}) {
   const asOf = safeAsOf();
+  const cacheKey = `${asOf}|${name}|${JSON.stringify(args || {})}`;
+  const now = Date.now();
+  const cached = mcpResultCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const value = await executeMcpToolUncached(name, args, { getInvestmentService, asOf });
+  if (mcpResultCache.size > 300) {
+    mcpResultCache.delete(mcpResultCache.keys().next().value);
+  }
+  mcpResultCache.set(cacheKey, { value, expiresAt: now + MCP_RESULT_CACHE_TTL_MS });
+  return value;
+}
+
+async function executeMcpToolUncached(name, args = {}, { getInvestmentService = () => null, asOf }) {
   const svc = getInvestmentService();
 
   switch (name) {
