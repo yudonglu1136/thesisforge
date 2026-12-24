@@ -1,21 +1,18 @@
 part of 'main.dart';
 
-/// Lightweight `Cmd+K` Fact OS Ticker Financial Snapshot + 13F Institutional Backing Drawer.
-/// Replaces the retired heavy manual single-stock Research tab.
+/// Delegates `Cmd+K` and ticker clicks across the terminal to the native
+/// Obsidian Cinema KV Stock Research Sheet (Dynamic Financials + Dividends + 13F).
 Future<void> showCinemaTickerSnapshotDrawer(
   BuildContext context, {
   required ApiClient api,
   String initialSymbol = '',
-}) async {
-  fireTelemetryEvent('ticker_lookup', tab: 'copycat', detail: initialSymbol);
-  await showDialog<void>(
-    context: context,
-    builder: (dialogCtx) => _CinemaTickerSnapshotDialog(
-      api: api,
-      initialSymbol: initialSymbol,
-    ),
-  );
-}
+  ValueChanged<String>? onOpenGuru,
+}) => showCinemaStockResearchSheet(
+  context,
+  api: api,
+  initialSymbol: initialSymbol,
+  onOpenGuru: onOpenGuru,
+);
 
 class _CinemaTickerSnapshotDialog extends StatefulWidget {
   const _CinemaTickerSnapshotDialog({

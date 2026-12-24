@@ -258,6 +258,43 @@ test("Public terminal routes expose Edge CDN Cache-Control and never require log
     assert.equal(snapJson.ok, true);
     assert.equal(snapJson.symbol, "NVDA");
     assert.ok(snapJson.megaCapBuyback && snapJson.fundamentals.marketCapB > 100);
+
+    const sub1 = await fetch(`http://127.0.0.1:${port}/api/public/digest-subscribe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "investor@example.com",
+        locale: "zh",
+        source: "pulse_home_bar",
+        watchedTickers: ["NVDA"]
+      })
+    });
+    assert.equal(sub1.status, 201);
+    assert.equal((await sub1.json()).ok, true);
+
+    const sub2 = await fetch(`http://127.0.0.1:${port}/api/public/digest-subscribe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        email: "INVESTOR@example.com",
+        watchedTickers: ["MSFT"],
+        followedGurus: ["buffett"]
+      })
+    });
+    assert.ok(sub2.status === 200 || sub2.status === 201);
+    assert.equal((await sub2.json()).ok, true);
+
+    const badSub = await fetch(`http://127.0.0.1:${port}/api/public/digest-subscribe`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email" })
+    });
+    assert.equal(badSub.status, 400);
+
+    const { cleanInstitutionName } = await import("./publicTerminalRoutes.js");
+    assert.equal(cleanInstitutionName("VANGUARD GROUP INC /ADV"), "Vanguard");
+    assert.equal(cleanInstitutionName("UBS AM A DISTINCT BUSINESS UNIT OF UBS ASSET MANAGEMENT AMERICAS LLC"), "UBS AM");
+    assert.equal(cleanInstitutionName("BLACKROCK INC."), "Blackrock");
   } finally {
     server.closeAllConnections?.();
     server.close();

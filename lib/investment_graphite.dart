@@ -5,39 +5,31 @@ part of 'main.dart';
 class _GraphitePalette extends Palette {
   _GraphitePalette(super.colorBlind);
   @override
-  Color get background =>
-      blackEditionPreview ? Colors.black : const Color(0xFF0E171F);
+  Color get background => const Color(0xFF06090E);
   @override
-  Color get panel =>
-      blackEditionPreview ? const Color(0xFF080808) : const Color(0xFF111C25);
+  Color get panel => const Color(0xFF0D141E);
   @override
-  Color get card =>
-      blackEditionPreview ? const Color(0xFF121212) : const Color(0xFF17252E);
+  Color get card => const Color(0xFF131D2B);
   @override
-  Color get border =>
-      blackEditionPreview ? const Color(0xFF2A2A2A) : const Color(0xFF293A46);
+  Color get border => const Color(0x14FFFFFF);
   @override
   Color get accent => colorBlind
-      ? super.accent
-      : blackEditionPreview
-      ? const Color(0xFF52AEF5)
-      : const Color(0xFF48DAB3);
+      ? const Color(0xFF7DB8F0)
+      : const Color(0xFF5CE0B5);
   @override
-  Color get muted =>
-      blackEditionPreview ? const Color(0xFFABABAB) : const Color(0xFFB0BDCC);
+  Color get muted => const Color(0xFF9BA9B9);
   @override
-  Color get faint =>
-      blackEditionPreview ? const Color(0xFF858585) : super.faint;
+  Color get faint => const Color(0xFF748599);
   @override
-  Color get text => blackEditionPreview ? const Color(0xFFF5F5F5) : super.text;
+  Color get text => const Color(0xFFEDF2F7);
   @override
-  Color get positive => blackEditionPreview && !colorBlind
-      ? const Color(0xFF36CF88)
-      : super.positive;
+  Color get positive => colorBlind
+      ? const Color(0xFF7DB8F0)
+      : const Color(0xFF5CE0B5);
   @override
-  Color get negative => blackEditionPreview && !colorBlind
-      ? const Color(0xFFFF6963)
-      : super.negative;
+  Color get negative => colorBlind
+      ? const Color(0xFFF2BC60)
+      : const Color(0xFFEC7B8A);
 }
 
 extension _GraphiteWorkspace on _InvestmentWorkspaceState {

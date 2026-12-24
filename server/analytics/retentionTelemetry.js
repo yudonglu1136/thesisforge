@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveUserDataPaths } from "../userDataPaths.js";
+import { summarizeDigestSubscribers } from "../digestSubscriptions.js";
 
 const ALLOWED_EVENTS = new Set([
   "page_view",
@@ -10,9 +11,18 @@ const ALLOWED_EVENTS = new Set([
   "macro_view_toggle",
   "macro_scope_switch",
   "fire_simulate",
+  "fire_preset",
+  "planner_mode_switch",
   "lifecycle_calc",
   "copycat_view",
   "ticker_lookup",
+  "dynamic_financials_view",
+  "guru_follow",
+  "ticker_watch",
+  "toolbox_click",
+  "digest_subscribe",
+  "fire_to_portfolio_sync",
+  "plan_d_lab_open",
   "portfolio_demo_view",
   "portfolio_quickstart",
   "portfolio_deposit_add",
@@ -22,7 +32,18 @@ const ALLOWED_EVENTS = new Set([
   "login_success"
 ]);
 
-const ALLOWED_TABS = new Set(["radar", "fire", "copycat", "portfolio", "admin", "unknown"]);
+const ALLOWED_TABS = new Set([
+  "pulse",
+  "smart_money",
+  "plan",
+  "wealth",
+  "radar",
+  "fire",
+  "copycat",
+  "portfolio",
+  "admin",
+  "unknown"
+]);
 const RATE_WINDOW_MS = 60_000;
 const MAX_EVENTS_PER_MIN = 80;
 
@@ -284,8 +305,10 @@ export function summarizeRetention({ asOfDay = utcDay() } = {}) {
       goalSaved: eventMap.goal_saved?.actors || 0,
       depositAdded: eventMap.portfolio_deposit_add?.actors || 0,
       shareCardExport: eventMap.share_card_export?.actors || 0,
-      digestOptIn: eventMap.digest_opt_in?.actors || 0
+      digestOptIn: eventMap.digest_opt_in?.actors || 0,
+      digestSubscribe: eventMap.digest_subscribe?.actors || 0
     },
+    digestSubscribers: summarizeDigestSubscribers(),
     pqlCount,
     monetizationReadiness: {
       targetWau: 1000,

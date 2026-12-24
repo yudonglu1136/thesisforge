@@ -293,16 +293,32 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                                 ? context.tr('新开仓', 'New')
                                 : context.tr('清仓', 'Closed');
                     final curPct = number(f['currentWeight']).toStringAsFixed(1);
+                    final rawDate = text(f['date']);
+                    final shortDate = rawDate.length >= 10
+                        ? rawDate.substring(5, 10)
+                        : rawDate;
                     return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: c.withValues(alpha: 0.11),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(9),
                         border: Border.all(color: c.withValues(alpha: 0.35)),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (shortDate.isNotEmpty) ...[
+                            Text(
+                              shortDate,
+                              style: const TextStyle(
+                                color: CinemaColors.faint,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           Text(
                             '${text(f['fund'])} · ${context.tr(text(f['zhName']), text(f['enName']))}',
                             style: const TextStyle(
@@ -378,56 +394,43 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                     ),
                     child: Row(
                       children: [
-                        Expanded(
-                          flex: 3,
+                        SizedBox(
+                          width: wide ? 155 : 104,
                           child: Text(
                             context.tr(text(row['zhName']), text(row['enName'])),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: CinemaColors.text,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'DBMF ${dbmfW >= 0 ? '+' : ''}${dbmfW.toStringAsFixed(1)}%',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              color: dbmfW >= 0 ? CinemaColors.mint : CinemaColors.coral,
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          flex: 2,
-                          child: Text(
-                            'KMLM ${kmlmW >= 0 ? '+' : ''}${kmlmW.toStringAsFixed(1)}%',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              color: kmlmW >= 0 ? CinemaColors.sky : CinemaColors.coral,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
+                          child: Column(
+                            children: [
+                              _divergingFactorBar('DBMF', dbmfW, CinemaColors.mintGlow),
+                              const SizedBox(height: 4),
+                              _divergingFactorBar('KMLM', kmlmW, CinemaColors.sky),
+                            ],
                           ),
                         ),
                         const SizedBox(width: 10),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          width: 78,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                           decoration: BoxDecoration(
                             color: sc.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(7),
                             border: Border.all(color: sc.withValues(alpha: 0.4)),
                           ),
                           child: Text(
                             statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: sc,
                               fontSize: 10.5,
@@ -519,6 +522,98 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
                   ),
               ],
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _divergingFactorBar(String label, double weightPct, Color bullColor) {
+    final color = weightPct >= 0 ? bullColor : CinemaColors.coral;
+    final frac = (weightPct.abs() / 100.0).clamp(0.0, 1.0);
+    return Row(
+      children: [
+        SizedBox(
+          width: 38,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: CinemaColors.faint,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SizedBox(
+            height: 7,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.04),
+                      borderRadius: const BorderRadius.horizontal(
+                        left: Radius.circular(3),
+                      ),
+                    ),
+                    alignment: Alignment.centerRight,
+                    child: weightPct < 0
+                        ? FractionallySizedBox(
+                            widthFactor: frac.clamp(0.06, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(3),
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+                Container(width: 1, color: Colors.white.withValues(alpha: 0.25)),
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.04),
+                      borderRadius: const BorderRadius.horizontal(
+                        right: Radius.circular(3),
+                      ),
+                    ),
+                    alignment: Alignment.centerLeft,
+                    child: weightPct > 0
+                        ? FractionallySizedBox(
+                            widthFactor: frac.clamp(0.06, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: const BorderRadius.horizontal(
+                                  right: Radius.circular(3),
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: 48,
+          child: Text(
+            '${weightPct >= 0 ? '+' : ''}${weightPct.toStringAsFixed(1)}%',
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              color: color,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],
@@ -658,10 +753,12 @@ class UsMarketQualityGaugePanel extends StatefulWidget {
     super.key,
     required this.api,
     this.onJumpToFireTab,
+    this.onOpenTicker,
   });
 
   final ApiClient api;
   final VoidCallback? onJumpToFireTab;
+  final ValueChanged<String>? onOpenTicker;
 
   @override
   State<UsMarketQualityGaugePanel> createState() =>
@@ -1285,6 +1382,8 @@ class _UsMarketQualityGaugePanelState extends State<UsMarketQualityGaugePanel> {
                 refLineY: 1.0,
                 refLineLabel: 'V5 +1.0% ERP',
                 refLineColor: CinemaColors.amber,
+                liveSpotB: nullableNumber(asMap(_data?['dfii10'])['valuePct']),
+                liveSpotLabelB: context.tr('现货', 'Spot'),
               ),
               size: const Size(double.infinity, 210),
             ),
@@ -1560,21 +1659,29 @@ class _UsMarketQualityGaugePanelState extends State<UsMarketQualityGaugePanel> {
         final capexOcf = number(m['capexToOcfPct']);
         final color = netB >= 0 ? CinemaColors.mintGlow : CinemaColors.coral;
         final frac = (netB.abs() / maxNet).clamp(0.04, 1.0);
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 7),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 54,
-                child: Text(
-                  text(m['ticker']),
-                  style: const TextStyle(
-                    color: CinemaColors.text,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
+        final ticker = text(m['ticker']);
+        return InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: ticker.isNotEmpty && widget.onOpenTicker != null
+              ? () => widget.onOpenTicker!(ticker)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 54,
+                  child: Text(
+                    ticker,
+                    style: const TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      decoration: TextDecoration.underline,
+                      decorationColor: Color(0x555CE0B5),
+                    ),
                   ),
                 ),
-              ),
               Expanded(
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -1607,6 +1714,7 @@ class _UsMarketQualityGaugePanelState extends State<UsMarketQualityGaugePanel> {
               ),
             ],
           ),
+        ),
         );
       }).toList(),
     );
@@ -1627,6 +1735,8 @@ class _DualSeriesCinemaPainter extends CustomPainter {
     this.refLineY,
     this.refLineLabel,
     this.refLineColor,
+    this.liveSpotB,
+    this.liveSpotLabelB,
   });
 
   final List<Map<String, dynamic>> series;
@@ -1641,14 +1751,16 @@ class _DualSeriesCinemaPainter extends CustomPainter {
   final double? refLineY;
   final String? refLineLabel;
   final Color? refLineColor;
+  final double? liveSpotB;
+  final String? liveSpotLabelB;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (series.length < 2) return;
-    const padL = 38.0;
-    const padR = 14.0;
-    const padT = 20.0;
-    const padB = 22.0;
+    const padL = 44.0;
+    const padR = 16.0;
+    const padT = 22.0;
+    const padB = 24.0;
     final w = math.max(10.0, size.width - padL - padR);
     final h = math.max(10.0, size.height - padT - padB);
 
@@ -1658,37 +1770,39 @@ class _DualSeriesCinemaPainter extends CustomPainter {
       if (row[keyB] != null) vals.add(number(row[keyB]));
     }
     if (refLineY != null) vals.add(refLineY!);
+    if (liveSpotB != null) vals.add(liveSpotB!);
     if (vals.isEmpty) return;
 
-    var minV = vals.reduce(math.min);
-    var maxV = vals.reduce(math.max);
-    final span = math.max(1.0, maxV - minV);
-    minV -= span * 0.10;
-    maxV += span * 0.12;
+    final scale = computeCinemaNiceScale(
+      vals.reduce(math.min),
+      vals.reduce(math.max),
+      targetTicks: 5,
+    );
+    final span = math.max(1e-6, scale.max - scale.min);
 
-    double yOf(double v) => padT + h - ((v - minV) / (maxV - minV)) * h;
+    double yOf(double v) => padT + h - ((v - scale.min) / span) * h;
     double xOf(int idx) => padL + (idx / (series.length - 1)) * w;
 
-    // Grid lines
+    // Nice grid lines
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.07)
+      ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 0.8;
-    for (var i = 0; i <= 4; i++) {
-      final v = minV + (maxV - minV) * (i / 4);
+    for (final v in scale.ticks) {
       final y = yOf(v);
+      if (y < padT - 2 || y > padT + h + 2) continue;
       canvas.drawLine(Offset(padL, y), Offset(padL + w, y), gridPaint);
       _drawText(
         canvas,
         '${v.toStringAsFixed(span > 15 ? 0 : 1)}$suffix',
         Offset(2, y - 6),
         CinemaColors.faint,
-        9.5,
+        10.0,
       );
     }
 
-    // Reference threshold line
+    // Reference threshold line with opaque pill callout
     if (refLineY != null && refLineColor != null) {
-      final ry = yOf(refLineY!);
+      final ry = yOf(refLineY!).clamp(padT, padT + h);
       paintCinemaGlowSeries(
         canvas,
         [Offset(padL, ry), Offset(padL + w, ry)],
@@ -1698,7 +1812,12 @@ class _DualSeriesCinemaPainter extends CustomPainter {
         terminalDot: false,
       );
       if (refLineLabel != null) {
-        _drawText(canvas, refLineLabel!, Offset(padL + 6, ry - 13), refLineColor!, 9.5);
+        paintCinemaRefPill(
+          canvas,
+          refLineLabel!,
+          Offset(padL + 6, math.max(padT + 2, ry - 18)),
+          refLineColor!,
+        );
       }
     }
 
@@ -1726,16 +1845,39 @@ class _DualSeriesCinemaPainter extends CustomPainter {
       dashed: dashedB,
     );
 
+    // Optional live spot dot for Series B (e.g. live 10Y TIPS spot vs quarterly Q3 print)
+    if (liveSpotB != null && ptsB.isNotEmpty) {
+      final spotOffset = Offset(padL + w, yOf(liveSpotB!).clamp(padT, padT + h));
+      canvas.drawCircle(
+        spotOffset,
+        5.5,
+        Paint()..color = colorB.withValues(alpha: 0.25),
+      );
+      canvas.drawCircle(spotOffset, 3.0, Paint()..color = colorB);
+    }
+
     // Legend strip top-left
     final lastA = series.last[keyA] != null ? number(series.last[keyA]).toStringAsFixed(1) : '--';
-    final lastB = series.last[keyB] != null ? number(series.last[keyB]).toStringAsFixed(1) : '--';
+    final lastB = series.last[keyB] != null ? number(series.last[keyB]).toStringAsFixed(2) : '--';
+    final spotSuffix = (liveSpotB != null && liveSpotLabelB != null)
+        ? ' (${liveSpotLabelB!} ${liveSpotB!.toStringAsFixed(2)}$suffix)'
+        : '';
     _drawText(canvas, '● $labelA $lastA$suffix', Offset(padL, 2), colorA, 10.5, bold: true);
-    _drawText(canvas, '● $labelB $lastB$suffix', Offset(padL + 118, 2), colorB, 10.5, bold: true);
+    _drawText(canvas, '● $labelB $lastB$suffix$spotSuffix', Offset(padL + 114, 2), colorB, 10.5, bold: true);
 
-    // X-axis years
-    for (final idx in [0, (series.length / 2).floor(), series.length - 1]) {
+    // 5 X-axis years
+    final yearIdxs = <int>{
+      0,
+      (series.length * 0.25).floor(),
+      (series.length * 0.5).floor(),
+      (series.length * 0.75).floor(),
+      series.length - 1,
+    }.toList()
+      ..sort();
+    for (final idx in yearIdxs) {
       final yr = text(series[idx]['date']).split('-').first;
-      _drawText(canvas, yr, Offset(xOf(idx) - 12, padT + h + 5), CinemaColors.faint, 9.5);
+      final lx = (xOf(idx) - 12).clamp(padL, size.width - 30);
+      _drawText(canvas, yr, Offset(lx, padT + h + 6), CinemaColors.faint, 10.0);
     }
   }
 
@@ -1750,10 +1892,10 @@ class _BuybackCapexCinemaPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (series.length < 2) return;
-    const padL = 38.0;
+    const padL = 44.0;
     const padR = 14.0;
-    const padT = 20.0;
-    const padB = 22.0;
+    const padT = 22.0;
+    const padB = 24.0;
     final w = math.max(10.0, size.width - padL - padR);
     final h = math.max(10.0, size.height - padT - padB);
 
@@ -1762,15 +1904,32 @@ class _BuybackCapexCinemaPainter extends CustomPainter {
         .map((r) => number(r['ttmNetBuybackPct']))
         .toList();
     if (bbVals.isEmpty) return;
-    final minBb = math.min(-0.5, bbVals.reduce(math.min) - 0.3);
-    final maxBb = math.max(3.0, bbVals.reduce(math.max) + 0.4);
+    final scale = computeCinemaNiceScale(
+      math.min(0.0, bbVals.reduce(math.min)),
+      math.max(2.5, bbVals.reduce(math.max)),
+      targetTicks: 5,
+    );
+    final span = math.max(1e-6, scale.max - scale.min);
     final maxCapex = math.max(
       10.0,
       series.map((r) => number(r['quarterlyCapexUsdB'])).reduce(math.max),
     );
 
-    double yOf(double v) => padT + h - ((v - minBb) / (maxBb - minBb)) * h;
+    double yOf(double v) => padT + h - ((v - scale.min) / span) * h;
     double xOf(int idx) => padL + (idx / (series.length - 1)) * w;
+
+    for (final v in scale.ticks) {
+      final y = yOf(v);
+      if (y < padT - 2 || y > padT + h + 2) continue;
+      canvas.drawLine(
+        Offset(padL, y),
+        Offset(padL + w, y),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.06)
+          ..strokeWidth = 0.8,
+      );
+      _drawText(canvas, '${v.toStringAsFixed(1)}%', Offset(2, y - 6), CinemaColors.faint, 10.0);
+    }
 
     // Background CapEx bars (amber translucent)
     final barW = math.max(1.5, w / series.length * 0.65);
@@ -1785,8 +1944,8 @@ class _BuybackCapexCinemaPainter extends CustomPainter {
       );
     }
 
-    // 0.50% floor line
-    final floorY = yOf(0.50);
+    // 0.50% floor line with pill callout
+    final floorY = yOf(0.50).clamp(padT, padT + h);
     paintCinemaGlowSeries(
       canvas,
       [Offset(padL, floorY), Offset(padL + w, floorY)],
@@ -1795,7 +1954,12 @@ class _BuybackCapexCinemaPainter extends CustomPainter {
       dashed: true,
       terminalDot: false,
     );
-    _drawText(canvas, '0.50% Floor', Offset(padL + 6, floorY - 13), CinemaColors.coral, 9.5);
+    paintCinemaRefPill(
+      canvas,
+      '0.50% Floor',
+      Offset(padL + 6, math.max(padT + 2, floorY - 18)),
+      CinemaColors.coral,
+    );
 
     // Net buyback glow curve
     final pts = <Offset>[];
@@ -1813,19 +1977,23 @@ class _BuybackCapexCinemaPainter extends CustomPainter {
       fillTopAlpha: 0.12,
     );
 
-    for (var i = 0; i <= 3; i++) {
-      final v = minBb + (maxBb - minBb) * (i / 3);
-      _drawText(canvas, '${v.toStringAsFixed(1)}%', Offset(2, yOf(v) - 6), CinemaColors.faint, 9.5);
-    }
-
     final lastBb = number(series.last['ttmNetBuybackPct']).toStringAsFixed(2);
     final lastCap = number(series.last['quarterlyCapexUsdB']).toStringAsFixed(0);
     _drawText(canvas, '● Net Buyback $lastBb%', const Offset(padL, 2), CinemaColors.mintGlow, 10.5, bold: true);
-    _drawText(canvas, '▮ Q-CapEx \$$lastCap B', const Offset(padL + 148, 2), CinemaColors.amber, 10.5, bold: true);
+    _drawText(canvas, '▮ Q-CapEx \$$lastCap B', const Offset(padL + 150, 2), CinemaColors.amber, 10.5, bold: true);
 
-    for (final idx in [0, (series.length / 2).floor(), series.length - 1]) {
+    final yearIdxs = <int>{
+      0,
+      (series.length * 0.25).floor(),
+      (series.length * 0.5).floor(),
+      (series.length * 0.75).floor(),
+      series.length - 1,
+    }.toList()
+      ..sort();
+    for (final idx in yearIdxs) {
       final yr = text(series[idx]['date']).split('-').first;
-      _drawText(canvas, yr, Offset(xOf(idx) - 12, padT + h + 5), CinemaColors.faint, 9.5);
+      final lx = (xOf(idx) - 12).clamp(padL, size.width - 30);
+      _drawText(canvas, yr, Offset(lx, padT + h + 6), CinemaColors.faint, 10.0);
     }
   }
 

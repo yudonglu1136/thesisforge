@@ -26,36 +26,53 @@ class StockLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final symbol = stockLogoTicker(ticker);
-    final fallback = Tooltip(
-      message: context.tr('$ticker：暂无可用 Logo', '$ticker: logo unavailable'),
-      child: Center(
-        child: Text(
-          symbol.isEmpty
-              ? '—'
-              : symbol.substring(0, math.min(2, symbol.length)),
-          style: TextStyle(
-            color: palette.faint,
-            fontWeight: FontWeight.w800,
-            fontSize: size * .32,
-          ),
+    final monogram = symbol.isEmpty
+        ? '—'
+        : symbol.substring(0, math.min(2, symbol.length));
+    final fallbackBox = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: const Color(0xFF131D2B),
+        borderRadius: BorderRadius.circular(size * .24),
+        border: Border.all(color: const Color(0x22FFFFFF)),
+      ),
+      child: Text(
+        monogram,
+        style: TextStyle(
+          color: const Color(0xFF9BA9B9),
+          fontWeight: FontWeight.w800,
+          fontSize: math.max(9.0, size * .34),
+          letterSpacing: -0.3,
         ),
       ),
     );
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
     final decodePx = (size * dpr).round().clamp(32, 256);
+
+    Widget wrapLoaded(Widget child, int? frame) {
+      if (frame == null) return fallbackBox;
+      return Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(size * .13),
+        decoration: BoxDecoration(
+          color: backgroundColor ?? const Color(0xFFE6ECF2),
+          borderRadius: BorderRadius.circular(size * .24),
+        ),
+        child: child,
+      );
+    }
+
     return Semantics(
       label: context.tr('$ticker 公司标识', '$ticker company identity'),
       image: true,
-      child: Container(
+      child: SizedBox(
         width: size,
         height: size,
-        padding: EdgeInsets.all(size * .12),
-        decoration: BoxDecoration(
-          color: backgroundColor ?? const Color(0xFFF4F6F8),
-          borderRadius: BorderRadius.circular(size * .23),
-        ),
         child: symbol.isEmpty
-            ? fallback
+            ? fallbackBox
             : Image.network(
                 '/stock-logos/${Uri.encodeComponent(symbol)}.png?v=$stockLogoVersion',
                 key: ValueKey('stock-logo-$symbol'),
@@ -63,6 +80,7 @@ class StockLogo extends StatelessWidget {
                 cacheWidth: decodePx,
                 cacheHeight: decodePx,
                 excludeFromSemantics: true,
+                frameBuilder: (ctx, child, frame, _) => wrapLoaded(child, frame),
                 errorBuilder: (context, error, stack) => Image.network(
                   apiUri(
                     '/api/logo/${Uri.encodeComponent(symbol)}?v=$stockLogoVersion',
@@ -71,7 +89,8 @@ class StockLogo extends StatelessWidget {
                   cacheWidth: decodePx,
                   cacheHeight: decodePx,
                   excludeFromSemantics: true,
-                  errorBuilder: (context, error, stack) => fallback,
+                  frameBuilder: (ctx, child, frame, _) => wrapLoaded(child, frame),
+                  errorBuilder: (context, error, stack) => fallbackBox,
                 ),
               ),
       ),

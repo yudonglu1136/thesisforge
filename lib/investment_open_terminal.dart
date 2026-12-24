@@ -1,12 +1,12 @@
 part of 'main.dart';
 
-/// Unified 4-Tab Dark-Obsidian Cinema KV Open Terminal Shell (2026-Q4 Relaunch).
+/// Unified 4-Tab Dark-Obsidian Cinema KV v2.0 Open Terminal Shell.
 ///
-/// Desktop (`>= 1100px`) & Mobile (`< 640px`) 100% Feature Parity:
-///  - Tab 1 (`radar` / `/`): Home & All-Weather Risk Radar (Free, Zero-Login)
-///  - Tab 2 (`fire` / `/?view=fire`): FIRE 45Y Survival + V5 Lifecycle (Free, Zero-Login)
-///  - Tab 3 (`copycat` / `/?view=copycat`): Copycat Playbook & 13F Flows (Free, Zero-Login)
-///  - Tab 4 (`portfolio` / `/?view=portfolio`): My Portfolio (Demo if logged out, Cloud OS if signed in)
+/// Desktop (`>= 1100px`) & Mobile (`< 640px`) 100% Unified Navigation Names & Feature Parity:
+///  - Tab 1 (`pulse` / `/`): 市场脉搏 / Pulse (Free, Zero-Login)
+///  - Tab 2 (`smart_money` / `/?view=smart-money`): 聪明钱 / Smart Money (Free, Zero-Login)
+///  - Tab 3 (`plan` / `/?view=plan`): 退休规划 / Plan (Free, Zero-Login)
+///  - Tab 4 (`wealth` / `/?view=wealth`): 我的财富 / Wealth (Demo if guest, Cloud OS if signed in)
 class OpenTerminalShell extends StatefulWidget {
   const OpenTerminalShell({
     super.key,
@@ -53,9 +53,14 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   final ScrollController _scrollCtrl = ScrollController();
   late String _tab;
   late String _radarInitialEngine;
-  late String _copycatInitialSubTab;
+  late String _smartMoneyInitialSubTab;
+  String _smartMoneyInitialGuruId = '';
+  double? _syncedGoalNavUsd;
+  int? _syncedGoalRetireAge;
+
   Map<String, dynamic> _crisisSelection = const {};
   Map<String, dynamic> _ctaSelection = const {};
+  Map<String, dynamic>? _sidebarPulse;
   late final String _asOf = DateTime.now().toIso8601String().substring(0, 10);
 
   bool get _isAdmin =>
@@ -66,6 +71,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   void initState() {
     super.initState();
     _syncFromUri(widget.routeUri, initial: true);
+    unawaited(_loadSidebarPulse());
   }
 
   @override
@@ -83,61 +89,80 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     super.dispose();
   }
 
+  Future<void> _loadSidebarPulse() async {
+    try {
+      final res = await widget.api.getJson('/api/public/verdict');
+      if (mounted && res['ok'] == true) {
+        setState(() => _sidebarPulse = asMap(asMap(res['verdict'])['telemetry']));
+      }
+    } catch (_) {}
+  }
+
   void _syncFromUri(Uri uri, {required bool initial}) {
     final q = Map<String, String>.from(readBrowserQuery())
       ..addAll(uri.queryParameters);
     final view = (q['view'] ?? q['mode'] ?? '').trim().toLowerCase();
     final discoverTab = (q['discoverTab'] ?? '').trim().toLowerCase();
-    final candidate = (q['candidate'] ?? '').trim().toUpperCase();
+    final candidate = (q['candidate'] ?? q['symbol'] ?? '').trim().toUpperCase();
+    final guruParam = (q['guru'] ?? '').trim();
 
-    var nextTab = 'radar';
-    var nextEngine = 'crisis';
-    var nextCopycat = 'gurus';
+    var nextTab = 'pulse';
+    var nextEngine = 'macro';
+    var nextSmartSub = 'gurus';
 
-    if (view == 'fire' || view == 'lifecycle') {
-      nextTab = 'fire';
-    } else if (view == 'copycat' || view == '13f' || view == 'gurus' || view == 'guru' || view == 'insights') {
-      nextTab = 'copycat';
-      nextCopycat = (view == '13f' || view == 'insights' || q['sub'] == '13f') ? '13f' : 'gurus';
-    } else if (view == 'portfolio' ||
+    if (view == 'plan' || view == 'fire' || view == 'lifecycle') {
+      nextTab = 'plan';
+    } else if (view == 'smart-money' ||
+        view == 'smart_money' ||
+        view == 'copycat' ||
+        view == '13f' ||
+        view == 'gurus' ||
+        view == 'guru' ||
+        view == 'insights') {
+      nextTab = 'smart_money';
+      nextSmartSub =
+          (view == '13f' || view == 'insights' || q['sub'] == '13f')
+              ? 'inst_all'
+              : (q['sub'] == 'active' ? 'inst_active' : 'gurus');
+    } else if (view == 'wealth' ||
+        view == 'portfolio' ||
         view == 'book' ||
         view == 'holdings' ||
         view == 'income' ||
         view == 'accounts') {
-      nextTab = 'portfolio';
+      nextTab = 'wealth';
     } else if (view == 'admin' && _isAdmin) {
       nextTab = 'admin';
     } else if (discoverTab == 'copycat' ||
         discoverTab == 'gurus' ||
         discoverTab == 'managers') {
-      nextTab = 'copycat';
-      nextCopycat = discoverTab == 'gurus' ? '13f' : 'gurus';
-    } else if (discoverTab == 'cta_radar') {
-      nextTab = 'radar';
+      nextTab = 'smart_money';
+      nextSmartSub = discoverTab == 'gurus' ? 'inst_all' : 'gurus';
+    } else if (discoverTab == 'cta_radar' ||
+        discoverTab == 'dbmf_kmlm' ||
+        discoverTab == 'dbmf') {
+      nextTab = 'pulse';
       nextEngine = 'cta';
-    } else if (discoverTab == 'dbmf_kmlm' || discoverTab == 'dbmf') {
-      nextTab = 'radar';
-      nextEngine = 'dbmf';
-    } else {
-      nextTab = 'radar';
+    } else if (discoverTab == 'crisis_observatory' || view == 'crisis') {
+      nextTab = 'pulse';
       nextEngine = 'crisis';
+    } else {
+      nextTab = 'pulse';
+      nextEngine = 'macro';
     }
 
     if (initial) {
       _tab = nextTab;
       _radarInitialEngine = nextEngine;
-      _copycatInitialSubTab = nextCopycat;
+      _smartMoneyInitialSubTab = nextSmartSub;
+      _smartMoneyInitialGuruId = guruParam;
       if (q['co_window'] != null || q['co_win'] != null) {
         _crisisSelection = {'window': q['co_window'] ?? q['co_win']};
       }
       if (candidate.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            showCinemaTickerSnapshotDrawer(
-              context,
-              api: widget.api,
-              initialSymbol: candidate,
-            );
+            _openStockSheet(candidate);
           }
         });
       }
@@ -145,20 +170,43 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       setState(() {
         _tab = nextTab;
         _radarInitialEngine = nextEngine;
-        _copycatInitialSubTab = nextCopycat;
+        _smartMoneyInitialSubTab = nextSmartSub;
+        if (guruParam.isNotEmpty) _smartMoneyInitialGuruId = guruParam;
       });
     }
   }
 
-  void _selectTab(String nextTab, {String? radarEngine, String? copycatSub}) {
+  void _openStockSheet(String symbol, {ValueChanged<String>? onOpenGuru}) {
+    unawaited(
+      showCinemaStockResearchSheet(
+        context,
+        api: widget.api,
+        initialSymbol: symbol,
+        onOpenGuru: onOpenGuru ??
+            (gid) {
+              setState(() {
+                _smartMoneyInitialGuruId = gid;
+              });
+              _selectTab('smart_money', smartSub: 'gurus');
+            },
+      ),
+    );
+  }
+
+  void _selectTab(String nextTab, {String? radarEngine, String? smartSub}) {
     setState(() {
       _tab = nextTab;
       if (radarEngine != null) _radarInitialEngine = radarEngine;
-      if (copycatSub != null) _copycatInitialSubTab = copycatSub;
+      if (smartSub != null) _smartMoneyInitialSubTab = smartSub;
     });
+    final urlView = switch (nextTab) {
+      'pulse' => null,
+      'smart_money' => 'smart-money',
+      _ => nextTab,
+    };
     replaceBrowserQuery(
       {
-        'view': nextTab == 'radar' ? null : nextTab,
+        'view': urlView,
         'discoverTab': null,
         'lang': appLanguageCode(widget.language),
       },
@@ -173,7 +221,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     if (_scrollCtrl.hasClients) {
       _scrollCtrl.animateTo(
         0,
-        duration: const Duration(milliseconds: 220),
+        duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
       );
     }
@@ -181,32 +229,28 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
 
   List<_NavTabSpec> _tabs(BuildContext context) => [
         _NavTabSpec(
-          id: 'radar',
-          icon: Icons.radar_rounded,
-          label: context.tr('全天候雷达', 'Radar'),
-          desktopTitle: context.tr('首页 & 风控雷达', 'Risk Radar'),
-          desktopSubtitle: context.tr('危机 · CTA · 宏观质量', 'Crisis · CTA · Macro'),
+          id: 'pulse',
+          icon: Icons.show_chart_rounded,
+          label: context.tr('市场脉搏', 'Pulse'),
+          desktopSubtitle: context.tr('宏观质量 · CTA · 危机对冲', 'Macro · CTA · Hedge'),
         ),
         _NavTabSpec(
-          id: 'fire',
-          icon: Icons.local_fire_department_outlined,
-          label: context.tr('退休压测', 'FIRE & V5'),
-          desktopTitle: context.tr('退休与生命周期', 'FIRE & V5'),
-          desktopSubtitle: context.tr('45 年热力图 · V5 入金', '45Y Matrix · V5 Plan'),
+          id: 'smart_money',
+          icon: Icons.groups_outlined,
+          label: context.tr('聪明钱', 'Smart Money'),
+          desktopSubtitle: context.tr('30 位大师 · 13F 机构流向', '30 Gurus · 13F Flows'),
         ),
         _NavTabSpec(
-          id: 'copycat',
-          icon: Icons.groups_2_outlined,
-          label: context.tr('大师 13F', 'Gurus 13F'),
-          desktopTitle: context.tr('大师持仓 & 13F', 'Gurus & 13F'),
-          desktopSubtitle: context.tr('大师头像 · 季度持仓 · 13F 主动', 'Portraits · Quarterly · 13F'),
+          id: 'plan',
+          icon: Icons.explore_outlined,
+          label: context.tr('退休规划', 'Plan'),
+          desktopSubtitle: context.tr('45 年测算 · 今日入金分配', '45Y FIRE · Deposit Split'),
         ),
         _NavTabSpec(
-          id: 'portfolio',
+          id: 'wealth',
           icon: Icons.account_balance_wallet_outlined,
-          label: context.tr('我的资产', 'Portfolio'),
-          desktopTitle: context.tr('我的资产', 'My Portfolio'),
-          desktopSubtitle: context.tr('净值 · 入金柱 · 目标线', 'NAV · Deposits · Goals'),
+          label: context.tr('我的财富', 'Wealth'),
+          desktopSubtitle: context.tr('净值曲线 · 目标 · IBKR', 'NAV · Goals · IBKR'),
         ),
       ];
 
@@ -221,9 +265,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-            showCinemaTickerSnapshotDrawer(context, api: widget.api),
+            _openStockSheet(''),
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            showCinemaTickerSnapshotDrawer(context, api: widget.api),
+            _openStockSheet(''),
       },
       child: Focus(
         autofocus: true,
@@ -261,26 +305,30 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   }
 
   Widget _buildDesktopRail(BuildContext context, List<_NavTabSpec> tabs) {
+    final vix = _sidebarPulse?['vix'];
+    final tips = _sidebarPulse?['dfii10Pct'];
+    final netBb = _sidebarPulse?['nasdaqNetBuybackPct'];
+
     return Container(
-      width: 224,
+      width: 220,
       decoration: const BoxDecoration(
-        color: Color(0xE8080D14),
+        color: Color(0xF0080D14),
         border: Border(right: BorderSide(color: CinemaColors.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 13),
             child: Row(
               children: [
                 Container(
-                  width: 34,
-                  height: 34,
+                  width: 32,
+                  height: 32,
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
                     color: CinemaColors.bgDeep,
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: CinemaColors.borderBright),
                   ),
                   child: Image.asset(
@@ -300,13 +348,13 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: CinemaColors.text,
-                          fontSize: 15.5,
+                          fontSize: 15,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.3,
                         ),
                       ),
                       Text(
-                        context.tr('免费开放投研终端', 'OPEN RISK TERMINAL'),
+                        context.tr('美股个人投资终端', 'US EQUITY TERMINAL'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -330,18 +378,18 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               child: InkWell(
                 key: ValueKey('nav-rail-${t.id}'),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(11),
                 onTap: () => _selectTab(t.id),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
                   decoration: BoxDecoration(
                     color: active
-                        ? CinemaColors.mint.withValues(alpha: 0.14)
+                        ? CinemaColors.mintGlow.withValues(alpha: 0.13)
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(11),
                     border: Border.all(
                       color: active
-                          ? CinemaColors.mint.withValues(alpha: 0.45)
+                          ? CinemaColors.mintGlow.withValues(alpha: 0.42)
                           : Colors.transparent,
                     ),
                   ),
@@ -349,7 +397,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                     children: [
                       Icon(
                         t.icon,
-                        size: 19,
+                        size: 18.5,
                         color: active ? CinemaColors.mintGlow : CinemaColors.muted,
                       ),
                       const SizedBox(width: 10),
@@ -358,7 +406,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              t.desktopTitle,
+                              t.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -397,7 +445,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 borderRadius: BorderRadius.circular(10),
                 onTap: () => _selectTab('admin'),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
                   decoration: BoxDecoration(
                     color: _tab == 'admin'
                         ? CinemaColors.lilac.withValues(alpha: 0.16)
@@ -410,7 +458,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                           size: 17, color: CinemaColors.lilac),
                       const SizedBox(width: 8),
                       Text(
-                        context.tr('运营与留存看板', 'Retention Admin'),
+                        context.tr('管理员看板', 'Admin Console'),
                         style: const TextStyle(
                           color: CinemaColors.lilac,
                           fontSize: 12,
@@ -424,25 +472,76 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             ),
           ],
           const Spacer(),
+          // Live 3-Line Market Pulse Strip (Replaces wasted empty sidebar void!)
           Padding(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             child: Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(11),
               decoration: BoxDecoration(
-                color: CinemaColors.glassSubtle,
+                color: CinemaColors.surface1,
                 borderRadius: BorderRadius.circular(11),
                 border: Border.all(color: CinemaColors.border),
               ),
-              child: Text(
-                context.tr(
-                  '● 100% 免费免登录开放\n登录仅用于记忆个人参数与资产目标',
-                  '● 100% Free Open Terminal\nSign in only to save personal portfolio & goals',
-                ),
-                style: const TextStyle(
-                  color: CinemaColors.faint,
-                  fontSize: 10.5,
-                  height: 1.45,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: CinemaColors.mintGlow,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        context.tr('实时市场脉搏', 'LIVE PULSE'),
+                        style: const TextStyle(
+                          color: CinemaColors.muted,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _sidebarPulseLine(
+                    'VIX',
+                    vix != null ? number(vix).toStringAsFixed(1) : '—',
+                    vix != null && number(vix) >= 25
+                        ? CinemaColors.coral
+                        : CinemaColors.sky,
+                  ),
+                  const SizedBox(height: 4),
+                  _sidebarPulseLine(
+                    '10Y TIPS',
+                    tips != null ? '${number(tips).toStringAsFixed(2)}%' : '—',
+                    CinemaColors.amber,
+                  ),
+                  const SizedBox(height: 4),
+                  _sidebarPulseLine(
+                    context.tr('NDX 净回购', 'NDX NetBB'),
+                    netBb != null ? '${number(netBb).toStringAsFixed(2)}%' : '—',
+                    CinemaColors.mintGlow,
+                  ),
+                  const SizedBox(height: 8),
+                  const Divider(height: 1, color: CinemaColors.border),
+                  const SizedBox(height: 6),
+                  Text(
+                    context.tr(
+                      '核心数据 100% 免费免登录开放',
+                      '100% Free Open Access · No Login Wall',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.faint,
+                      fontSize: 10,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -451,6 +550,22 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     );
   }
 
+  Widget _sidebarPulseLine(String label, String val, Color tint) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      Text(label, style: const TextStyle(color: CinemaColors.faint, fontSize: 11)),
+      Text(
+        val,
+        style: TextStyle(
+          color: tint,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w800,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    ],
+  );
+
   Widget _buildTopUtilityBar(
     BuildContext context, {
     required bool desktop,
@@ -458,11 +573,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   }) {
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : 18,
-        vertical: 10,
+        horizontal: compact ? 10 : 18,
+        vertical: 9,
       ),
       decoration: const BoxDecoration(
-        color: Color(0xDC080D14),
+        color: Color(0xE8080D14),
         border: Border(bottom: BorderSide(color: CinemaColors.border)),
       ),
       child: Row(
@@ -501,23 +616,27 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           ] else ...[
             InkWell(
               key: const ValueKey('topbar-ticker-search'),
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => showCinemaTickerSnapshotDrawer(context, api: widget.api),
+              borderRadius: BorderRadius.circular(9),
+              onTap: () => _openStockSheet(''),
               child: Container(
-                width: 290,
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                width: 320,
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
                 decoration: BoxDecoration(
-                  color: CinemaColors.glassSubtle,
-                  borderRadius: BorderRadius.circular(10),
+                  color: CinemaColors.surface1,
+                  borderRadius: BorderRadius.circular(9),
                   border: Border.all(color: CinemaColors.border),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.search_rounded, size: 15, color: CinemaColors.muted),
+                    const Icon(Icons.search_rounded, size: 15, color: CinemaColors.mintGlow),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        context.tr('搜美股快照与 13F 背书…', 'Quick ticker & 13F lookup…'),
+                        context.tr(
+                          '搜任意美股动态财报、股息与 13F 机构…',
+                          'Search US financials, dividends & 13F…',
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: CinemaColors.faint, fontSize: 12),
@@ -544,17 +663,17 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             InkWell(
               key: const ValueKey('mobile-ticker-search'),
               borderRadius: BorderRadius.circular(8),
-              onTap: () => showCinemaTickerSnapshotDrawer(context, api: widget.api),
+              onTap: () => _openStockSheet(''),
               child: Container(
-                width: 30,
-                height: 30,
+                width: 32,
+                height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: CinemaColors.glassSubtle,
+                  color: CinemaColors.surface1,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: CinemaColors.border),
                 ),
-                child: const Icon(Icons.search_rounded, size: 16, color: CinemaColors.muted),
+                child: const Icon(Icons.search_rounded, size: 16, color: CinemaColors.mintGlow),
               ),
             ),
           if (!desktop) const SizedBox(width: 5),
@@ -571,18 +690,20 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 widget.language == AppLanguage.zh ? AppLanguage.en : AppLanguage.zh,
               ),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                height: 32,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 9),
                 decoration: BoxDecoration(
-                  color: CinemaColors.glassSubtle,
+                  color: CinemaColors.surface1,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: CinemaColors.border),
                 ),
                 child: Text(
                   widget.language == AppLanguage.zh ? 'EN' : '中文',
                   style: const TextStyle(
-                    color: CinemaColors.text,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
+                    color: CinemaColors.mintGlow,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -600,13 +721,13 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               borderRadius: BorderRadius.circular(8),
               onTap: () => _selectTab('admin'),
               child: Container(
-                width: 30,
-                height: 30,
+                width: 32,
+                height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _tab == 'admin'
                       ? CinemaColors.amber.withValues(alpha: 0.22)
-                      : CinemaColors.glassSubtle,
+                      : CinemaColors.surface1,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: _tab == 'admin'
@@ -627,10 +748,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             FilledButton.tonal(
               key: const ValueKey('topbar-login-btn'),
               style: FilledButton.styleFrom(
-                backgroundColor: CinemaColors.mint.withValues(alpha: 0.18),
+                backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.16),
                 foregroundColor: CinemaColors.mintGlow,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 13, vertical: 5),
-                minimumSize: const Size(0, 30),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 13),
+                minimumSize: const Size(0, 32),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: widget.onRequestLogin,
@@ -642,14 +764,15 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           else
             InkWell(
               key: const ValueKey('topbar-account-pill'),
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => _selectTab('portfolio'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _selectTab('wealth'),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 9),
                 decoration: BoxDecoration(
-                  color: CinemaColors.mint.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: CinemaColors.mint.withValues(alpha: 0.42)),
+                  color: CinemaColors.mintGlow.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: CinemaColors.mintGlow.withValues(alpha: 0.38)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -681,7 +804,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   Widget _buildMobileBottomNav(BuildContext context, List<_NavTabSpec> tabs) {
     return Container(
       decoration: const BoxDecoration(
-        color: Color(0xF2080D14),
+        color: Color(0xF5080D14),
         border: Border(top: BorderSide(color: CinemaColors.border)),
       ),
       child: SafeArea(
@@ -735,34 +858,36 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     required bool compact,
   }) {
     Widget body;
-    if (_tab == 'fire') {
-      body = InvestmentFireLifecyclePage(
+    if (_tab == 'smart_money') {
+      body = InvestmentSmartMoneyCinemaPage(
         api: widget.api,
-        isAuthenticated: widget.isAuthenticated,
-        onRequestLogin: widget.onRequestLogin,
-      );
-    } else if (_tab == 'copycat') {
-      body = InvestmentCopycatHubPage(
-        api: widget.api,
-        palette: palette,
         asOf: _asOf,
         isAuthenticated: widget.isAuthenticated,
-        onLanguage: widget.onLanguage,
-        initialSubTab: _copycatInitialSubTab,
-        onOpenTickerSnapshot: (sym) => showCinemaTickerSnapshotDrawer(
-          context,
-          api: widget.api,
-          initialSymbol: sym,
-        ),
+        initialSubTab: _smartMoneyInitialSubTab,
+        initialGuruId: _smartMoneyInitialGuruId,
+        onOpenStockResearch: _openStockSheet,
         onOpenPortfolioOrLogin: () {
           if (widget.isAuthenticated) {
-            _selectTab('portfolio');
+            _selectTab('wealth');
           } else {
             widget.onRequestLogin();
           }
         },
       );
-    } else if (_tab == 'portfolio') {
+    } else if (_tab == 'plan') {
+      body = InvestmentFireLifecyclePage(
+        api: widget.api,
+        isAuthenticated: widget.isAuthenticated,
+        onRequestLogin: widget.onRequestLogin,
+        onSyncGoalToWealth: (targetCapitalUsd, _, retireAge) {
+          setState(() {
+            _syncedGoalNavUsd = targetCapitalUsd;
+            _syncedGoalRetireAge = retireAge;
+          });
+          _selectTab('wealth');
+        },
+      );
+    } else if (_tab == 'wealth') {
       body = InvestmentPortfolioCinemaPage(
         api: widget.api,
         palette: palette,
@@ -771,16 +896,18 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         userEmail: widget.userEmail,
         onRequestLogin: widget.onRequestLogin,
         onLogout: widget.onLogout,
-        onOpenTickerSnapshot: (sym) => showCinemaTickerSnapshotDrawer(
-          context,
-          api: widget.api,
-          initialSymbol: sym,
-        ),
-        onJumpToFireTab: () => _selectTab('fire'),
+        onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
+        onJumpToFireTab: () => _selectTab('plan'),
         onLanguage: widget.onLanguage,
         onSwitchAccount: widget.onSwitchAccount,
         onUpdatePassword: widget.onUpdatePassword,
         onCreatePairCode: widget.onCreatePairCode,
+        onExploreGuru: (gid) {
+          setState(() => _smartMoneyInitialGuruId = gid);
+          _selectTab('smart_money', smartSub: 'gurus');
+        },
+        prefillTargetNavUsd: _syncedGoalNavUsd,
+        prefillRetireAge: _syncedGoalRetireAge,
       );
     } else if (_tab == 'admin' && _isAdmin) {
       body = _RetentionAdminBoard(api: widget.api, palette: palette);
@@ -791,15 +918,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         asOf: _asOf,
         isAuthenticated: widget.isAuthenticated,
         initialEngine: _radarInitialEngine,
-        onOpenTickerSnapshot: (sym) => showCinemaTickerSnapshotDrawer(
-          context,
-          api: widget.api,
-          initialSymbol: sym,
-        ),
-        onJumpToFireTab: () => _selectTab('fire'),
+        onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
+        onJumpToFireTab: () => _selectTab('plan'),
         onOpenPortfolioOrLogin: () {
           if (widget.isAuthenticated) {
-            _selectTab('portfolio');
+            _selectTab('wealth');
           } else {
             widget.onRequestLogin();
           }
@@ -814,8 +937,8 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     return SingleChildScrollView(
       controller: _scrollCtrl,
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : 22,
-        vertical: compact ? 12 : 18,
+        horizontal: compact ? 10 : 20,
+        vertical: compact ? 10 : 16,
       ),
       child: Center(
         child: ConstrainedBox(
@@ -832,21 +955,16 @@ class _NavTabSpec {
     required this.id,
     required this.icon,
     required this.label,
-    required this.desktopTitle,
     required this.desktopSubtitle,
   });
 
   final String id;
   final IconData icon;
   final String label;
-  final String desktopTitle;
   final String desktopSubtitle;
 }
 
-/// Admin-Only Console:
-/// 1) Zero-PII Retention Telemetry & Entitlements (`GET /api/admin/retention-summary` & `/api/admin/entitlements`)
-/// 2) Full Multi-User Read-Only Portfolio Inspector (`AdminPortfolioDashboard` via `/api/admin/portfolio-users` & `:hash`)
-/// 3) Login Activity Audit (`AdminLoginActivityPanel` via `/api/admin/login-activity`)
+/// Admin-Only Console (Preserves Multi-User Portfolio Viewer & Login Audit 100%):
 class _RetentionAdminBoard extends StatefulWidget {
   const _RetentionAdminBoard({required this.api, required this.palette});
   final ApiClient api;
@@ -866,7 +984,7 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
   @override
   void initState() {
     super.initState();
-    _load();
+    unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -918,7 +1036,7 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(32),
-          child: CircularProgressIndicator(),
+          child: CircularProgressIndicator(color: CinemaColors.mintGlow),
         ),
       );
     }
@@ -927,12 +1045,12 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
     final ret = asMap(r['retention']);
     final readiness = asMap(r['monetizationReadiness']);
     final tierCounts = asMap(e['tierCounts']);
+    final digestSub = asMap(r['digestSubscribers']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CinemaGlassCard(
-          showViewfinderTicks: true,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -944,8 +1062,8 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
                 children: [
                   Text(
                     context.tr(
-                      '创始人留存黏性与收费就绪看板 (Zero-PII)',
-                      'Founder Retention & Monetization Readiness',
+                      '创始人留存、邮件订阅与收费就绪看板 (Zero-PII)',
+                      'Founder Retention, Digest Subscribers & Monetization',
                     ),
                     style: const TextStyle(
                       color: CinemaColors.text,
@@ -985,7 +1103,19 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
                   SizedBox(
                     width: 170,
                     child: CinemaKpiPill(
-                      label: context.tr('PQL (高黏性付费前置)', 'PQL (High-Habit)'),
+                      label: context.tr('免登录邮件订阅', 'Email Subscribers'),
+                      value: '${digestSub['activeCount'] ?? 0}',
+                      subtext: context.tr(
+                        '近 7 日新增 ${digestSub['newLast7d'] ?? 0}',
+                        '+${digestSub['newLast7d'] ?? 0} in 7d',
+                      ),
+                      accent: CinemaColors.mintGlow,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: context.tr('PQL (高黏性)', 'PQL (High-Habit)'),
                       value: '${r['pqlCount'] ?? 0} / ${readiness['targetPql'] ?? 200}',
                       accent: CinemaColors.amber,
                     ),
@@ -993,9 +1123,8 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
                   SizedBox(
                     width: 170,
                     child: CinemaKpiPill(
-                      label: context.tr('创世成员席位', 'Founding Members'),
-                      value:
-                          '${tierCounts['founding_member'] ?? 0} / ${e['foundingMemberCap'] ?? 500}',
+                      label: context.tr('早期会员', 'Early Members'),
+                      value: '${tierCounts['founding_member'] ?? 0}',
                       accent: CinemaColors.lilac,
                     ),
                   ),

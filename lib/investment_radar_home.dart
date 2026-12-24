@@ -1,11 +1,13 @@
 part of 'main.dart';
 
-/// Tab 1 · Home & All-Weather Risk Radar (100% Free, Zero-Login Open Terminal).
-/// Combines:
-///  0. 3-Second Plain-Language Market Verdict Bar + `?` jargon tooltips
-///  1. 3 Tactical Live Engines: Crisis Observatory (Plan D) | CTA Flow Radar | DBMF x KMLM Daily
-///  2. Lower Section: Design-Friendly US Macro Quality, Net Buyback (ex-SBC) & Return Attribution Gauge
-///  3. Compliant Multi-Channel Execution Toolbox + Founding Member CTA + NFA Disclosure
+/// Tab 1 · Market Pulse (`市场脉搏` — 100% Free, Zero-Login Open Terminal).
+/// Inverted above-the-fold hierarchy (Obsidian Terminal v2.0):
+///  0. 2-Layer Plain-Language Market Verdict + 3 Universal Temperature Lights
+///  1. 40px Zero-Login Friday 30s Market Digest Subscribe Strip
+///  2. 38px Single-Row Segmented Tabs:
+///     - `macro` (DEFAULT!): US Macro Quality, Net Buyback (ex-SBC) & 4-Factor Return Attribution
+///     - `cta`: Institutional CTA Trend (DBMF x KMLM Daily + collapsible Carver 6-Speed EWMAC)
+///     - `crisis`: Advanced Hedge Lab (Plan D Crisis Observatory — preserved 100% for power users)
 class InvestmentRadarHomePage extends StatefulWidget {
   const InvestmentRadarHomePage({
     super.key,
@@ -16,7 +18,7 @@ class InvestmentRadarHomePage extends StatefulWidget {
     required this.onOpenTickerSnapshot,
     required this.onJumpToFireTab,
     required this.onOpenPortfolioOrLogin,
-    this.initialEngine = 'crisis',
+    this.initialEngine = 'macro',
     this.crisisSelection = const {},
     this.ctaSelection = const {},
     this.onCrisisSelection,
@@ -30,7 +32,7 @@ class InvestmentRadarHomePage extends StatefulWidget {
   final ValueChanged<String> onOpenTickerSnapshot;
   final VoidCallback onJumpToFireTab;
   final VoidCallback onOpenPortfolioOrLogin;
-  final String initialEngine; // 'crisis' | 'cta' | 'dbmf'
+  final String initialEngine; // 'macro' | 'cta' | 'crisis'
   final Map<String, dynamic> crisisSelection;
   final Map<String, dynamic> ctaSelection;
   final ValueChanged<Map<String, dynamic>>? onCrisisSelection;
@@ -44,18 +46,30 @@ class InvestmentRadarHomePage extends StatefulWidget {
 class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
   late String _activeEngine = _normalizeEngine(widget.initialEngine);
   Map<String, dynamic>? _verdictPayload;
+  bool _showCarverAdvanced = false;
+
+  // 40px Zero-Login Friday Digest Bar state
+  final TextEditingController _digestEmailCtrl = TextEditingController();
+  bool _digestSubmitting = false;
+  bool _digestSubscribed = false;
+  String? _digestError;
 
   String _normalizeEngine(String raw) {
-    if (raw == 'cta' || raw == 'cta_radar') return 'cta';
-    if (raw == 'dbmf' || raw == 'dbmf_kmlm') return 'dbmf';
-    return 'crisis';
+    final clean = raw.trim().toLowerCase();
+    if (clean == 'cta' || clean == 'cta_radar' || clean == 'dbmf' || clean == 'dbmf_kmlm') {
+      return 'cta';
+    }
+    if (clean == 'crisis' || clean == 'hedge' || clean == 'pland') {
+      return 'crisis';
+    }
+    return 'macro';
   }
 
   @override
   void initState() {
     super.initState();
-    _loadVerdict();
-    fireTelemetryEvent('page_view', tab: 'radar', detail: _activeEngine);
+    unawaited(_loadVerdict());
+    fireTelemetryEvent('page_view', tab: 'pulse', detail: _activeEngine);
   }
 
   @override
@@ -66,24 +80,72 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
     }
   }
 
+  @override
+  void dispose() {
+    _digestEmailCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadVerdict() async {
     try {
       final res = await widget.api.getJson('/api/public/verdict');
       if (!mounted) return;
       setState(() => _verdictPayload = res);
+    } catch (_) {}
+  }
+
+  Future<void> _subscribeDigest() async {
+    final email = _digestEmailCtrl.text.trim();
+    if (!email.contains('@') || !email.contains('.')) {
+      setState(() {
+        _digestError = context.tr('请输入有效邮箱地址', 'Enter a valid email');
+      });
+      return;
+    }
+    setState(() {
+      _digestSubmitting = true;
+      _digestError = null;
+    });
+    try {
+      final res = await http
+          .post(
+            apiUri('/api/public/digest-subscribe'),
+            headers: const {'content-type': 'application/json'},
+            body: jsonEncode({
+              'email': email,
+              'locale': appLanguageCode(context.language),
+              'source': 'pulse_home_bar',
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (!mounted) return;
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        fireTelemetryEvent('digest_subscribed', tab: 'pulse', detail: 'home_bar');
+        setState(() {
+          _digestSubmitting = false;
+          _digestSubscribed = true;
+        });
+      } else {
+        setState(() {
+          _digestSubmitting = false;
+          _digestError = context.tr('订阅失败，请稍后重试', 'Subscribe failed, retry');
+        });
+      }
     } catch (_) {
-      // Non-blocking: engines below load independently.
+      if (mounted) {
+        setState(() {
+          _digestSubmitting = false;
+          _digestError = context.tr('网络波动，请重试', 'Network error, retry');
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 680;
     final verdict = asMap(_verdictPayload?['verdict']);
     final telemetry = asMap(verdict['telemetry']);
-    final seats = asMap(_verdictPayload?['foundingSeats']);
-    final seatsRemaining = seats['remaining'] is num
-        ? (seats['remaining'] as num).toInt()
-        : null;
 
     final tone = text(verdict['tone'], 'mint');
     final toneColor = tone == 'coral'
@@ -94,23 +156,25 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
 
     final badgeText = verdict.isNotEmpty
         ? context.tr(text(verdict['badgeZh']), text(verdict['badgeEn']))
-        : context.tr('实时风控引擎就绪', 'Live Risk Engines Online');
+        : context.tr('美股实时脉搏在线', 'Live Market Pulse');
     final headlineText = verdict.isNotEmpty
         ? context.tr(text(verdict['headlineZh']), text(verdict['headlineEn']))
         : context.tr(
-            '正在汇总危机观测、CTA 资金流、DBMF × KMLM 期货持仓与美股 PIT 宏观质量读数…',
-            'Synthesizing Crisis Observatory, CTA Flow Radar, DBMF x KMLM futures, and PIT US Macro Quality…',
+            '正在同步美股 PIT 盈利质量、真实净回购、DBMF × KMLM 机构期货持仓与恐慌温度…',
+            'Syncing PIT US earnings quality, ex-SBC net buybacks, DBMF x KMLM institutional futures, and volatility gauges…',
           );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 0. 3-Second Plain-Language Market Verdict Bar
+        // 0. Ultra-Clean 2-Layer Plain-Language Market Verdict + 3 Universal Temperature Lights
         CinemaGlassCard(
           key: const ValueKey('radar-verdict-bar'),
-          showViewfinderTicks: true,
-          accentBorder: toneColor.withValues(alpha: 0.42),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          accentBorder: toneColor.withValues(alpha: 0.35),
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 16,
+            vertical: compact ? 11 : 13,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -120,110 +184,275 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  CinemaStatusBeacon(label: badgeText, color: toneColor, compact: true),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      CinemaStatusBeacon(label: badgeText, color: toneColor),
-                      Text(
-                        context.tr('今日 3 秒人话总判', '3-SECOND VERDICT'),
-                        style: const TextStyle(
-                          color: CinemaColors.faint,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
                       if (telemetry['vix'] != null)
                         _miniTelemetryChip(
-                          'VIX ${number(telemetry['vix']).toStringAsFixed(1)}',
+                          '${context.tr('恐慌 VIX', 'VIX')} ${number(telemetry['vix']).toStringAsFixed(1)}',
                           number(telemetry['vix']) >= 25
                               ? CinemaColors.coral
                               : CinemaColors.sky,
                         ),
                       if (telemetry['dbmfEquityNetPct'] != null)
                         _miniTelemetryChip(
-                          'DBMF ${context.tr('股指', 'Eq')} ${number(telemetry['dbmfEquityNetPct']) >= 0 ? '+' : ''}${number(telemetry['dbmfEquityNetPct']).toStringAsFixed(0)}%',
+                          '${context.tr('CTA 股指', 'CTA Eq')} ${number(telemetry['dbmfEquityNetPct']) >= 0 ? '+' : ''}${number(telemetry['dbmfEquityNetPct']).toStringAsFixed(0)}%',
                           number(telemetry['dbmfEquityNetPct']) >= 0
-                              ? CinemaColors.mint
+                              ? CinemaColors.mintGlow
                               : CinemaColors.coral,
                         ),
                       if (telemetry['nasdaqNetBuybackPct'] != null)
                         _miniTelemetryChip(
-                          'NDX ${context.tr('净回购', 'NetBB')} ${number(telemetry['nasdaqNetBuybackPct']).toStringAsFixed(2)}%',
+                          '${context.tr('NDX 净回购', 'NDX NetBB')} ${number(telemetry['nasdaqNetBuybackPct']).toStringAsFixed(2)}%',
                           number(telemetry['nasdaqNetBuybackPct']) < 0.50
                               ? CinemaColors.amber
                               : CinemaColors.mintGlow,
                         ),
-                      CinemaGlossaryTip(
-                        term: 'EWMAC / 125DTE / OPRA Skew',
-                        explanationZh:
-                            'EWMAC 是机构 CTA 趋势动量指标；125DTE 是约 4 个月到期的保护性看跌期权；OPRA Skew 反映市场对暴跌保险的溢价贵贱。',
-                        explanationEn:
-                            'EWMAC tracks institutional CTA trend momentum; 125DTE refers to approx. 4-month protective puts; OPRA Skew gauges crash-insurance pricing.',
-                      ),
                     ],
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
                 headlineText,
                 style: const TextStyle(
                   color: CinemaColors.text,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w600,
-                  height: 1.48,
+                  height: 1.45,
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
 
-        // 1. Tactical 3-Engine Selector Strip (Crisis Observatory | CTA Flow | DBMF x KMLM)
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _engineButton(
-              context,
-              id: 'crisis',
-              icon: Icons.shield_outlined,
-              accent: CinemaColors.mintGlow,
-              title: context.tr('① 危机观测 · Plan D', '1. Crisis Observatory'),
-              subtitle: context.tr('MIT OPRA 期权 × VIX 期限', 'OPRA Puts x VIX Term'),
+        // 1. 40px Zero-Login Friday 30s Market Digest Capture Bar (Guests Only)
+        if (!widget.isAuthenticated && !_digestSubscribed) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const ValueKey('pulse-digest-bar'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: CinemaColors.surface1,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: CinemaColors.mintGlow.withValues(alpha: 0.25),
+              ),
             ),
-            _engineButton(
-              context,
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.mail_outline_rounded,
+                            size: 15,
+                            color: CinemaColors.mintGlow,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              context.tr(
+                                '周五收盘 30 秒免费简报：净回购 · CTA 翻转 · 大师 13F',
+                                'Free Friday 30s Brief: Net Buyback · CTA Flips · 13F Moves',
+                              ),
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: _digestInput()),
+                          const SizedBox(width: 8),
+                          _digestButton(),
+                        ],
+                      ),
+                      if (_digestError != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          _digestError!,
+                          style: const TextStyle(
+                            color: CinemaColors.coral,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ],
+                  )
+                : Row(
+                    children: [
+                      const Icon(
+                        Icons.mail_outline_rounded,
+                        size: 16,
+                        color: CinemaColors.mintGlow,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr(
+                            '免登录免费订阅「周五收盘 30 秒简报」：美股估值温度 · CTA 仓位翻转 · 大师 13F 调仓',
+                            'Free Friday 30s Brief (No Login): US Valuation Pulse · CTA Flips · Guru 13F Moves',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      SizedBox(width: 215, child: _digestInput()),
+                      const SizedBox(width: 8),
+                      _digestButton(),
+                    ],
+                  ),
+          ),
+        ] else if (_digestSubscribed) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: CinemaColors.mintGlow.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: CinemaColors.mintGlow.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: 16,
+                  color: CinemaColors.mintGlow,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.tr(
+                      '已订阅周五收盘 30 秒免费简报！您随时可一键退订。',
+                      'Subscribed to the Free Friday 30s Market Brief! Unsubscribe anytime.',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+
+        // 2. Crisp 38px Single-Row Segmented Tabs (Default = Universal Macro Quality & Buybacks!)
+        CinemaSegmentedTabs(
+          selected: _activeEngine,
+          items: [
+            (
+              id: 'macro',
+              icon: Icons.bar_chart_rounded,
+              label: context.tr('宏观质量与净回购', 'Macro & Net Buybacks'),
+            ),
+            (
               id: 'cta',
               icon: Icons.waves_rounded,
-              accent: CinemaColors.sky,
-              title: context.tr('② CTA 资金流雷达', '2. CTA Flow Radar'),
-              subtitle: context.tr('Carver 6 速 EWMAC × 13F', '6-Speed EWMAC x 13F'),
+              label: context.tr('机构 CTA 趋势 (DBMF×KMLM)', 'CTA Trends (DBMF×KMLM)'),
             ),
-            _engineButton(
-              context,
-              id: 'dbmf',
-              icon: Icons.track_changes_rounded,
-              accent: CinemaColors.amber,
-              title: context.tr('③ DBMF × KMLM 每日持仓', '3. DBMF x KMLM Daily'),
-              subtitle: context.tr('32 期货多空翻转 × 点位判别', '32 Futures Flips & Matrix'),
+            (
+              id: 'crisis',
+              icon: Icons.shield_outlined,
+              label: context.tr('进阶对冲实验室 (Plan D)', 'Hedge Lab (Plan D)'),
             ),
           ],
+          onSelected: (next) {
+            setState(() => _activeEngine = next);
+            fireTelemetryEvent('pulse_subtab_switch', tab: 'pulse', detail: next);
+          },
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
 
-        // Active Tactical Engine Body
-        if (_activeEngine == 'crisis')
+        // 3. Active Engine Content
+        if (_activeEngine == 'macro')
+          UsMarketQualityGaugePanel(
+            api: widget.api,
+            onJumpToFireTab: widget.onJumpToFireTab,
+            onOpenTicker: widget.onOpenTickerSnapshot,
+          )
+        else if (_activeEngine == 'cta') ...[
+          DbmfKmlmDailyPanel(api: widget.api),
+          const SizedBox(height: 12),
+          // Collapsible Advanced Carver 6-Speed EWMAC Drawer (zero top-level clutter!)
+          CinemaGlassCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  key: const ValueKey('pulse-carver-toggle'),
+                  borderRadius: BorderRadius.circular(9),
+                  onTap: () =>
+                      setState(() => _showCarverAdvanced = !_showCarverAdvanced),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.tune_rounded,
+                          size: 16,
+                          color: CinemaColors.mintGlow,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            context.tr(
+                              '展开量化进阶：Carver 6 速 EWMAC 趋势动量 × 13F 机构资金流雷达',
+                              'Expand Quant Deep-Dive: Carver 6-Speed EWMAC Momentum & CTA Flow Radar',
+                            ),
+                            style: const TextStyle(
+                              color: CinemaColors.text,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          _showCarverAdvanced
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                          color: CinemaColors.muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_showCarverAdvanced) ...[
+                  const SizedBox(height: 12),
+                  CtaFlowRadarPanel(
+                    api: widget.api,
+                    palette: widget.palette,
+                    asOf: widget.asOf,
+                    onCompany: widget.onOpenTickerSnapshot,
+                    initialSelection: widget.ctaSelection,
+                    onSelection: widget.onCtaSelection,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ] else
           CrisisObservatoryPanel(
             api: widget.api,
             palette: widget.palette,
@@ -231,45 +460,70 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
             onCompany: widget.onOpenTickerSnapshot,
             initialSelection: widget.crisisSelection,
             onSelection: widget.onCrisisSelection,
-          )
-        else if (_activeEngine == 'cta')
-          CtaFlowRadarPanel(
-            api: widget.api,
-            palette: widget.palette,
-            asOf: widget.asOf,
-            onCompany: widget.onOpenTickerSnapshot,
-            initialSelection: widget.ctaSelection,
-            onSelection: widget.onCtaSelection,
-          )
-        else
-          DbmfKmlmDailyPanel(api: widget.api),
+          ),
 
         const SizedBox(height: 18),
 
-        // 2. Tab 1 Lower Section — US Macro Quality, Net Buyback & Return Attribution Gauge
-        UsMarketQualityGaugePanel(
-          api: widget.api,
-          onJumpToFireTab: widget.onJumpToFireTab,
-        ),
-
-        const SizedBox(height: 18),
-
-        // 3. Compliant Multi-Channel Execution Toolbox + Founding Member CTA + NFA
+        // 4. Clean Compliant Footer + NFA Disclosure (Zero empty-restaurant seat counters)
         CinemaExecutionToolbox(
           isAuthenticated: widget.isAuthenticated,
-          foundingSeatsRemaining: seatsRemaining,
           onOpenPortfolioOrLogin: widget.onOpenPortfolioOrLogin,
         ),
       ],
     );
   }
 
+  Widget _digestInput() => SizedBox(
+    height: 32,
+    child: TextField(
+      key: const ValueKey('pulse-digest-email-input'),
+      controller: _digestEmailCtrl,
+      keyboardType: TextInputType.emailAddress,
+      onSubmitted: (_) => unawaited(_subscribeDigest()),
+      style: const TextStyle(color: CinemaColors.text, fontSize: 12),
+      decoration: InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: CinemaColors.surface2,
+        hintText: context.tr('输入邮箱接收周五简报…', 'Your email for Friday Brief…'),
+        hintStyle: const TextStyle(color: CinemaColors.faint, fontSize: 11.5),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: CinemaColors.border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: CinemaColors.border),
+        ),
+      ),
+    ),
+  );
+
+  Widget _digestButton() => FilledButton(
+    key: const ValueKey('pulse-digest-submit-btn'),
+    style: FilledButton.styleFrom(
+      backgroundColor: CinemaColors.mintGlow,
+      foregroundColor: const Color(0xFF04120D),
+      minimumSize: const Size(74, 32),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
+    onPressed: _digestSubmitting ? null : _subscribeDigest,
+    child: Text(
+      _digestSubmitting
+          ? context.tr('提交中', 'Saving')
+          : context.tr('免费订阅', 'Subscribe'),
+      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+    ),
+  );
+
   Widget _miniTelemetryChip(String textStr, Color color) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(7),
         border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Text(
@@ -279,64 +533,6 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
           fontSize: 11,
           fontWeight: FontWeight.w700,
           fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-    );
-  }
-
-  Widget _engineButton(
-    BuildContext context, {
-    required String id,
-    required IconData icon,
-    required Color accent,
-    required String title,
-    required String subtitle,
-  }) {
-    final active = _activeEngine == id;
-    return InkWell(
-      key: ValueKey('radar-engine-$id'),
-      borderRadius: BorderRadius.circular(13),
-      onTap: () {
-        setState(() => _activeEngine = id);
-        fireTelemetryEvent('tab_switch', tab: 'radar', detail: id);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-        decoration: BoxDecoration(
-          color: active ? accent.withValues(alpha: 0.16) : CinemaColors.glass,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(
-            color: active ? accent.withValues(alpha: 0.62) : CinemaColors.border,
-            width: active ? 1.2 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 17, color: active ? accent : CinemaColors.muted),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    color: active ? CinemaColors.text : CinemaColors.muted,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    color: active ? accent.withValues(alpha: 0.9) : CinemaColors.faint,
-                    fontSize: 10.5,
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );

@@ -4,24 +4,267 @@ part of 'main.dart';
 /// zero-login open-terminal tabs (Desktop & Mobile parity).
 class CinemaColors {
   static const Color bgDeep = Color(0xFF06090E);
-  static const Color bgMid = Color(0xFF0C131D);
+  static const Color canvas = bgDeep;
+  static const Color bgMid = Color(0xFF0B121C);
   static const Color bgBottom = Color(0xFF04070C);
-  static const Color glass = Color(0xDB0D141E);
-  static const Color glassElevated = Color(0xEA121C2A);
-  static const Color glassSubtle = Color(0xB80A1018);
-  static const Color border = Color(0x16FFFFFF);
-  static const Color borderBright = Color(0x28FFFFFF);
-  static const Color grid = Color(0x1282AFDC);
-  static const Color text = Color(0xFFEDF1F5);
-  static const Color muted = Color(0xFF94A5B6);
-  static const Color faint = Color(0xFF647587);
+  static const Color glass = Color(0xF20D141E);
+  static const Color surface1 = Color(0xFF0D141E);
+  static const Color glassElevated = Color(0xF5131D2B);
+  static const Color surface2 = Color(0xFF131D2B);
+  static const Color glassSubtle = Color(0xCC090E16);
+  static const Color border = Color(0x13FFFFFF);
+  static const Color borderBright = Color(0x24FFFFFF);
+  static const Color grid = Color(0x0782AFDC);
+  static const Color text = Color(0xFFEDF2F7);
+  static const Color muted = Color(0xFF9BA9B9);
+  static const Color faint = Color(0xFF748599);
   static const Color mint = Color(0xFF80C6A8);
   static const Color mintGlow = Color(0xFF5CE0B5);
   static const Color sky = Color(0xFF7DB8F0);
   static const Color amber = Color(0xFFF2BC60);
   static const Color lilac = Color(0xFFB8A1EA);
-  static const Color coral = Color(0xFFEC8C98);
+  static const Color coral = Color(0xFFEC7B8A);
   static const Color coralAlert = Color(0xFFFF6B81);
+}
+
+/// Human-friendly Wilkinson / Heckbert 1-2-2.5-5 nice-ticks calculator.
+class CinemaNiceScale {
+  const CinemaNiceScale({
+    required this.min,
+    required this.max,
+    required this.step,
+    required this.ticks,
+  });
+
+  final double min;
+  final double max;
+  final double step;
+  final List<double> ticks;
+}
+
+CinemaNiceScale computeCinemaNiceScale(
+  double rawMin,
+  double rawMax, {
+  int targetTicks = 5,
+}) {
+  var lo = rawMin;
+  var hi = rawMax;
+  if (!lo.isFinite || !hi.isFinite) {
+    return const CinemaNiceScale(min: 0, max: 100, step: 25, ticks: [0, 25, 50, 75, 100]);
+  }
+  if ((hi - lo).abs() < 1e-9) {
+    final pad = lo == 0 ? 1.0 : lo.abs() * 0.15;
+    lo -= pad;
+    hi += pad;
+  }
+  final span = hi - lo;
+  final roughStep = span / math.max(2, targetTicks - 1);
+  final mag = math.pow(10, (math.log(roughStep) / math.ln10).floor()).toDouble();
+  final residual = roughStep / mag;
+  final double niceNorm = residual <= 1.2
+      ? 1.0
+      : residual <= 2.2
+          ? 2.0
+          : residual <= 3.0
+              ? 2.5
+              : residual <= 6.0
+                  ? 5.0
+                  : 10.0;
+  final step = niceNorm * mag;
+  final niceMin = (lo / step).floor() * step;
+  final niceMax = (hi / step).ceil() * step;
+  final ticks = <double>[];
+  for (var v = niceMin; v <= niceMax + step * 0.01; v += step) {
+    final rounded = (v.abs() < step * 1e-6) ? 0.0 : v;
+    ticks.add(rounded);
+    if (ticks.length > 10) break;
+  }
+  return CinemaNiceScale(min: niceMin, max: niceMax, step: step, ticks: ticks);
+}
+
+/// Format large market caps cleanly (`$3.75T`, `$342B`, `$850M`).
+String formatCinemaMarketCap(double? billions) {
+  if (billions == null || !billions.isFinite || billions <= 0) return '—';
+  if (billions >= 1000) return '\$${(billions / 1000).toStringAsFixed(2)}T';
+  if (billions >= 10) return '\$${_commaFormat(billions, decimals: 0)}B';
+  if (billions >= 1) return '\$${billions.toStringAsFixed(1)}B';
+  return '\$${(billions * 1000).toStringAsFixed(0)}M';
+}
+
+/// Format an integer with thousands commas (`5,969`).
+String formatCinemaInt(num? value) {
+  if (value == null || !value.isFinite) return '—';
+  return _commaFormat(value.roundToDouble(), decimals: 0);
+}
+
+/// Format dollar amount in USD (`$12.4B`, `$840M`, `$42.5k`) for financial statements.
+String formatCinemaStatementUsd(double? rawUsd, {bool signed = false}) {
+  if (rawUsd == null || !rawUsd.isFinite) return '—';
+  final sign = rawUsd < 0 ? '-' : (signed && rawUsd > 0 ? '+' : '');
+  final abs = rawUsd.abs();
+  if (abs >= 1e12) return '$sign\$${(abs / 1e12).toStringAsFixed(2)}T';
+  if (abs >= 1e9) return '$sign\$${(abs / 1e9).toStringAsFixed(abs >= 100e9 ? 1 : 2)}B';
+  if (abs >= 1e6) return '$sign\$${(abs / 1e6).toStringAsFixed(abs >= 100e6 ? 0 : 1)}M';
+  if (abs >= 1e3) return '$sign\$${(abs / 1e3).toStringAsFixed(0)}k';
+  return '$sign\$${abs.toStringAsFixed(0)}';
+}
+
+/// Draw an opaque pill callout anchored to a horizontal reference line so text NEVER collides with dashed lines.
+void paintCinemaRefPill(
+  Canvas canvas,
+  String textStr,
+  Offset anchorTopLeft,
+  Color accent, {
+  double fontSize = 9.5,
+}) {
+  final tp = TextPainter(
+    text: TextSpan(
+      text: textStr,
+      style: TextStyle(
+        color: accent,
+        fontSize: fontSize,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final rect = RRect.fromRectAndRadius(
+    Rect.fromLTWH(anchorTopLeft.dx, anchorTopLeft.dy, tp.width + 10, tp.height + 4),
+    const Radius.circular(5),
+  );
+  canvas.drawRRect(rect, Paint()..color = const Color(0xF50D141E));
+  canvas.drawRRect(
+    rect,
+    Paint()
+      ..color = accent.withValues(alpha: 0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85,
+  );
+  tp.paint(canvas, Offset(anchorTopLeft.dx + 5, anchorTopLeft.dy + 2));
+}
+
+/// Sleek 38px single-row horizontal segmented pill switcher (Desktop & Mobile — zero 200px vertical bricks).
+class CinemaSegmentedTabs extends StatelessWidget {
+  const CinemaSegmentedTabs({
+    super.key,
+    required this.selected,
+    required this.items,
+    required this.onSelected,
+  });
+
+  final String selected;
+  final List<({String id, IconData icon, String label})> items;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: CinemaColors.glassSubtle,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: CinemaColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: items.map((item) {
+            final active = item.id == selected;
+            return InkWell(
+              key: ValueKey('seg-tab-${item.id}'),
+              borderRadius: BorderRadius.circular(7),
+              onTap: () => onSelected(item.id),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active
+                      ? CinemaColors.mintGlow.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(7),
+                  border: active
+                      ? Border.all(color: CinemaColors.mintGlow.withValues(alpha: 0.38))
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      item.icon,
+                      size: 14.5,
+                      color: active ? CinemaColors.mintGlow : CinemaColors.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: active ? CinemaColors.text : CinemaColors.muted,
+                        fontSize: 12.5,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek 38x22 Obsidian Toggle Switch replacing clunky Material 3 giant switch.
+class CinemaMiniSwitch extends StatelessWidget {
+  const CinemaMiniSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        width: 38,
+        height: 22,
+        padding: const EdgeInsets.all(2.5),
+        decoration: BoxDecoration(
+          color: value
+              ? CinemaColors.mintGlow.withValues(alpha: 0.28)
+              : const Color(0xFF1A2433),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: value
+                ? CinemaColors.mintGlow.withValues(alpha: 0.7)
+                : CinemaColors.borderBright,
+          ),
+        ),
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 160),
+          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            width: 15,
+            height: 15,
+            decoration: BoxDecoration(
+              color: value ? CinemaColors.mintGlow : CinemaColors.muted,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 enum AppCurrency { usd, cny }
@@ -158,10 +401,11 @@ class CurrencySegment extends StatelessWidget {
     }
 
     return Container(
+      height: 32,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: CinemaColors.glassSubtle,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: CinemaColors.border),
       ),
       child: Row(
@@ -250,51 +494,45 @@ class CinemaGlassCard extends StatelessWidget {
     final borderColor = accentBorder ?? CinemaColors.border;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: CustomPaint(
-        foregroundPainter: showViewfinderTicks
-            ? _ViewfinderTicksPainter(
-                color: (accentBorder ?? CinemaColors.mint).withValues(alpha: 0.45),
-              )
-            : null,
-        child: Container(
-          decoration: BoxDecoration(
-            color: CinemaColors.glass,
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: borderColor, width: 1),
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xE8131E2D), Color(0xDC0B111A)],
-            ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: CinemaColors.glass,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: borderColor, width: 1),
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xF0111A27), Color(0xEB0B111A)],
           ),
-          child: Stack(
-            children: [
-              Positioned(
-                top: 0,
-                left: 16,
-                right: 16,
-                child: Container(
-                  height: 1,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.transparent,
-                        Colors.white.withValues(alpha: 0.14),
-                        Colors.transparent,
-                      ],
-                    ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: 16,
+              right: 16,
+              child: Container(
+                height: 1,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      Colors.transparent,
+                      Colors.white.withValues(alpha: 0.11),
+                      Colors.transparent,
+                    ],
                   ),
                 ),
               ),
-              Padding(padding: padding, child: child),
-            ],
-          ),
+            ),
+            Padding(padding: padding, child: child),
+          ],
         ),
       ),
     );
   }
 }
 
+// ignore: unused_element
 class _ViewfinderTicksPainter extends CustomPainter {
   _ViewfinderTicksPainter({required this.color});
   final Color color;
@@ -576,6 +814,13 @@ Future<bool> exportCinemaWidgetToPng(
   }
 }
 
+String? _activeTelemetryUserHash;
+
+void setTelemetryUserIdentity(String? rawUserId) {
+  final clean = (rawUserId ?? '').trim();
+  _activeTelemetryUserHash = clean.isEmpty ? null : clean;
+}
+
 /// Fire-and-forget zero-PII retention telemetry event emitter.
 void fireTelemetryEvent(
   String event, {
@@ -592,6 +837,8 @@ void fireTelemetryEvent(
             headers: const {'content-type': 'application/json'},
             body: jsonEncode({
               'visitorId': readOrCreateVisitorId(),
+              if (_activeTelemetryUserHash != null)
+                'userHash': _activeTelemetryUserHash,
               'event': event,
               'tab': tab,
               'detail': detail,
@@ -718,7 +965,6 @@ class _CinemaExecutionToolboxState extends State<CinemaExecutionToolbox> {
 
   @override
   Widget build(BuildContext context) {
-    final seats = widget.foundingSeatsRemaining;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -727,55 +973,39 @@ class _CinemaExecutionToolboxState extends State<CinemaExecutionToolbox> {
             padding: const EdgeInsets.only(bottom: 12),
             child: CinemaGlassCard(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              accentBorder: CinemaColors.mint.withValues(alpha: 0.35),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 10,
+              accentBorder: CinemaColors.mint.withValues(alpha: 0.32),
+              child: Row(
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 2),
-                        child: Icon(
-                          Icons.auto_graph_rounded,
-                          size: 18,
-                          color: CinemaColors.mintGlow,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          seats != null
-                              ? context.tr(
-                                  '想记录自己的净值、入金柱与年度目标？10 秒免费登录开启「我的资产」（前 500 名建账获 Founding Member 徽章 · 余 $seats 席）',
-                                  'Track your own NAV, deposit bars & annual targets in 10 seconds (Founding Member badge for first 500 builders · $seats seats left)',
-                                )
-                              : context.tr(
-                                  '想记录自己的净值、入金柱与年度目标？10 秒免费登录开启「我的资产」',
-                                  'Track your own NAV, deposit bars & annual targets — sign in free in 10 seconds',
-                                ),
-                          style: const TextStyle(
-                            color: CinemaColors.text,
-                            fontSize: 12.5,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const Icon(
+                    Icons.auto_graph_rounded,
+                    size: 18,
+                    color: CinemaColors.mintGlow,
                   ),
-                  FilledButton.tonalIcon(
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        '想同步自己的真实净值、持仓 13F 预警与年度目标？15 秒免费登录开启「我的财富」',
+                        'Track your real NAV, 13F portfolio alerts & annual goals — sign in free in 15s',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 12.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.tonal(
                     style: FilledButton.styleFrom(
-                      backgroundColor: CinemaColors.mint.withValues(alpha: 0.18),
+                      backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.16),
                       foregroundColor: CinemaColors.mintGlow,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
                     onPressed: widget.onOpenPortfolioOrLogin,
-                    icon: const Icon(Icons.login_rounded, size: 16),
-                    label: Text(
-                      context.tr('免费开启我的资产', 'Open My Portfolio Free'),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    child: Text(
+                      context.tr('开启我的财富', 'Open Wealth'),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],

@@ -72,6 +72,8 @@ part 'investment_dbmf_macro_sections.dart';
 part 'investment_radar_home.dart';
 part 'investment_fire_lifecycle.dart';
 part 'investment_copycat_hub.dart';
+part 'investment_stock_cinema_sheet.dart';
+part 'investment_smart_money_cinema.dart';
 part 'investment_portfolio_cinema.dart';
 part 'investment_open_terminal.dart';
 
@@ -1608,6 +1610,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     if (await _ensureSupabaseReady(retry: retry)) {
       final client = Supabase.instance.client;
       _session = client.auth.currentSession;
+      setTelemetryUserIdentity(_session?.user.id);
       _authSub = client.auth.onAuthStateChange.listen(
         (event) {
           if (!mounted) return;
@@ -1618,9 +1621,11 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
               _authMessageEn = null;
             }
           });
+          setTelemetryUserIdentity(event.session?.user.id);
           if (event.event == AuthChangeEvent.signedIn &&
               event.session != null) {
             stripBrowserAuthCallbackParams();
+            fireTelemetryEvent('login_success', tab: 'wealth');
             final api = ApiClient(() => event.session!.accessToken);
             unawaited(recordAuthenticatedVisit(api));
             unawaited(
@@ -2944,21 +2949,25 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ],
                               ),
                             ),
-                            LanguageSegment(
-                              language: widget.language,
-                              onLanguage: widget.onLanguage,
-                              palette: palette,
-                            ),
+                            if (mobileViewport || standalone)
+                              LanguageSegment(
+                                language: widget.language,
+                                onLanguage: widget.onLanguage,
+                                palette: palette,
+                              ),
                           ],
                         ),
                         SizedBox(height: compact ? 16 : 20),
                         Text(
                           mobileViewport
-                              ? context.tr('登录我的组合', 'Sign in to Portfolio')
-                              : context.tr('登录投研工作台', 'Sign in to Terminal'),
+                              ? context.tr('登录我的财富', 'Sign in to My Wealth')
+                              : context.tr(
+                                  '登录 ThesisForge 财富工作台',
+                                  'Sign in to ThesisForge Wealth OS',
+                                ),
                           style: TextStyle(
                             color: palette.text,
-                            fontSize: compact ? 23 : 27,
+                            fontSize: compact ? 22 : 25,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.5,
                           ),
@@ -2967,12 +2976,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         Text(
                           mobileViewport
                               ? context.tr(
-                                  'App 原生免跳出直登 · 实时追踪净值、持仓、已实现盈亏与股息。',
-                                  '100% in-app sign-in · Track net worth, holdings, realized P&L & dividends.',
+                                  '同步个人组合净值、定投目标、IBKR 持仓与 13F 提醒。',
+                                  'Sync net worth, deposit goals, IBKR holdings & 13F alerts.',
                                 )
                               : context.tr(
-                                  '整合真实组合净值、13F 机构流向、量化策略与公司估值。',
-                                  'Connected portfolio NAV, 13F institutional flows, audited strategies, and company valuation.',
+                                  '免费解锁云端年度定投目标、IBKR Flex 净值自动同步与关注个股 13F 变动提醒。',
+                                  'Free cloud sync for annual deposit goals, IBKR Flex NAV tracking, and 13F watchlist alerts.',
                                 ),
                           style: TextStyle(
                             color: palette.muted,
@@ -2985,10 +2994,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           Container(
                             padding: const EdgeInsets.all(3),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0D0F14),
-                              borderRadius: BorderRadius.circular(12),
+                              color: CinemaColors.canvas,
+                              borderRadius: BorderRadius.circular(10),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: .06),
+                                color: CinemaColors.border,
                               ),
                             ),
                             child: Row(
@@ -2996,7 +3005,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Expanded(
                                   child: InkWell(
                                     key: const ValueKey('login-mode-code'),
-                                    borderRadius: BorderRadius.circular(9),
+                                    borderRadius: BorderRadius.circular(8),
                                     onTap: () => setState(() {
                                       _authMode = 'code';
                                       _otpError = null;
@@ -3006,21 +3015,21 @@ class _LoginScreenState extends State<LoginScreen> {
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: _authMode == 'code'
-                                            ? const Color(0xFF1F2735)
+                                            ? CinemaColors.surface2
                                             : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(9),
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
                                         context.tr(
-                                          '6 位验证码 / 免密',
-                                          '6-Digit Code',
+                                          '6 位邮箱验证码',
+                                          '6-Digit Email Code',
                                         ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color: _authMode == 'code'
-                                              ? Colors.white
-                                              : const Color(0xFF94A3B8),
+                                              ? CinemaColors.text
+                                              : CinemaColors.muted,
                                           fontSize: 12.5,
                                           fontWeight: _authMode == 'code'
                                               ? FontWeight.w700
@@ -3033,7 +3042,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Expanded(
                                   child: InkWell(
                                     key: const ValueKey('login-mode-password'),
-                                    borderRadius: BorderRadius.circular(9),
+                                    borderRadius: BorderRadius.circular(8),
                                     onTap: () => setState(() {
                                       _authMode = 'password';
                                       _otpError = null;
@@ -3043,21 +3052,26 @@ class _LoginScreenState extends State<LoginScreen> {
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
                                         color: _authMode == 'password'
-                                            ? const Color(0xFF1F2735)
+                                            ? CinemaColors.surface2
                                             : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(9),
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
-                                        context.tr(
-                                          '密码直登 · FaceID',
-                                          'Password · FaceID',
-                                        ),
+                                        (mobileViewport || standalone)
+                                            ? context.tr(
+                                                '密码直登 · FaceID',
+                                                'Password · FaceID',
+                                              )
+                                            : context.tr(
+                                                '邮箱密码登录',
+                                                'Email & Password',
+                                              ),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color: _authMode == 'password'
-                                              ? Colors.white
-                                              : const Color(0xFF94A3B8),
+                                              ? CinemaColors.text
+                                              : CinemaColors.muted,
                                           fontSize: 12.5,
                                           fontWeight: _authMode == 'password'
                                               ? FontWeight.w700
@@ -3077,10 +3091,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             key: const ValueKey('login-email-otp-card'),
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF0F131B),
-                              borderRadius: BorderRadius.circular(16),
+                              color: CinemaColors.surface1,
+                              borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: .07),
+                                color: CinemaColors.border,
                               ),
                             ),
                             child: Column(
@@ -3091,17 +3105,22 @@ class _LoginScreenState extends State<LoginScreen> {
                                     const Icon(
                                       Icons.verified_user_outlined,
                                       size: 15,
-                                      color: Color(0xFF34D399),
+                                      color: CinemaColors.mintGlow,
                                     ),
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        context.tr(
-                                          'App 内原生验证码 / 邮件自动同步（零浏览器跳转）',
-                                          'In-App 6-Digit Code & Auto-Sync (Zero Browser Redirect)',
-                                        ),
+                                        (mobileViewport || standalone)
+                                            ? context.tr(
+                                                'App 内原生验证码 / 邮件自动同步（零浏览器跳转）',
+                                                'In-App 6-Digit Code & Auto-Sync',
+                                              )
+                                            : context.tr(
+                                                '邮箱免密直登 · 6 位安全验证码',
+                                                'Passwordless 6-Digit Email Code',
+                                              ),
                                         style: const TextStyle(
-                                          color: Color(0xFF34D399),
+                                          color: CinemaColors.mintGlow,
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -3239,12 +3258,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                     style: FilledButton.styleFrom(
                                       minimumSize: const Size(
                                         double.infinity,
-                                        46,
+                                        44,
                                       ),
-                                      backgroundColor: const Color(0xFF34D399),
+                                      backgroundColor: CinemaColors.mintGlow,
                                       foregroundColor: const Color(0xFF04120D),
                                       shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(13),
+                                        borderRadius: BorderRadius.circular(10),
                                       ),
                                     ),
                                     onPressed: widget.authConfigured && !_busy
@@ -3266,37 +3285,39 @@ class _LoginScreenState extends State<LoginScreen> {
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Align(
-                                    alignment: Alignment.center,
-                                    child: TextButton.icon(
-                                      key: const ValueKey(
-                                        'login-open-pair-code-btn',
-                                      ),
-                                      style: TextButton.styleFrom(
-                                        minimumSize: const Size(44, 36),
-                                      ),
-                                      onPressed: () => setState(() {
-                                        _directPairCodeOpen = true;
-                                        _otpError = null;
-                                      }),
-                                      icon: const Icon(
-                                        Icons.phonelink_lock_rounded,
-                                        size: 15,
-                                        color: Color(0xFF94A3B8),
-                                      ),
-                                      label: Text(
-                                        context.tr(
-                                          '已有电脑/网页生成的 6 位数字码？直接输入秒登',
-                                          'Already have a 6-digit pairing code? Enter directly',
+                                  if (mobileViewport || standalone) ...[
+                                    const SizedBox(height: 6),
+                                    Align(
+                                      alignment: Alignment.center,
+                                      child: TextButton.icon(
+                                        key: const ValueKey(
+                                          'login-open-pair-code-btn',
                                         ),
-                                        style: const TextStyle(
-                                          color: Color(0xFF94A3B8),
-                                          fontSize: 11.5,
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(44, 36),
+                                        ),
+                                        onPressed: () => setState(() {
+                                          _directPairCodeOpen = true;
+                                          _otpError = null;
+                                        }),
+                                        icon: const Icon(
+                                          Icons.phonelink_lock_rounded,
+                                          size: 15,
+                                          color: CinemaColors.muted,
+                                        ),
+                                        label: Text(
+                                          context.tr(
+                                            '已有 6 位数字配对码？直接输入秒登',
+                                            'Already have a 6-digit pairing code? Enter directly',
+                                          ),
+                                          style: const TextStyle(
+                                            color: CinemaColors.muted,
+                                            fontSize: 11.5,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ] else
                                   Row(
                                     children: [
@@ -3378,20 +3399,27 @@ class _LoginScreenState extends State<LoginScreen> {
                                 children: [
                                   Row(
                                     children: [
-                                      const Icon(
-                                        Icons.face_unlock_outlined,
+                                      Icon(
+                                        (mobileViewport || standalone)
+                                            ? Icons.face_unlock_outlined
+                                            : Icons.lock_outline_rounded,
                                         size: 16,
-                                        color: Color(0xFF34D399),
+                                        color: CinemaColors.mintGlow,
                                       ),
                                       const SizedBox(width: 6),
                                       Expanded(
                                         child: Text(
-                                          context.tr(
-                                            '邮箱 + 密码直登（支持 iPhone 面容 ID 永久秒登）',
-                                            'Direct Password Sign-In (Supports iPhone FaceID)',
-                                          ),
+                                          (mobileViewport || standalone)
+                                              ? context.tr(
+                                                  '邮箱 + 密码直登（支持 iPhone 面容 ID 永久秒登）',
+                                                  'Direct Password Sign-In (Supports iPhone FaceID)',
+                                                )
+                                              : context.tr(
+                                                  '邮箱 + 密码安全登录',
+                                                  'Sign in with Email & Password',
+                                                ),
                                           style: const TextStyle(
-                                            color: Color(0xFF34D399),
+                                            color: CinemaColors.mintGlow,
                                             fontSize: 11.5,
                                             fontWeight: FontWeight.w700,
                                           ),
@@ -3529,27 +3557,27 @@ class _LoginScreenState extends State<LoginScreen> {
                                     style: FilledButton.styleFrom(
                                       minimumSize: const Size(
                                         double.infinity,
-                                        46,
+                                        44,
                                       ),
-                                      backgroundColor: const Color(0xFF34D399),
+                                      backgroundColor: CinemaColors.mintGlow,
                                       foregroundColor: const Color(0xFF04120D),
                                       shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(13),
+                                        borderRadius: BorderRadius.circular(10),
                                       ),
                                     ),
                                     onPressed: widget.authConfigured && !_busy
                                         ? _handlePasswordSignIn
                                         : null,
                                     icon: const Icon(
-                                      Icons.bolt_rounded,
+                                      Icons.login_rounded,
                                       size: 18,
                                     ),
                                     label: Text(
                                       _busy
                                           ? context.tr('登录中…', 'Signing in…')
                                           : context.tr(
-                                              '立即直登 App',
-                                              'Sign In Directly',
+                                              '立即登录',
+                                              'Sign In',
                                             ),
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w700,
@@ -3611,7 +3639,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         ],
-                        if (showInstallGuide) ...[
+                        if (showInstallGuide &&
+                            (mobileViewport || standalone)) ...[
                           const SizedBox(height: 10),
                           OutlinedButton.icon(
                             key: const ValueKey('login-install-ios-app'),
@@ -4981,53 +5010,47 @@ class LanguageSegment extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final options = [
-      (AppLanguage.zh, language == AppLanguage.en ? 'Chinese' : '中文'),
-      (AppLanguage.en, language == AppLanguage.en ? 'English' : 'EN'),
+    const options = <(AppLanguage, String)>[
+      (AppLanguage.zh, '中文'),
+      (AppLanguage.en, 'EN'),
     ];
     return Container(
-      padding: const EdgeInsets.all(4),
+      height: 32,
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: palette.card,
+        color: CinemaColors.surface1,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: palette.border),
+        border: Border.all(color: CinemaColors.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final option in options)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Semantics(
-                button: true,
-                selected: language == option.$1,
-                label: option.$2,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(7),
-                  onTap: () => onLanguage(option.$1),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    constraints: const BoxConstraints(minHeight: 44),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
+            Semantics(
+              button: true,
+              selected: language == option.$1,
+              label: option.$2,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => onLanguage(option.$1),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(
+                    color: language == option.$1
+                        ? CinemaColors.mint.withValues(alpha: 0.18)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    option.$2,
+                    style: TextStyle(
                       color: language == option.$1
-                          ? palette.accent.withValues(alpha: .18)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      option.$2,
-                      style: TextStyle(
-                        color: language == option.$1
-                            ? palette.accent
-                            : palette.muted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                      ),
+                          ? CinemaColors.mintGlow
+                          : CinemaColors.muted,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
@@ -28200,6 +28223,7 @@ class ApiClient {
       ('/api/investment/gurus', '/api/public/gurus'),
       ('/api/investment/opportunities', '/api/public/opportunities'),
       ('/api/investment/companies', '/api/public/companies'),
+      ('/api/investment/research', '/api/public/research'),
       ('/api/investment/tips-catalog', '/api/public/tips-catalog'),
     ];
     for (final rule in rewrites) {
@@ -28678,27 +28702,20 @@ class Palette {
 
   final bool colorBlind;
 
-  Color get background =>
-      blackEditionPreview ? Colors.black : const Color(0xFF0B111D);
-  Color get panel =>
-      blackEditionPreview ? const Color(0xFF080808) : const Color(0xFF111827);
-  Color get card =>
-      blackEditionPreview ? const Color(0xFF121212) : const Color(0xFF172033);
-  Color get text => const Color(0xFFF7FAFC);
-  Color get muted => const Color(0xFFAAB5C4);
-  Color get faint => const Color(0xFF708093);
-  Color get border =>
-      blackEditionPreview ? const Color(0xFF2A2A2A) : const Color(0xFF273244);
-  Color get accent => colorBlind
-      ? const Color(0xFF58A6FF)
-      : blackEditionPreview
-      ? const Color(0xFF52AEF5)
-      : const Color(0xFF22D3A6);
-  Color get secondary => const Color(0xFFE0B15A);
+  Color get background => const Color(0xFF06090E);
+  Color get panel => const Color(0xFF0D141E);
+  Color get card => const Color(0xFF131D2B);
+  Color get text => const Color(0xFFEDF2F7);
+  Color get muted => const Color(0xFF9BA9B9);
+  Color get faint => const Color(0xFF748599);
+  Color get border => const Color(0xFF1F2D3D);
+  Color get accent =>
+      colorBlind ? const Color(0xFF58A6FF) : const Color(0xFF5CE0B5);
+  Color get secondary => const Color(0xFFF2BC60);
   Color get positive =>
-      colorBlind ? const Color(0xFF4EA1F3) : const Color(0xFF18A878);
+      colorBlind ? const Color(0xFF4EA1F3) : const Color(0xFF5CE0B5);
   Color get negative =>
-      colorBlind ? const Color(0xFFFFB454) : const Color(0xFFE15A5A);
+      colorBlind ? const Color(0xFFFFB454) : const Color(0xFFEC8C98);
 }
 
 class ExecutiveStats {

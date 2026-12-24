@@ -99,11 +99,38 @@ function buildJointCtaDiagnosis(dataset) {
   };
 }
 
+function deduplicateRecentFlips(rawFlips, maxAgeDays = 60) {
+  if (!Array.isArray(rawFlips) || rawFlips.length === 0) return [];
+  const cutoffMs = Date.now() - maxAgeDays * 86400 * 1000;
+  const sorted = [...rawFlips].sort((a, b) =>
+    String(b?.date || "").localeCompare(String(a?.date || ""))
+  );
+  const seen = new Set();
+  const out = [];
+  for (const f of sorted) {
+    const key = `${String(f?.fund || "").toUpperCase()}:${String(f?.key || f?.enName || "").toUpperCase()}`;
+    if (seen.has(key)) continue;
+    const ts = Date.parse(String(f?.date || ""));
+    if (Number.isFinite(ts) && ts < cutoffMs && out.length >= 4) continue;
+    seen.add(key);
+    out.push(f);
+  }
+  return out;
+}
+
 function shapeResponse(dataset, source, fetchedAt) {
   const dbmfLatest = dataset?.dbmf?.latest || null;
   const kmlmLatest = dataset?.kmlm?.latest || null;
   const intel = dataset?.intelligence || {};
   const meta = dataset?.meta || {};
+  const dedupedFlips = deduplicateRecentFlips(intel.recentFlips || [], 60);
+  const cleanDataset = {
+    ...dataset,
+    intelligence: {
+      ...intel,
+      recentFlips: dedupedFlips
+    }
+  };
 
   return {
     ok: true,
@@ -116,13 +143,13 @@ function shapeResponse(dataset, source, fetchedAt) {
       dbmfSnapshotCount: meta.dbmfSnapshotCount || 0,
       kmlmSnapshotCount: meta.kmlmSnapshotCount || 0
     },
-    jointDiagnosis: buildJointCtaDiagnosis(dataset),
+    jointDiagnosis: buildJointCtaDiagnosis(cleanDataset),
     intelligence: {
       marketSnapshot: intel.marketSnapshot || {},
       alerts: (intel.alerts || []).slice(0, 10),
       insights: (intel.insights || []).slice(0, 6),
       crossMatrix: intel.crossMatrix || [],
-      recentFlips: (intel.recentFlips || []).slice(0, 12),
+      recentFlips: dedupedFlips.slice(0, 12),
       dbmfDeltasPrev: (intel.dbmfDeltasPrev || []).slice(0, 12),
       dbmfBaselineDate: intel.dbmfBaselineDate || "",
       kmlmDeltas1d: (intel.kmlmDeltas1d || []).slice(0, 12),

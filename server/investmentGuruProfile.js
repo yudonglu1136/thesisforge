@@ -574,7 +574,11 @@ export function enrichGuruDetail(source, base) {
   const posCounts = recentValid.map(f => scalar(f.positionCount)).filter(v => v !== null && v > 0);
   const turnovers = recentValid.map(f => scalar(f.turnoverProxy)).filter(v => v !== null && v >= 0);
   const avgPositions = posCounts.length ? posCounts.reduce((s, v) => s + v, 0) / posCounts.length : null;
-  const avgQuarterlyTurnover = turnovers.length ? turnovers.reduce((s, v) => s + v, 0) / turnovers.length : null;
+  const sortedTurnovers = [...turnovers].sort((a, b) => a - b);
+  const medianTurnover = sortedTurnovers.length
+    ? sortedTurnovers[Math.floor(sortedTurnovers.length / 2)]
+    : null;
+  const avgQuarterlyTurnover = medianTurnover;
   const latestValid = validFilings.at(-1) ?? null;
 
   const latestPos = scalar(latestValid?.positionCount) ?? avgPositions;
@@ -587,11 +591,12 @@ export function enrichGuruDetail(source, base) {
         ? 'diversified_systematic'
         : 'balanced';
 
+  const isConcentratedCore = concentrationTier === 'ultra_concentrated' || concentrationTier === 'concentrated';
   const turnoverTier = avgQuarterlyTurnover === null
     ? 'unclassified'
-    : avgQuarterlyTurnover <= 0.12
+    : avgQuarterlyTurnover <= 0.14
       ? 'low_turnover'
-      : avgQuarterlyTurnover <= 0.28
+      : avgQuarterlyTurnover <= 0.30 || (isConcentratedCore && avgQuarterlyTurnover <= 0.45)
         ? 'moderate_turnover'
         : 'active_rotation';
 

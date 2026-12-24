@@ -21,6 +21,8 @@ import {
   opportunityCompanySummary
 } from "./investmentOpportunities.js";
 import { guruStudy } from "./investmentGuruStudy.js";
+import { buildFundamentalCompany } from "./fundamentalResearch.js";
+import { buildDividendResearch } from "./dividendResearch.js";
 import { researchCompanies } from "./investmentCompanies.js";
 import { loadGuruDashboard } from "./secClient.js";
 import { getTipsCatalogSnapshot } from "./tipsCatalog.js";
@@ -30,6 +32,7 @@ import {
   countFoundingMembers
 } from "./auth/entitlements.js";
 import { mountPublicTelemetryRoutes } from "./analytics/retentionTelemetry.js";
+import { mountDigestSubscriptionRoutes } from "./digestSubscriptions.js";
 
 export const PUBLIC_EDGE_CACHE_HEADER =
   "public, s-maxage=300, stale-while-revalidate=3600";
@@ -116,8 +119,29 @@ export function buildThreeSecondVerdict({ crisis, cta, dbmf, macro }) {
   };
 }
 
+export function cleanInstitutionName(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  s = s.replace(/\bA DISTINCT BUSINESS UNIT OF\b.*$/i, "").trim();
+  s = s.replace(/\s*\/[A-Z0-9]{1,5}\s*$/i, "").trim();
+  s = s.replace(
+    /,?\s*\b(L\.?L\.?C\.?|L\.?P\.?|INC\.?|CORP\.?|CORPORATION|LTD\.?|LIMITED|PLC|N\.?A\.?|CO\.?|GROUP INC\.?|HOLDINGS|AMERICAS|MANAGEMENT CO)\b\.?/gi,
+    " "
+  );
+  s = s.replace(/\s{2,}/g, " ").replace(/[,.\s-]+$/g, "").trim();
+  if (s === s.toUpperCase() && s.length > 4) {
+    const keepUpper = new Set(["UBS", "AM", "FMR", "RBC", "BNY", "HSBC", "JPM", "WT", "BMO", "TD", "TIAA", "PNC", "MFS", "BofA", "US", "UK", "ETF"]);
+    s = s
+      .split(/\s+/)
+      .map((w) => (keepUpper.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()))
+      .join(" ");
+  }
+  return s.slice(0, 42);
+}
+
 export function mountPublicTerminalRoutes(app, { getInvestmentService = () => null } = {}) {
   mountPublicTelemetryRoutes(app);
+  mountDigestSubscriptionRoutes(app);
 
   // 1. Tab 1 — 3-Second Plain-Language Market Verdict + Founding Member Counter
   app.get("/api/public/verdict", async (_request, response) => {
@@ -524,6 +548,72 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
     }
   });
 
+  // 8b. Public Dynamic Financial Statements & Dividend Channel (Restored per Business Plan — 100% Free, Fact OS Powered)
+  app.get("/api/public/research/:ticker/fundamentals", async (request, response) => {
+    try {
+      const symbol = String(request.params.ticker || "")
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9.-]/g, "");
+      if (!symbol) {
+        response.status(400).json({ ok: false, error: "invalid_symbol" });
+        return;
+      }
+      const svc = getInvestmentService();
+      if (!svc?.source) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(503).json({ ok: false, error: "fundamentals_source_unavailable" });
+        return;
+      }
+      const payload = await buildFundamentalCompany(
+        svc.source,
+        symbol,
+        safeAsOf(request.query.asOf),
+        { lens: request.query.lens }
+      );
+      setPublicEdgeCache(response);
+      response.json(payload);
+    } catch (err) {
+      response.setHeader("Cache-Control", "no-store");
+      response.status(err?.status || 404).json({
+        ok: false,
+        error: err?.message || "fundamentals_unavailable"
+      });
+    }
+  });
+
+  app.get("/api/public/research/:ticker/dividends", async (request, response) => {
+    try {
+      const symbol = String(request.params.ticker || "")
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9.-]/g, "");
+      if (!symbol) {
+        response.status(400).json({ ok: false, error: "invalid_symbol" });
+        return;
+      }
+      const svc = getInvestmentService();
+      if (!svc?.source) {
+        response.setHeader("Cache-Control", "no-store");
+        response.status(503).json({ ok: false, error: "dividends_source_unavailable" });
+        return;
+      }
+      const payload = await buildDividendResearch(
+        svc.source,
+        symbol,
+        safeAsOf(request.query.asOf)
+      );
+      setPublicEdgeCache(response);
+      response.json(payload);
+    } catch (err) {
+      response.setHeader("Cache-Control", "no-store");
+      response.status(err?.status || 404).json({
+        ok: false,
+        error: err?.message || "dividends_unavailable"
+      });
+    }
+  });
+
   app.get("/api/public/ticker-snapshot/:symbol", async (request, response) => {
     try {
       const symbol = String(request.params.symbol || "")
@@ -546,65 +636,145 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
           insightDetail = null;
         }
       }
+      const [fundamentalDetail, guruMatrix] = await Promise.all([
+        svc?.source
+          ? buildFundamentalCompany(svc.source, symbol, asOf).catch(() => null)
+          : Promise.resolve(null),
+        svc?.source
+          ? Promise.resolve().then(() => buildGuruHoldingsMatrix(svc.source, asOf, null)).catch(() => null)
+          : Promise.resolve(null)
+      ]);
       const macro = loadUsMarketQualityDashboard();
-      const copycat = await loadGuruCopycatPlaybookDashboardLive({
-        asOf,
-        source: svc?.source ?? null
-      }).catch(() => null);
 
       const megaCap = (macro?.top10MegaCaps || []).find((m) => m.ticker === symbol) || null;
       const row = insightDetail?.row || {};
       const details = insightDetail?.details || {};
-      const rawHolders = [
-        ...(Array.isArray(details.increased) ? details.increased.slice(0, 5) : []),
-        ...(Array.isArray(details.new) ? details.new.slice(0, 3) : []),
-        ...(Array.isArray(details.reduced) ? details.reduced.slice(0, 4) : [])
+      const taggedHolders = [
+        ...(Array.isArray(details.increased) ? details.increased.slice(0, 10).map((h) => ({ ...h, _act: "increased" })) : []),
+        ...(Array.isArray(details.new) ? details.new.slice(0, 6).map((h) => ({ ...h, _act: "new" })) : []),
+        ...(Array.isArray(details.reduced) ? details.reduced.slice(0, 6).map((h) => ({ ...h, _act: "reduced" })) : [])
       ];
-      const guruHolders = rawHolders.map((h) => ({
-        name: h.name || h.managerName || h.investorName || "",
-        firm: h.firm || h.investorId || "",
-        weightPct:
-          h.currentWeight != null
-            ? Number((Number(h.currentWeight) * 100).toFixed(2))
-            : h.weightPct ?? null,
-        action: h.action || h.changeType || "",
-        valueUsd: h.currentValueM != null ? Number(h.currentValueM) * 1e6 : h.valueUsd ?? null
-      }));
-      const copycatHoldings =
-        copycat?.activeSnapshot?.holdings ||
-        copycat?.latestBlotterSnapshot?.holdings ||
-        [];
-      const inCopycat = Boolean(
-        Array.isArray(copycatHoldings) &&
-          copycatHoldings.some(
-            (p) => String(p.ticker || p.symbol || "").toUpperCase() === symbol
-          )
+      taggedHolders.sort((a, b) => Number(b.currentValueM || 0) - Number(a.currentValueM || 0));
+      const seenInst = new Set();
+      const instHolders = [];
+      for (const h of taggedHolders) {
+        const cleanName = cleanInstitutionName(h.name || h.managerName || h.investorName || "");
+        if (!cleanName || seenInst.has(cleanName.toLowerCase())) continue;
+        seenInst.add(cleanName.toLowerCase());
+        instHolders.push({
+          name: cleanName,
+          rawName: h.name || "",
+          investorId: h.investorId || "",
+          weightPct:
+            h.currentWeight != null
+              ? Number((Number(h.currentWeight) * 100).toFixed(2))
+              : h.weightPct ?? null,
+          action: h.action || h._act || "",
+          valueM: h.currentValueM != null ? Number(Number(h.currentValueM).toFixed(1)) : null
+        });
+        if (instHolders.length >= 12) break;
+      }
+
+      // Extract real Guru holders with portraits from GuruHoldingsMatrix
+      const guruCatalog =
+        svc?.source && typeof svc.source.guruCatalog === "function"
+          ? svc.source.guruCatalog()
+          : gurus;
+      const guruById = new Map(guruCatalog.map((g) => [g.id, g]));
+      const matrixRow = (guruMatrix?.rows || []).find(
+        (r) => String(r.ticker || "").toUpperCase() === symbol
       );
+      const guruHolders = [];
+      const matrixManagers = Array.isArray(matrixRow?.managers)
+        ? matrixRow.managers
+        : Array.isArray(matrixRow?.holders)
+          ? matrixRow.holders
+          : [];
+      if (matrixManagers.length > 0) {
+        for (const gh of matrixManagers) {
+          if (gh.action === "sold_out") continue;
+          if (gh.shares != null && Number(gh.shares) <= 0) continue;
+          const gid = gh.guruId || gh.id || "";
+          if (!gid) continue;
+          const meta = guruById.get(gid);
+          guruHolders.push({
+            id: gid,
+            name: meta?.name || gh.name || gid,
+            chineseName: meta?.chineseName || null,
+            avatar: meta?.avatar || `/guru-avatars/${gid}.png`,
+            weightPct:
+              gh.weight != null
+                ? Number((Number(gh.weight) * 100).toFixed(2))
+                : gh.weightPct ?? null,
+            action: gh.action || ""
+          });
+        }
+        guruHolders.sort((a, b) => Number(b.weightPct || 0) - Number(a.weightPct || 0));
+      }
+
+      const fMetrics = fundamentalDetail?.company?.metrics || {};
+      const fPrice = fundamentalDetail?.price?.value ?? null;
+      const ttmRevB = fMetrics.ttmRevenue != null ? Number((Number(fMetrics.ttmRevenue) / 1e9).toFixed(2)) : null;
+      const ttmFcfB = fMetrics.ttmFcf != null ? Number((Number(fMetrics.ttmFcf) / 1e9).toFixed(2)) : null;
       const marketCapB =
         megaCap?.marketCapB ??
-        (row.marketCapM != null ? Number((Number(row.marketCapM) / 1000).toFixed(1)) : null);
+        (row.marketCapM != null ? Number((Number(row.marketCapM) / 1000).toFixed(2)) : null);
+      const peTtm =
+        marketCapB && fMetrics.ttmRevenue && fMetrics.operatingMargin
+          ? null
+          : null;
+      const fcfYieldPct =
+        marketCapB && marketCapB > 0 && ttmFcfB != null
+          ? Number(((ttmFcfB / marketCapB) * 100).toFixed(2))
+          : null;
 
       setPublicEdgeCache(response);
       response.json({
         ok: true,
         symbol,
         asOf,
-        name: row.name || megaCap?.name || symbol,
-        sector: megaCap?.sector || "",
-        inCopycatPlaybook: inCopycat,
+        name: fundamentalDetail?.company?.name || row.name || megaCap?.name || symbol,
+        sector: fundamentalDetail?.company?.sector || megaCap?.sector || "",
+        price: fPrice != null ? Number(Number(fPrice).toFixed(2)) : null,
         megaCapBuyback: megaCap,
+        guruHolders: guruHolders.slice(0, 12),
         fundamentals: {
           marketCapB,
+          price: fPrice != null ? Number(Number(fPrice).toFixed(2)) : null,
+          ttmRevenueB: ttmRevB,
+          ttmFcfB,
+          fcfYieldPct,
+          roicPct:
+            fMetrics.preTaxCapitalReturn != null
+              ? Number((Number(fMetrics.preTaxCapitalReturn) * 100).toFixed(1))
+              : null,
+          grossMarginPct:
+            fMetrics.grossMargin != null
+              ? Number((Number(fMetrics.grossMargin) * 100).toFixed(1))
+              : null,
+          operatingMarginPct:
+            fMetrics.operatingMargin != null
+              ? Number((Number(fMetrics.operatingMargin) * 100).toFixed(1))
+              : null,
+          fcfMarginPct:
+            fMetrics.fcfMargin != null
+              ? Number((Number(fMetrics.fcfMargin) * 100).toFixed(1))
+              : null,
+          revenueGrowthPct:
+            fMetrics.revenueGrowth != null
+              ? Number((Number(fMetrics.revenueGrowth) * 100).toFixed(1))
+              : null,
           institutionalOwnershipPct:
             row.institutionalOwnershipPct != null
               ? Number(Number(row.institutionalOwnershipPct).toFixed(1))
               : null,
           capexToOcfPct: megaCap?.capexToOcfPct ?? null,
-          netBuybackYieldPct: megaCap?.netBuybackYieldPct ?? null
+          netBuybackYieldPct: megaCap?.netBuybackYieldPct ?? null,
+          peTtm
         },
         institutional13f: {
           reportDate: insightDetail?.reportDate || null,
-          holderCount: row.holders ?? guruHolders.length,
+          holderCount: row.holders ?? instHolders.length,
           netBuyers: row.adds ?? null,
           netSellers: row.trims ?? null,
           netFilers: row.netFilers ?? null,
@@ -614,7 +784,7 @@ export function mountPublicTerminalRoutes(app, { getInvestmentService = () => nu
                 ? "NET_BUY"
                 : "NET_SELL"
               : null,
-          topHolders: guruHolders.slice(0, 12)
+          topHolders: instHolders
         }
       });
     } catch {

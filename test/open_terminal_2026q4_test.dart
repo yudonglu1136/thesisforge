@@ -47,18 +47,18 @@ void main() {
         await tester.pump();
 
         final prefix = spec.$3 ? 'nav-rail' : 'nav-mobile';
-        expect(find.byKey(ValueKey('$prefix-radar')), findsOneWidget);
-        expect(find.byKey(ValueKey('$prefix-fire')), findsOneWidget);
-        expect(find.byKey(ValueKey('$prefix-copycat')), findsOneWidget);
-        expect(find.byKey(ValueKey('$prefix-portfolio')), findsOneWidget);
+        expect(find.byKey(ValueKey('$prefix-pulse')), findsOneWidget);
+        expect(find.byKey(ValueKey('$prefix-smart_money')), findsOneWidget);
+        expect(find.byKey(ValueKey('$prefix-plan')), findsOneWidget);
+        expect(find.byKey(ValueKey('$prefix-wealth')), findsOneWidget);
 
         // Toggle currency USD -> CNY
         await tester.tap(find.byKey(const ValueKey('currency-toggle-cny')));
         await tester.pump();
         expect(currency, AppCurrency.cny);
 
-        // Navigate to Tab 4 (Portfolio Demo Preview) without login
-        await tester.tap(find.byKey(ValueKey('$prefix-portfolio')));
+        // Navigate to Tab 4 (My Wealth Demo Preview) without login
+        await tester.tap(find.byKey(ValueKey('$prefix-wealth')));
         await tester.pump();
         expect(find.byKey(const ValueKey('portfolio-demo-banner')), findsOneWidget);
         expect(find.byKey(const ValueKey('portfolio-demo-login-btn')), findsOneWidget);

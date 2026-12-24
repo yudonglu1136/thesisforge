@@ -1,15 +1,14 @@
 part of 'main.dart';
 
-/// Tab 4 · My Portfolio (Login Required to persist personal wealth data).
-/// Mirrors `family-asset-dashboard` in Dark-Obsidian Cinema KV style:
-///  - Logged-out: Zero-PII Cinema KV Demo Preview + 1-click Login CTA + Founding Member seats
-///  - Logged-in first-time: 30-Second Quick Onboarding (3 numbers -> instant chart)
-///  - Logged-in active:
-///     1. 3-in-1 Cinema KV Wealth Chart: Glowing NAV curve + Cumulative Net Deposit step line
-///        + Deposit/Withdrawal bars + User-Editable Amber Gold Annual Target Line
-///     2. Editable Annual Goals + Off-Broker Debt + Friday Close 30s Email Digest Toggle
-///     3. 5-second `+ Add Deposit` modal + 1-Click Anonymized Share Card PNG Export
-///     4. Full embedded IBKR Flex Multi-Account Sync + Stocks/Options/US TIPS + Passive Income
+/// Tab 4 · My Wealth OS (`我的财富` — Obsidian Terminal v2.0).
+///  - Guest: Zero-PII realistic 16-month Cinema KV Demo Preview (with -11% pullback) + Sign-In CTA
+///  - Signed-in:
+///     1. Unified Hero 3-in-1 Wealth Chart automatically driven by IBKR Flex live `navHistory`
+///        when connected (with toggle to Manual Ledger), or 30-second Quick Start
+///     2. Clean Segmented Sub-Tabs:
+///        - `goals`: Annual Goals, Anonymized Share Card & Friday Digest Toggle
+///        - `holdings`: Live IBKR Holdings Table (click any stock -> Dynamic Financials & 13F!)
+///        - `broker`: Full IBKR Flex Multi-Account Sync + US TIPS + Passive Income Ledger
 class InvestmentPortfolioCinemaPage extends StatefulWidget {
   const InvestmentPortfolioCinemaPage({
     super.key,
@@ -27,6 +26,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
     this.onUpdatePassword,
     this.onCreatePairCode,
     this.onExploreGuru,
+    this.prefillTargetNavUsd,
+    this.prefillRetireAge,
   });
 
   final ApiClient api;
@@ -43,6 +44,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
   final Future<String?> Function(String newPassword)? onUpdatePassword;
   final Future<Map<String, dynamic>> Function()? onCreatePairCode;
   final ValueChanged<String>? onExploreGuru;
+  final double? prefillTargetNavUsd;
+  final int? prefillRetireAge;
 
   @override
   State<InvestmentPortfolioCinemaPage> createState() =>
@@ -57,41 +60,51 @@ class _InvestmentPortfolioCinemaPageState
   Map<String, dynamic> _goals = {};
   List<Map<String, dynamic>> _manualDeposits = [];
   Map<String, dynamic>? _mePayload;
-  int? _foundingSeatsRemaining;
+  Map<String, dynamic>? _livePortfolio;
   String _chartRange = 'ALL'; // 'ALL' | 'YTD' | '1Y'
-  bool _showIbkrBrokerDetails = false;
+  String _dataSource = 'auto'; // 'auto' | 'ibkr' | 'manual'
+  String _bottomTab = 'goals'; // 'goals' | 'holdings' | 'broker'
   bool _exportingAnonPng = false;
+  bool _syncedPrefillBannerDismissed = false;
 
   // 30-Second Quick Onboarding controllers
-  final _qsNavCtrl = TextEditingController(text: '350000');
-  final _qsDepositCtrl = TextEditingController(text: '280000');
-  final _qsAnnualNavTargetCtrl = TextEditingController(text: '500000');
-  final _qsAnnualDepositTargetCtrl = TextEditingController(text: '80000');
+  late final _qsNavCtrl = TextEditingController(text: '350000');
+  late final _qsDepositCtrl = TextEditingController(text: '280000');
+  late final _qsAnnualNavTargetCtrl = TextEditingController(
+    text: widget.prefillTargetNavUsd != null
+        ? widget.prefillTargetNavUsd!.round().toString()
+        : '500000',
+  );
+  late final _qsAnnualDepositTargetCtrl = TextEditingController(text: '80000');
   bool _savingQuickStart = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.isAuthenticated) {
-      _loadPrivatePortfolioState();
+      unawaited(_loadPrivatePortfolioState());
     } else {
-      _loadPublicFoundingSeats();
-      fireTelemetryEvent('portfolio_demo_view', tab: 'portfolio');
+      fireTelemetryEvent('portfolio_demo_view', tab: 'wealth');
     }
   }
 
   @override
   void didUpdateWidget(covariant InvestmentPortfolioCinemaPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.prefillTargetNavUsd != null &&
+        widget.prefillTargetNavUsd != oldWidget.prefillTargetNavUsd) {
+      _qsAnnualNavTargetCtrl.text = widget.prefillTargetNavUsd!.round().toString();
+      _syncedPrefillBannerDismissed = false;
+    }
     if (!oldWidget.isAuthenticated && widget.isAuthenticated) {
-      _loadPrivatePortfolioState();
+      unawaited(_loadPrivatePortfolioState());
     } else if (oldWidget.isAuthenticated && !widget.isAuthenticated) {
       setState(() {
         _goals = {};
         _manualDeposits = [];
         _mePayload = null;
+        _livePortfolio = null;
       });
-      _loadPublicFoundingSeats();
     }
   }
 
@@ -104,39 +117,102 @@ class _InvestmentPortfolioCinemaPageState
     super.dispose();
   }
 
-  Future<void> _loadPublicFoundingSeats() async {
-    try {
-      final res = await widget.api.getJson('/api/public/verdict');
-      final rem = asMap(res['foundingSeats'])['remaining'];
-      if (mounted && rem is num) {
-        setState(() => _foundingSeatsRemaining = rem.toInt());
-      }
-    } catch (_) {}
-  }
-
   Future<void> _loadPrivatePortfolioState() async {
     setState(() => _loading = true);
     try {
       final results = await Future.wait([
-        widget.api.getJson('/api/portfolio/goals').catchError((_) => <String, dynamic>{}),
-        widget.api.getJson('/api/user/me').catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/portfolio/goals')
+            .catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/user/me')
+            .catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/portfolio')
+            .catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       final goalsRes = results[0];
       final meRes = results[1];
+      final portRes = results[2];
       setState(() {
         _goals = asMap(goalsRes['goals']);
-        _manualDeposits = asList(goalsRes['manualDeposits']).map(asMap).toList();
+        _manualDeposits =
+            asList(goalsRes['manualDeposits']).map(asMap).toList();
         _mePayload = meRes.isNotEmpty ? meRes : null;
-        if (meRes['foundingSeatsRemaining'] is num) {
-          _foundingSeatsRemaining = (meRes['foundingSeatsRemaining'] as num).toInt();
-        }
+        _livePortfolio = portRes.isNotEmpty ? portRes : null;
         _loading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
     }
+  }
+
+  /// Extract live aggregated IBKR Flex `navHistory` points when connected.
+  List<_WealthPoint> _extractIbkrSeries() {
+    final p = _livePortfolio;
+    if (p == null) return const [];
+    final accounts = asList(p['accounts']);
+    final byDate = <String, ({double nav, double dep})>{};
+
+    for (final acc in accounts) {
+      final hist = asList(acc['navHistory']);
+      for (final row in hist) {
+        final d = text(row['date']);
+        final nav = nullableNumber(row['nav'] ?? row['value']);
+        if (d.isEmpty || nav == null || nav <= 0) continue;
+        final dep = nullableNumber(row['deposits'] ?? row['netDeposits']) ?? 0.0;
+        final prev = byDate[d];
+        byDate[d] = (
+          nav: (prev?.nav ?? 0.0) + nav,
+          dep: (prev?.dep ?? 0.0) + dep,
+        );
+      }
+    }
+    if (byDate.length < 2) return const [];
+
+    final sortedDates = byDate.keys.toList()..sort();
+    // Sample to max 36 clean points for crisp visual readability
+    final step = sortedDates.length > 36 ? (sortedDates.length / 36).ceil() : 1;
+    final sampled = <String>[];
+    for (var i = 0; i < sortedDates.length; i += step) {
+      sampled.add(sortedDates[i]);
+    }
+    if (sampled.last != sortedDates.last) sampled.add(sortedDates.last);
+
+    final initDepositBaseline =
+        number(_goals['quickStartCumulativeDepositUsd']) > 0
+            ? number(_goals['quickStartCumulativeDepositUsd'])
+            : byDate[sampled.first]!.nav * 0.88;
+    var runningDep = initDepositBaseline;
+
+    final pts = <_WealthPoint>[];
+    for (var i = 0; i < sampled.length; i++) {
+      final d = sampled[i];
+      final rec = byDate[d]!;
+      final bar = rec.dep;
+      if (bar.abs() > 1) runningDep += bar;
+      pts.add(_WealthPoint(
+        d.length >= 7 ? d.substring(0, 7) : d,
+        rec.nav,
+        runningDep,
+        bar,
+      ));
+    }
+    return pts;
+  }
+
+  List<Map<String, dynamic>> _extractIbkrPositions() {
+    final p = _livePortfolio;
+    if (p == null) return const [];
+    final direct = asList(p['positions']);
+    if (direct.isNotEmpty) return direct;
+    final merged = <Map<String, dynamic>>[];
+    for (final acc in asList(p['accounts'])) {
+      merged.addAll(asList(acc['positions']));
+    }
+    return merged;
   }
 
   Future<void> _submitQuickStart(AppCurrency currency, double usdcny) async {
@@ -160,10 +236,12 @@ class _InvestmentPortfolioCinemaPageState
         'quickStartDate': DateTime.now().toIso8601String().substring(0, 10),
         'annualNavTargetUsd': targetNavUsd > 0 ? targetNavUsd : navUsd * 1.25,
         'annualDepositTargetUsd': targetDepUsd > 0 ? targetDepUsd : 60000,
+        if (widget.prefillRetireAge != null)
+          'targetRetireAge': widget.prefillRetireAge,
         'weeklyDigestEnabled': true,
       });
-      fireTelemetryEvent('portfolio_quickstart', tab: 'portfolio');
-      fireTelemetryEvent('goal_saved', tab: 'portfolio');
+      fireTelemetryEvent('portfolio_quickstart', tab: 'wealth');
+      fireTelemetryEvent('goal_saved', tab: 'wealth');
       if (!mounted) return;
       setState(() {
         _goals = asMap(res['goals']);
@@ -176,21 +254,46 @@ class _InvestmentPortfolioCinemaPageState
     }
   }
 
+  Future<void> _applySyncedGoalFromPlan() async {
+    if (widget.prefillTargetNavUsd == null) return;
+    try {
+      await widget.api.putJson('/api/portfolio/goals', {
+        'annualNavTargetUsd': widget.prefillTargetNavUsd,
+        if (widget.prefillRetireAge != null)
+          'targetRetireAge': widget.prefillRetireAge,
+      });
+      if (!mounted) return;
+      setState(() => _syncedPrefillBannerDismissed = true);
+      await _loadPrivatePortfolioState();
+    } catch (_) {}
+  }
+
   List<_WealthPoint> _buildSeries({required bool isDemo}) {
     if (isDemo) {
+      // Realistic 16-month trajectory including an authentic -11% market pullback & recovery
       return const [
-        _WealthPoint('2025-01', 150000, 140000, 12000),
-        _WealthPoint('2025-03', 168000, 152000, 12000),
-        _WealthPoint('2025-05', 191000, 166000, 14000),
-        _WealthPoint('2025-07', 216000, 178000, 12000),
-        _WealthPoint('2025-09', 238000, 192000, 14000),
-        _WealthPoint('2025-11', 269000, 206000, 14000),
-        _WealthPoint('2026-01', 298000, 222000, 16000),
-        _WealthPoint('2026-04', 324000, 240000, 18000),
-        _WealthPoint('2026-07', 359000, 256000, 16000),
-        _WealthPoint('2026-10', 392000, 274000, 18000),
-        _WealthPoint('2026-12', 428000, 290000, 16000),
+        _WealthPoint('2025-09', 180000, 172000, 10000),
+        _WealthPoint('2025-10', 194000, 182000, 10000),
+        _WealthPoint('2025-11', 216000, 192000, 10000),
+        _WealthPoint('2025-12', 238000, 204000, 12000),
+        _WealthPoint('2026-01', 262000, 214000, 10000),
+        _WealthPoint('2026-02', 251000, 224000, 10000),
+        _WealthPoint('2026-03', 233000, 236000, 12000), // -11% market correction + disciplined deposit
+        _WealthPoint('2026-04', 254000, 248000, 12000),
+        _WealthPoint('2026-05', 284000, 258000, 10000),
+        _WealthPoint('2026-06', 312000, 270000, 12000),
+        _WealthPoint('2026-07', 339000, 280000, 10000),
+        _WealthPoint('2026-08', 328000, 290000, 10000),
+        _WealthPoint('2026-09', 362000, 302000, 12000),
+        _WealthPoint('2026-10', 389000, 314000, 12000),
+        _WealthPoint('2026-11', 416000, 324000, 10000),
+        _WealthPoint('2026-12', 442000, 336000, 12000),
       ];
+    }
+
+    final ibkrPts = _extractIbkrSeries();
+    if (_dataSource == 'ibkr' || (_dataSource == 'auto' && ibkrPts.length >= 2)) {
+      return _applyRangeFilter(ibkrPts);
     }
 
     final pts = <_WealthPoint>[];
@@ -209,16 +312,34 @@ class _InvestmentPortfolioCinemaPageState
       if (kind != 'snapshot') {
         runningDep += amt;
       }
-      final explicitNav = row['navAfterUsd'] != null ? number(row['navAfterUsd']) : null;
+      final explicitNav =
+          row['navAfterUsd'] != null ? number(row['navAfterUsd']) : null;
       runningNav = (explicitNav != null && explicitNav > 0)
           ? explicitNav
           : math.max(0, runningNav + amt);
-      pts.add(_WealthPoint(d, runningNav, runningDep, kind == 'snapshot' ? 0 : amt));
+      pts.add(
+        _WealthPoint(d, runningNav, runningDep, kind == 'snapshot' ? 0 : amt),
+      );
     }
     if (pts.length == 1) {
-      // Add subtle baseline anchor so chart renders cleanly from day 1
       final p = pts.first;
-      pts.insert(0, _WealthPoint(context.tr('期初', 'Start'), p.cumDeposit, p.cumDeposit, 0));
+      pts.insert(
+        0,
+        _WealthPoint(context.tr('期初', 'Start'), p.cumDeposit, p.cumDeposit, 0),
+      );
+    }
+    return _applyRangeFilter(pts);
+  }
+
+  List<_WealthPoint> _applyRangeFilter(List<_WealthPoint> pts) {
+    if (pts.length <= 2 || _chartRange == 'ALL') return pts;
+    if (_chartRange == '1Y' && pts.length > 12) {
+      return pts.sublist(pts.length - 12);
+    }
+    if (_chartRange == 'YTD') {
+      final yr = DateTime.now().year.toString();
+      final filtered = pts.where((p) => p.label.startsWith(yr)).toList();
+      if (filtered.length >= 2) return filtered;
     }
     return pts;
   }
@@ -228,7 +349,6 @@ class _InvestmentPortfolioCinemaPageState
     final currency = context.displayCurrency;
     final usdcny = context.fxUsdCny;
 
-    // 1. Logged-Out Zero-PII Cinema KV Demo Preview
     if (!widget.isAuthenticated) {
       return _buildDemoPreview(context, currency, usdcny);
     }
@@ -245,82 +365,131 @@ class _InvestmentPortfolioCinemaPageState
       );
     }
 
+    final ibkrPts = _extractIbkrSeries();
+    final hasIbkr = ibkrPts.length >= 2;
     final hasWealthProfile =
-        _goals['configured'] == true || _manualDeposits.isNotEmpty;
+        hasIbkr || _goals['configured'] == true || _manualDeposits.isNotEmpty;
+    final positions = _extractIbkrPositions();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildAccountHeaderStrip(context),
-        const SizedBox(height: 14),
-        if (!hasWealthProfile) ...[
-          _buildQuickStartCard(context, currency, usdcny),
-          const SizedBox(height: 16),
-        ] else ...[
-          _buildAuthenticatedWealthLedger(context, currency, usdcny),
-          const SizedBox(height: 16),
-        ],
-        // Seamless access to full existing IBKR Flex Multi-Account + TIPS + Passive Income Engine
-        CinemaGlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              InkWell(
-                key: const ValueKey('portfolio-ibkr-toggle'),
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => _showIbkrBrokerDetails = !_showIbkrBrokerDetails),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.account_balance_wallet_outlined,
-                          size: 18, color: CinemaColors.mintGlow),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          context.tr(
-                            'IBKR Flex 多账户只读同步 · 持仓明细（美股 / 期权 / 美债 TIPS）与被动收入账本',
-                            'IBKR Flex Multi-Account Sync · Holdings (Equities / Options / US TIPS) & Passive Income',
-                          ),
-                          style: const TextStyle(
-                            color: CinemaColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        _showIbkrBrokerDetails
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        color: CinemaColors.muted,
-                      ),
-                    ],
+        _buildAccountHeaderStrip(context, hasIbkr: hasIbkr),
+        if (widget.prefillTargetNavUsd != null &&
+            !_syncedPrefillBannerDismissed) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: CinemaColors.mintGlow.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: CinemaColors.mintGlow.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.sync_alt_rounded,
+                  size: 16,
+                  color: CinemaColors.mintGlow,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.tr(
+                      '已从「退休规划」带入目标净资产 ${formatCinemaMoney(widget.prefillTargetNavUsd!, currency, usdcny: usdcny, compact: true)}，是否更新为你的年度目标线？',
+                      'Synced ${formatCinemaMoney(widget.prefillTargetNavUsd!, currency, usdcny: usdcny, compact: true)} target from Plan tab. Apply to your goal line?',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-              if (_showIbkrBrokerDetails) ...[
-                const SizedBox(height: 12),
-                PortfolioResearchPanel(
-                  api: widget.api,
-                  palette: widget.palette,
-                  asOf: widget.asOf,
-                  onCompany: (ticker, _) => widget.onOpenTickerSnapshot(ticker),
-                  onGuru: (id, _) => (widget.onExploreGuru ?? (_) {})(id),
-                  userEmail: widget.userEmail,
-                  onLanguage: widget.onLanguage,
-                  onLogout: widget.onLogout,
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: CinemaColors.mintGlow,
+                    foregroundColor: const Color(0xFF04120D),
+                    minimumSize: const Size(64, 30),
+                  ),
+                  onPressed: _applySyncedGoalFromPlan,
+                  child: Text(
+                    context.tr('应用目标', 'Apply'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
               ],
-            ],
+            ),
           ),
+        ],
+        const SizedBox(height: 12),
+        if (!hasWealthProfile) ...[
+          _buildQuickStartCard(context, currency, usdcny),
+          const SizedBox(height: 14),
+        ] else ...[
+          _buildAuthenticatedWealthHeroChart(
+            context,
+            currency,
+            usdcny,
+            hasIbkr: hasIbkr,
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        // Clean Unified Bottom Segmented Tabs (Goals | Holdings & 13F | IBKR & Passive Income)
+        CinemaSegmentedTabs(
+          selected: _bottomTab,
+          items: [
+            (
+              id: 'goals',
+              icon: Icons.flag_outlined,
+              label: context.tr('目标与周五简报', 'Goals & Digest'),
+            ),
+            (
+              id: 'holdings',
+              icon: Icons.pie_chart_outline_rounded,
+              label: context.tr(
+                positions.isNotEmpty
+                    ? '持仓与 13F 体检 (${positions.length})'
+                    : '持仓与 13F 体检',
+                positions.isNotEmpty
+                    ? 'Holdings & 13F (${positions.length})'
+                    : 'Holdings & 13F',
+              ),
+            ),
+            (
+              id: 'broker',
+              icon: Icons.account_balance_outlined,
+              label: context.tr('IBKR 同步与被动收入', 'IBKR & Passive Income'),
+            ),
+          ],
+          onSelected: (t) => setState(() => _bottomTab = t),
         ),
+        const SizedBox(height: 12),
+
+        if (_bottomTab == 'goals')
+          _buildGoalsAndShareCard(context, currency, usdcny)
+        else if (_bottomTab == 'holdings')
+          _buildHoldingsInspectionCard(context, positions, currency, usdcny)
+        else
+          PortfolioResearchPanel(
+            api: widget.api,
+            palette: widget.palette,
+            asOf: widget.asOf,
+            onCompany: (ticker, _) => widget.onOpenTickerSnapshot(ticker),
+            onGuru: (id, _) => (widget.onExploreGuru ?? (_) {})(id),
+            userEmail: widget.userEmail,
+            onLanguage: widget.onLanguage,
+            onLogout: widget.onLogout,
+          ),
+
         const SizedBox(height: 16),
-        CinemaExecutionToolbox(
-          isAuthenticated: true,
-          foundingSeatsRemaining: _foundingSeatsRemaining,
-        ),
+        const CinemaExecutionToolbox(isAuthenticated: true),
       ],
     );
   }
@@ -341,8 +510,7 @@ class _InvestmentPortfolioCinemaPageState
       children: [
         CinemaGlassCard(
           key: const ValueKey('portfolio-demo-banner'),
-          showViewfinderTicks: true,
-          accentBorder: CinemaColors.mint.withValues(alpha: 0.45),
+          accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.4),
           child: Wrap(
             spacing: 12,
             runSpacing: 12,
@@ -352,32 +520,16 @@ class _InvestmentPortfolioCinemaPageState
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      CinemaStatusBeacon(
-                        label: context.tr('脱敏模拟演示态 · 零个人隐私', 'ZERO-PII DEMO PREVIEW'),
-                        color: CinemaColors.amber,
-                        compact: true,
-                      ),
-                      if (_foundingSeatsRemaining != null)
-                        CinemaStatusBeacon(
-                          label: context.tr(
-                            'Founding Member 余 $_foundingSeatsRemaining/500 席',
-                            'Founding Seats $_foundingSeatsRemaining/500 Left',
-                          ),
-                          color: CinemaColors.mintGlow,
-                          compact: true,
-                        ),
-                    ],
+                  CinemaStatusBeacon(
+                    label: context.tr('脱敏模拟演示态 · 100% 免费云端账本', 'DEMO PREVIEW · FREE CLOUD WEALTH OS'),
+                    color: CinemaColors.mintGlow,
+                    compact: true,
                   ),
                   const SizedBox(height: 8),
                   Text(
                     context.tr(
-                      '登录即可 30 秒建立自己的家庭净值驾驶舱（支持自定义年度目标、入金柱与 IBKR 只读同步）',
-                      'Sign in to build your private Wealth OS in 30s (NAV curve, deposit bars, editable annual goals & IBKR sync)',
+                      '登录即可 30 秒建立自己的家庭净值驾驶舱：自定义年度目标线、定投入金柱与 IBKR 只读同步',
+                      'Sign in to build your private Wealth OS in 30s: NAV curve, deposit bars, annual goals & IBKR Flex sync',
                     ),
                     style: const TextStyle(
                       color: CinemaColors.text,
@@ -392,13 +544,16 @@ class _InvestmentPortfolioCinemaPageState
                 key: const ValueKey('portfolio-demo-login-btn'),
                 style: FilledButton.styleFrom(
                   backgroundColor: CinemaColors.mintGlow,
-                  foregroundColor: CinemaColors.bgDeep,
-                  minimumSize: const Size(168, 44),
+                  foregroundColor: const Color(0xFF04120D),
+                  minimumSize: const Size(168, 42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 onPressed: widget.onRequestLogin,
-                icon: const Icon(Icons.login_rounded, size: 18),
+                icon: const Icon(Icons.login_rounded, size: 17),
                 label: Text(
-                  context.tr('免费登录开启我的资产', 'Sign In Free'),
+                  context.tr('免费登录开启我的财富', 'Sign In Free'),
                   style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
@@ -412,8 +567,8 @@ class _InvestmentPortfolioCinemaPageState
             children: [
               Text(
                 context.tr(
-                  '样例预览 · 累积入金线 vs 家庭总 NAV 曲线 + 入金柱 + 年度目标金线',
-                  'Demo Preview · Cumulative Net Deposits vs Total NAV + Deposit Bars + Annual Target Line',
+                  '样例预览 · 累积净投入 vs 家庭总 NAV 曲线 + 入金柱 + 年度目标线',
+                  'Demo Preview · Cumulative Net Deposits vs Total NAV + Cashflow Bars + Annual Target',
                 ),
                 style: const TextStyle(
                   color: CinemaColors.text,
@@ -469,16 +624,16 @@ class _InvestmentPortfolioCinemaPageState
               ),
               const SizedBox(height: 14),
               SizedBox(
-                height: 250,
+                height: 255,
                 child: CustomPaint(
                   painter: _CinemaWealthLedgerPainter(
                     points: pts,
                     targetNavUsd: targetNavUsd,
                     currency: currency,
                     usdcny: usdcny,
-                    anonymizedPercentOnly: false,
+                    isZh: context.isChinese,
                   ),
-                  size: const Size(double.infinity, 250),
+                  size: const Size(double.infinity, 255),
                 ),
               ),
             ],
@@ -488,15 +643,17 @@ class _InvestmentPortfolioCinemaPageState
     );
   }
 
-  Widget _buildAccountHeaderStrip(BuildContext context) {
+  Widget _buildAccountHeaderStrip(
+    BuildContext context, {
+    required bool hasIbkr,
+  }) {
     final ent = asMap(_mePayload?['entitlements']);
     final tier = text(ent['planTier'], 'free');
-    final seat = ent['foundingSeatNumber'];
     final tierLabel = tier == 'founding_member'
-        ? 'Founding Member${seat != null ? ' #$seat' : ''}'
+        ? context.tr('早期核心成员', 'Early Member')
         : tier == 'pro'
             ? 'Pro'
-            : context.tr('免费开放版', 'Free Open');
+            : context.tr('免费云端账户', 'Free Cloud Account');
 
     return CinemaGlassCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -510,7 +667,7 @@ class _InvestmentPortfolioCinemaPageState
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.verified_user_outlined,
-                  size: 17, color: CinemaColors.mintGlow),
+                  size: 16, color: CinemaColors.mintGlow),
               const SizedBox(width: 8),
               Text(
                 widget.userEmail.isNotEmpty
@@ -524,10 +681,10 @@ class _InvestmentPortfolioCinemaPageState
               ),
               const SizedBox(width: 8),
               CinemaStatusBeacon(
-                label: tierLabel,
-                color: tier == 'founding_member'
-                    ? CinemaColors.amber
-                    : CinemaColors.mintGlow,
+                label: hasIbkr
+                    ? context.tr('IBKR 实盘已连', 'IBKR Live Sync')
+                    : tierLabel,
+                color: CinemaColors.mintGlow,
                 compact: true,
               ),
             ],
@@ -539,7 +696,7 @@ class _InvestmentPortfolioCinemaPageState
               FilledButton.tonalIcon(
                 key: const ValueKey('portfolio-add-deposit-btn'),
                 style: FilledButton.styleFrom(
-                  backgroundColor: CinemaColors.mint.withValues(alpha: 0.18),
+                  backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.16),
                   foregroundColor: CinemaColors.mintGlow,
                 ),
                 onPressed: () => _showAddDepositDialog(context),
@@ -585,33 +742,20 @@ class _InvestmentPortfolioCinemaPageState
     final unit = currency == AppCurrency.cny ? '¥' : '\$';
     return CinemaGlassCard(
       key: const ValueKey('portfolio-quickstart-card'),
-      showViewfinderTicks: true,
-      accentBorder: CinemaColors.mint.withValues(alpha: 0.45),
+      accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              CinemaStatusBeacon(
-                label: context.tr('30 秒极速开账', '30-SECOND QUICK START'),
-                color: CinemaColors.mintGlow,
-              ),
-              const SizedBox(width: 8),
-              if (_foundingSeatsRemaining != null)
-                Text(
-                  context.tr(
-                    '完成即获 Founding Member 终身早鸟徽章（余 $_foundingSeatsRemaining 席）',
-                    'Complete to claim Founding Member badge ($_foundingSeatsRemaining left)',
-                  ),
-                  style: const TextStyle(color: CinemaColors.amber, fontSize: 11.5),
-                ),
-            ],
+          CinemaStatusBeacon(
+            label: context.tr('30 秒极速开账', '30-SECOND QUICK START'),
+            color: CinemaColors.mintGlow,
+            compact: true,
           ),
           const SizedBox(height: 10),
           Text(
             context.tr(
-              '无需立刻配置 IBKR Token：填下 3 项核心数字，马上生成你的 Cinema KV 净值对比主图与年度目标线！',
-              'No IBKR token needed on Day 1: enter 3 baseline numbers to generate your Cinema KV wealth curve & annual goal line right now.',
+              '无需立刻配置 IBKR Token：填下核心基线数字，马上生成你的 Obsidian 净值对比主图与年度目标线（也可随时在下方切至「IBKR 同步」直连券商）。',
+              'No broker token needed on Day 1: enter baseline numbers to render your wealth curve & annual goal line (or link IBKR Flex anytime below).',
             ),
             style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5, height: 1.45),
           ),
@@ -663,13 +807,14 @@ class _InvestmentPortfolioCinemaPageState
               key: const ValueKey('portfolio-quickstart-submit'),
               style: FilledButton.styleFrom(
                 backgroundColor: CinemaColors.mintGlow,
-                foregroundColor: CinemaColors.bgDeep,
-                minimumSize: const Size(210, 44),
+                foregroundColor: const Color(0xFF04120D),
+                minimumSize: const Size(210, 42),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: _savingQuickStart
                   ? null
                   : () => _submitQuickStart(currency, usdcny),
-              icon: const Icon(Icons.bolt_rounded, size: 18),
+              icon: const Icon(Icons.bolt_rounded, size: 17),
               label: Text(
                 _savingQuickStart
                     ? context.tr('生成中…', 'Creating…')
@@ -683,11 +828,12 @@ class _InvestmentPortfolioCinemaPageState
     );
   }
 
-  Widget _buildAuthenticatedWealthLedger(
+  Widget _buildAuthenticatedWealthHeroChart(
     BuildContext context,
     AppCurrency currency,
-    double usdcny,
-  ) {
+    double usdcny, {
+    required bool hasIbkr,
+  }) {
     final pts = _buildSeries(isDemo: false);
     final latest = pts.isNotEmpty
         ? pts.last
@@ -698,8 +844,207 @@ class _InvestmentPortfolioCinemaPageState
     final returnPct =
         latest.cumDeposit > 0 ? (profit / latest.cumDeposit * 100) : 0.0;
     final targetNav = number(_goals['annualNavTargetUsd']);
-    final targetDep = number(_goals['annualDepositTargetUsd']);
     final navProgress = targetNav > 0 ? (latest.nav / targetNav * 100) : 0.0;
+
+    return CinemaGlassCard(
+      key: const ValueKey('portfolio-wealth-ledger-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                context.tr(
+                  '全周期 · 累积入金线 vs 总 NAV 曲线 + 入金柱 + 年度目标线',
+                  'Full-Cycle · Net Deposits vs Total NAV + Cashflow Bars + Annual Target',
+                ),
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (hasIbkr) ...[
+                    for (final src in [
+                      ('ibkr', context.tr('IBKR 实盘', 'IBKR Live')),
+                      ('manual', context.tr('手工账本', 'Manual')),
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(7),
+                        onTap: () => setState(() => _dataSource = src.$1),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: (_dataSource == src.$1 ||
+                                    (_dataSource == 'auto' && src.$1 == 'ibkr'))
+                                ? CinemaColors.mintGlow.withValues(alpha: 0.16)
+                                : Colors.white.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text(
+                            src.$2,
+                            style: TextStyle(
+                              color: (_dataSource == src.$1 ||
+                                      (_dataSource == 'auto' && src.$1 == 'ibkr'))
+                                  ? CinemaColors.mintGlow
+                                  : CinemaColors.muted,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                  for (final r in const ['ALL', 'YTD', '1Y'])
+                    InkWell(
+                      borderRadius: BorderRadius.circular(7),
+                      onTap: () => setState(() => _chartRange = r),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: _chartRange == r
+                              ? CinemaColors.sky.withValues(alpha: 0.2)
+                              : Colors.white.withValues(alpha: 0.04),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          r,
+                          style: TextStyle(
+                            color: _chartRange == r ? CinemaColors.sky : CinemaColors.muted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('portfolio-anon-share-btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: CinemaColors.lilac.withValues(alpha: 0.16),
+                      foregroundColor: CinemaColors.lilac,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: const Size(0, 30),
+                    ),
+                    onPressed: _exportingAnonPng
+                        ? null
+                        : () async {
+                            setState(() => _exportingAnonPng = true);
+                            final ok = await exportCinemaWidgetToPng(
+                              _anonShareCardKey,
+                              'thesisforge-portfolio-progress-anon.png',
+                            );
+                            fireTelemetryEvent('share_card_export', tab: 'wealth', detail: 'anonymized');
+                            if (!context.mounted) return;
+                            setState(() => _exportingAnonPng = false);
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ok
+                                      ? context.tr('已导出脱敏进度分享图（已自动隐藏全部绝对金额）', 'Exported anonymized share card')
+                                      : context.tr('当前环境不支持直接下载图片', 'PNG export requires web browser'),
+                                ),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.share_rounded, size: 14),
+                    label: Text(
+                      context.tr('脱敏晒图', 'Anon Share'),
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 700 ? 4 : 2;
+              final tileW = (constraints.maxWidth - (cols - 1) * 8) / cols;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  SizedBox(
+                    width: tileW,
+                    child: CinemaKpiPill(
+                      label: context.tr('当前总净值 (NAV)', 'Total NAV'),
+                      value: formatCinemaMoney(latest.nav, currency, usdcny: usdcny, compact: true),
+                      subtext: offDebt > 0
+                          ? '${context.tr('扣债净资产', 'Net of Debt')} ${formatCinemaMoney(consNav, currency, usdcny: usdcny, compact: true)}'
+                          : null,
+                      accent: CinemaColors.mintGlow,
+                    ),
+                  ),
+                  SizedBox(
+                    width: tileW,
+                    child: CinemaKpiPill(
+                      label: context.tr('累计净投入本金', 'Cumulative Net Deposits'),
+                      value: formatCinemaMoney(latest.cumDeposit, currency, usdcny: usdcny, compact: true),
+                      accent: CinemaColors.sky,
+                    ),
+                  ),
+                  SizedBox(
+                    width: tileW,
+                    child: CinemaKpiPill(
+                      label: context.tr('累计投资净赚', 'Cumulative Net Profit'),
+                      value: formatCinemaMoney(profit, currency, usdcny: usdcny, compact: true, signed: true),
+                      subtext: '${returnPct >= 0 ? '+' : ''}${returnPct.toStringAsFixed(1)}%',
+                      accent: profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
+                    ),
+                  ),
+                  SizedBox(
+                    width: tileW,
+                    child: CinemaKpiPill(
+                      label: context.tr('年度净资产目标', 'Annual NAV Target'),
+                      value: targetNav > 0 ? '${navProgress.toStringAsFixed(1)}%' : '--',
+                      subtext: targetNav > 0
+                          ? formatCinemaMoney(targetNav, currency, usdcny: usdcny, compact: true)
+                          : context.tr('点击右上角设置目标', 'Set target above'),
+                      accent: CinemaColors.amber,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 255,
+            child: CustomPaint(
+              painter: _CinemaWealthLedgerPainter(
+                points: pts,
+                targetNavUsd: targetNav > 0 ? targetNav : null,
+                currency: currency,
+                usdcny: usdcny,
+                isZh: context.isChinese,
+              ),
+              size: const Size(double.infinity, 255),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGoalsAndShareCard(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny,
+  ) {
+    final pts = _buildSeries(isDemo: false);
+    final latestNav = pts.isNotEmpty ? pts.last.nav : 0.0;
+    final targetNav = number(_goals['annualNavTargetUsd']);
+    final targetDep = number(_goals['annualDepositTargetUsd']);
+    final navProgress = targetNav > 0 ? (latestNav / targetNav * 100) : 0.0;
     final ytdYear = DateTime.now().year.toString();
     final ytdDeposits = _manualDeposits
         .where((r) => text(r['date']).startsWith(ytdYear) && text(r['kind']) != 'snapshot')
@@ -707,263 +1052,250 @@ class _InvestmentPortfolioCinemaPageState
     final depProgress = targetDep > 0 ? (ytdDeposits / targetDep * 100) : 0.0;
     final digestEnabled = _goals['weeklyDigestEnabled'] == true;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Flagship 3-in-1 Cinema KV Chart Card
-        CinemaGlassCard(
-          key: const ValueKey('portfolio-wealth-ledger-card'),
-          showViewfinderTicks: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
+    return RepaintBoundary(
+      key: _anonShareCardKey,
+      child: CinemaGlassCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.privacy_tip_outlined, size: 15, color: CinemaColors.lilac),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
                     context.tr(
-                      '全周期 · 累积入金线 vs 总 NAV 曲线 + 入金柱 + 年度目标线',
-                      'Full-Cycle · Cumulative Net Deposits vs Total NAV + Deposit Bars + Annual Target',
+                      '年度目标进度 & 脱敏分享卡（已隐藏绝对金额 · 仅展示百分比）',
+                      'Annual Goals & Anonymized Share Card (Amounts Hidden)',
                     ),
                     style: const TextStyle(
                       color: CinemaColors.text,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final r in const ['ALL', 'YTD', '1Y'])
-                        InkWell(
-                          borderRadius: BorderRadius.circular(7),
-                          onTap: () => setState(() => _chartRange = r),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: _chartRange == r
-                                  ? CinemaColors.sky.withValues(alpha: 0.2)
-                                  : Colors.white.withValues(alpha: 0.04),
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Text(
-                              r,
-                              style: TextStyle(
-                                color: _chartRange == r ? CinemaColors.sky : CinemaColors.muted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      FilledButton.tonalIcon(
-                        key: const ValueKey('portfolio-anon-share-btn'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: CinemaColors.lilac.withValues(alpha: 0.16),
-                          foregroundColor: CinemaColors.lilac,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          minimumSize: const Size(0, 30),
-                        ),
-                        onPressed: _exportingAnonPng
-                            ? null
-                            : () async {
-                                setState(() => _exportingAnonPng = true);
-                                final ok = await exportCinemaWidgetToPng(
-                                  _anonShareCardKey,
-                                  'thesisforge-portfolio-progress-anon.png',
-                                );
-                                fireTelemetryEvent('share_card_export', tab: 'portfolio', detail: 'anonymized');
-                                if (!context.mounted) return;
-                                setState(() => _exportingAnonPng = false);
-                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ok
-                                          ? context.tr('已导出脱敏进度分享图（已自动隐藏全部绝对金额）', 'Exported anonymized share card (amounts hidden)')
-                                          : context.tr('当前环境不支持直接下载图片', 'PNG export requires web browser'),
-                                    ),
-                                  ),
-                                );
-                              },
-                        icon: const Icon(Icons.share_rounded, size: 14),
-                        label: Text(
-                          context.tr('脱敏晒图', 'Anon Share'),
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 700 ? 4 : 2;
-                  final tileW = (constraints.maxWidth - (cols - 1) * 8) / cols;
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      SizedBox(
-                        width: tileW,
-                        child: CinemaKpiPill(
-                          label: context.tr('当前总净值 (NAV)', 'Total NAV'),
-                          value: formatCinemaMoney(latest.nav, currency, usdcny: usdcny, compact: true),
-                          subtext: offDebt > 0
-                              ? '${context.tr('合并净资产', 'Net of Debt')} ${formatCinemaMoney(consNav, currency, usdcny: usdcny, compact: true)}'
-                              : null,
-                          accent: CinemaColors.mintGlow,
-                        ),
-                      ),
-                      SizedBox(
-                        width: tileW,
-                        child: CinemaKpiPill(
-                          label: context.tr('累计净投入本金', 'Cumulative Net Deposits'),
-                          value: formatCinemaMoney(latest.cumDeposit, currency, usdcny: usdcny, compact: true),
-                          accent: CinemaColors.sky,
-                        ),
-                      ),
-                      SizedBox(
-                        width: tileW,
-                        child: CinemaKpiPill(
-                          label: context.tr('累计投资净赚', 'Cumulative Net Profit'),
-                          value: formatCinemaMoney(profit, currency, usdcny: usdcny, compact: true, signed: true),
-                          subtext: '${returnPct >= 0 ? '+' : ''}${returnPct.toStringAsFixed(1)}%',
-                          accent: profit >= 0 ? CinemaColors.mint : CinemaColors.coral,
-                        ),
-                      ),
-                      SizedBox(
-                        width: tileW,
-                        child: CinemaKpiPill(
-                          label: context.tr('年度净资产目标', 'Annual NAV Target'),
-                          value: targetNav > 0 ? '${navProgress.toStringAsFixed(1)}%' : '--',
-                          subtext: targetNav > 0
-                              ? formatCinemaMoney(targetNav, currency, usdcny: usdcny, compact: true)
-                              : context.tr('点击右上角设置目标', 'Set target above'),
-                          accent: CinemaColors.amber,
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 255,
-                child: CustomPaint(
-                  painter: _CinemaWealthLedgerPainter(
-                    points: pts,
-                    targetNavUsd: targetNav > 0 ? targetNav : null,
-                    currency: currency,
-                    usdcny: usdcny,
-                    anonymizedPercentOnly: false,
-                  ),
-                  size: const Size(double.infinity, 255),
                 ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // Hidden-offscreen-ready Anonymized Share Card preview (compact strip)
-        RepaintBoundary(
-          key: _anonShareCardKey,
-          child: CinemaGlassCard(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+                const Text(
+                  'thesisforge.tech',
+                  style: TextStyle(color: CinemaColors.faint, fontSize: 10.5),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _goalProgressRow(
+              context.tr('年度净资产目标完成度', 'Annual NAV Target Completion'),
+              navProgress,
+              CinemaColors.amber,
+            ),
+            const SizedBox(height: 8),
+            _goalProgressRow(
+              context.tr('年度新入金储蓄节奏', 'Annual New Deposit Pace'),
+              depProgress,
+              CinemaColors.mintGlow,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.privacy_tip_outlined, size: 15, color: CinemaColors.lilac),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        context.tr(
-                          '年度目标进度 & 脱敏分享卡（已隐藏绝对金额 · 仅展示百分比）',
-                          'Annual Goals & Anonymized Share Card (Amounts Hidden)',
-                        ),
-                        style: const TextStyle(
-                          color: CinemaColors.text,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                    CinemaMiniSwitch(
+                      value: digestEnabled,
+                      onChanged: (v) async {
+                        setState(() => _goals = {..._goals, 'weeklyDigestEnabled': v});
+                        try {
+                          await widget.api.putJson('/api/portfolio/goals', {
+                            'weeklyDigestEnabled': v,
+                          });
+                          if (v) fireTelemetryEvent('digest_opt_in', tab: 'wealth');
+                        } catch (_) {}
+                      },
                     ),
-                    const Text(
-                      'thesisforge.tech',
-                      style: TextStyle(color: CinemaColors.faint, fontSize: 10.5),
+                    const SizedBox(width: 8),
+                    Text(
+                      context.tr(
+                        '周五收盘 30 秒风控与目标进度邮件简报',
+                        'Friday Post-Close 30s Signal & Goal Digest Email',
+                      ),
+                      style: const TextStyle(color: CinemaColors.text, fontSize: 12),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                _goalProgressRow(
-                  context.tr('年度净资产目标完成度', 'Annual NAV Target Completion'),
-                  navProgress,
-                  CinemaColors.amber,
-                ),
-                const SizedBox(height: 8),
-                _goalProgressRow(
-                  context.tr('年度新入金储蓄节奏', 'Annual New Deposit Pace'),
-                  depProgress,
-                  CinemaColors.mintGlow,
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Switch.adaptive(
-                          key: const ValueKey('portfolio-digest-switch'),
-                          value: digestEnabled,
-                          activeThumbColor: CinemaColors.mintGlow,
-                          onChanged: (v) async {
-                            setState(() => _goals = {..._goals, 'weeklyDigestEnabled': v});
-                            try {
-                              await widget.api.putJson('/api/portfolio/goals', {
-                                'weeklyDigestEnabled': v,
-                              });
-                              if (v) fireTelemetryEvent('digest_opt_in', tab: 'portfolio');
-                            } catch (_) {}
-                          },
-                        ),
-                        Text(
-                          context.tr(
-                            '周五收盘 30 秒风控与目标进度邮件简报',
-                            'Friday Post-Close 30s Signal & Goal Digest Email',
-                          ),
-                          style: const TextStyle(color: CinemaColors.text, fontSize: 12),
-                        ),
-                      ],
+                TextButton.icon(
+                  onPressed: widget.onJumpToFireTab,
+                  icon: const Icon(Icons.calculate_outlined, size: 15, color: CinemaColors.mintGlow),
+                  label: Text(
+                    context.tr('按 V5 规则测算本次新入金 →', 'Run V5 New Deposit Plan →'),
+                    style: const TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
                     ),
-                    TextButton.icon(
-                      onPressed: widget.onJumpToFireTab,
-                      icon: const Icon(Icons.calculate_outlined, size: 15, color: CinemaColors.sky),
-                      label: Text(
-                        context.tr('按 V5 规则测算本次新入金 →', 'Run V5 New Deposit Plan →'),
-                        style: const TextStyle(
-                          color: CinemaColors.sky,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHoldingsInspectionCard(
+    BuildContext context,
+    List<Map<String, dynamic>> positions,
+    AppCurrency currency,
+    double usdcny,
+  ) {
+    if (positions.isEmpty) {
+      return CinemaGlassCard(
+        child: Row(
+          children: [
+            const Icon(Icons.pie_chart_outline_rounded, color: CinemaColors.muted, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                context.tr(
+                  '连接 IBKR Flex 只读账户后，所有美股/ETF/期权/美债 TIPS 持仓将自动汇总在此，点击任意股票即可一键查看动态财报与 13F 机构共识。',
+                  'Link your read-only IBKR Flex account in the next tab to list all equity/ETF/options/TIPS positions with 1-click dynamic financials & 13F lookup.',
+                ),
+                style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5, height: 1.4),
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton.tonal(
+              onPressed: () => setState(() => _bottomTab = 'broker'),
+              child: Text(context.tr('配置 IBKR →', 'Setup IBKR →')),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final sorted = List<Map<String, dynamic>>.from(positions)
+      ..sort(
+        (a, b) => (nullableNumber(b['marketValue'] ?? b['value']) ?? 0)
+            .abs()
+            .compareTo(
+              (nullableNumber(a['marketValue'] ?? a['value']) ?? 0).abs(),
+            ),
+      );
+
+    return CinemaGlassCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: const BoxDecoration(
+              color: CinemaColors.surface2,
+              border: Border(bottom: BorderSide(color: CinemaColors.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    context.tr('持仓标的（点击查动态财报与 13F 背书）', 'Holding (Click for Financials & 13F)'),
+                    style: const TextStyle(
+                      color: CinemaColors.muted,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
+                  ),
+                ),
+                Text(
+                  context.tr('持仓市值 / 盈亏', 'Market Value / P&L'),
+                  style: const TextStyle(
+                    color: CinemaColors.muted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ],
+          for (final pos in sorted.take(30))
+            Builder(
+              builder: (_) {
+                final sym = text(pos['ticker'], text(pos['symbol']));
+                final name = text(pos['name'], text(pos['description'], sym));
+                final val = nullableNumber(pos['marketValue'] ?? pos['value']) ?? 0;
+                final pnl = nullableNumber(pos['unrealizedPnl'] ?? pos['pnl']);
+                return InkWell(
+                  onTap: sym.isNotEmpty
+                      ? () => widget.onOpenTickerSnapshot(sym)
+                      : null,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: const BoxDecoration(
+                      border: Border(bottom: BorderSide(color: CinemaColors.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        StockLogo(ticker: sym, palette: widget.palette, size: 28),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                sym,
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: CinemaColors.muted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              formatCinemaMoney(val, currency, usdcny: usdcny, compact: true),
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            if (pnl != null)
+                              Text(
+                                formatCinemaMoney(pnl, currency, usdcny: usdcny, compact: true, signed: true),
+                                style: TextStyle(
+                                  color: pnl >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 
@@ -1108,7 +1440,7 @@ class _InvestmentPortfolioCinemaPageState
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: CinemaColors.mintGlow,
-                foregroundColor: CinemaColors.bgDeep,
+                foregroundColor: const Color(0xFF04120D),
               ),
               onPressed: () async {
                 double toUsd(String raw) {
@@ -1126,7 +1458,7 @@ class _InvestmentPortfolioCinemaPageState
                     if (navUsd > 0) 'navAfterUsd': navUsd,
                     'note': noteCtrl.text.trim(),
                   });
-                  fireTelemetryEvent('portfolio_deposit_add', tab: 'portfolio', detail: kind);
+                  fireTelemetryEvent('portfolio_deposit_add', tab: 'wealth', detail: kind);
                   await _loadPrivatePortfolioState();
                 } catch (_) {}
               },
@@ -1198,7 +1530,7 @@ class _InvestmentPortfolioCinemaPageState
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: CinemaColors.amber,
-              foregroundColor: CinemaColors.bgDeep,
+              foregroundColor: const Color(0xFF04120D),
             ),
             onPressed: () async {
               double? parseUsd(String raw) {
@@ -1215,7 +1547,7 @@ class _InvestmentPortfolioCinemaPageState
                   if (double.tryParse(retireAgeCtrl.text) != null)
                     'targetRetireAge': double.parse(retireAgeCtrl.text),
                 });
-                fireTelemetryEvent('goal_saved', tab: 'portfolio');
+                fireTelemetryEvent('goal_saved', tab: 'wealth');
                 await _loadPrivatePortfolioState();
               } catch (_) {}
             },
@@ -1235,38 +1567,33 @@ class _WealthPoint {
   final double depositBar;
 }
 
-/// 3-in-1 Family-Asset-Dashboard Parity Painter:
-///  1. Glowing Mint Total NAV Curve
-///  2. Sky/Amber Dashed Cumulative Net Deposit Step Line + Profit/Loss Spread Fill
-///  3. Bottom Mint/Coral Periodic Deposit/Withdrawal Bars
-///  4. Glowing Amber Gold Horizontal Editable Annual Target Line
 class _CinemaWealthLedgerPainter extends CustomPainter {
   _CinemaWealthLedgerPainter({
     required this.points,
     required this.targetNavUsd,
     required this.currency,
     required this.usdcny,
-    required this.anonymizedPercentOnly,
+    required this.isZh,
   });
 
   final List<_WealthPoint> points;
   final double? targetNavUsd;
   final AppCurrency currency;
   final double usdcny;
-  final bool anonymizedPercentOnly;
+  final bool isZh;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (points.length < 2) return;
     const padL = 56.0;
     const padR = 16.0;
-    const padT = 22.0;
+    const padT = 24.0;
     const padB = 24.0;
     final w = math.max(10.0, size.width - padL - padR);
     final totalH = math.max(40.0, size.height - padT - padB);
-    final curveH = totalH * 0.74;
+    final curveH = totalH * 0.72;
     final barTop = padT + curveH + 10;
-    final barH = math.max(16.0, totalH * 0.20);
+    final barH = math.max(16.0, totalH * 0.21);
 
     final vals = <double>[];
     for (final p in points) {
@@ -1275,29 +1602,28 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     }
     if (targetNavUsd != null && targetNavUsd! > 0) vals.add(targetNavUsd!);
 
-    var minV = vals.reduce(math.min);
-    var maxV = vals.reduce(math.max);
-    final span = math.max(1000.0, maxV - minV);
-    minV = math.max(0, minV - span * 0.12);
-    maxV += span * 0.12;
+    final rawMin = math.max(0.0, vals.reduce(math.min) * 0.90);
+    final rawMax = vals.reduce(math.max) * 1.06;
+    final scale = computeCinemaNiceScale(rawMin, rawMax, targetTicks: 5);
+    final span = math.max(1.0, scale.max - scale.min);
 
     double xOf(int i) => padL + (i / (points.length - 1)) * w;
-    double yOf(double v) => padT + curveH - ((v - minV) / (maxV - minV)) * curveH;
+    double yOf(double v) => padT + curveH - ((v - scale.min) / span) * curveH;
 
-    // Grid lines
+    // Nice grid lines
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.07)
+      ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 0.8;
-    for (var i = 0; i <= 3; i++) {
-      final v = minV + (maxV - minV) * (i / 3);
+    for (final v in scale.ticks) {
       final y = yOf(v);
+      if (y < padT - 2 || y > padT + curveH + 2) continue;
       canvas.drawLine(Offset(padL, y), Offset(padL + w, y), gridPaint);
       _drawLbl(
         canvas,
         formatCinemaMoney(v, currency, usdcny: usdcny, compact: true),
         Offset(2, y - 6),
         CinemaColors.faint,
-        9.5,
+        10.0,
       );
     }
 
@@ -1315,29 +1641,29 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
       canvas.drawPath(
         poly,
         Paint()
-          ..color = (gain ? CinemaColors.mint : CinemaColors.coral)
-              .withValues(alpha: 0.16),
+          ..color = (gain ? CinemaColors.mintGlow : CinemaColors.coral)
+              .withValues(alpha: 0.14),
       );
     }
 
-    // Editable Annual Target Horizontal Gold Dashed Line
+    // Editable Annual Target Horizontal Gold Dashed Line + Opaque Pill
     if (targetNavUsd != null && targetNavUsd! > 0) {
-      final ty = yOf(targetNavUsd!);
+      final ty = yOf(targetNavUsd!).clamp(padT, padT + curveH);
       paintCinemaGlowSeries(
         canvas,
         [Offset(padL, ty), Offset(padL + w, ty)],
         CinemaColors.amber,
-        strokeWidth: 1.4,
+        strokeWidth: 1.3,
         dashed: true,
         terminalDot: false,
       );
-      _drawLbl(
+      final targetStr =
+          '★ ${isZh ? '目标' : 'Target'} ${formatCinemaMoney(targetNavUsd!, currency, usdcny: usdcny, compact: true)}';
+      paintCinemaRefPill(
         canvas,
-        '★ Target ${formatCinemaMoney(targetNavUsd!, currency, usdcny: usdcny, compact: true)}',
-        Offset(padL + w - 118, ty - 14),
+        targetStr,
+        Offset(math.max(padL + 6, padL + w - 122), math.max(padT + 2, ty - 18)),
         CinemaColors.amber,
-        10,
-        bold: true,
       );
     }
 
@@ -1359,14 +1685,25 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     );
 
     // Total NAV Glow Curve
-    final navPts = [for (var i = 0; i < points.length; i++) Offset(xOf(i), yOf(points[i].nav))];
+    final navPts = [
+      for (var i = 0; i < points.length; i++) Offset(xOf(i), yOf(points[i].nav)),
+    ];
     paintCinemaGlowSeries(
       canvas,
       navPts,
       CinemaColors.mintGlow,
-      strokeWidth: 2.5,
+      strokeWidth: 2.4,
       fillBottomY: padT + curveH,
       fillTopAlpha: 0.12,
+    );
+
+    // Explicit 1px baseline under Cashflow Bars
+    canvas.drawLine(
+      Offset(padL, barTop + barH),
+      Offset(padL + w, barTop + barH),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.14)
+        ..strokeWidth = 1.0,
     );
 
     // Bottom Periodic Deposit / Withdrawal Bars
@@ -1379,28 +1716,65 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
       final b = points[i].depositBar;
       if (b.abs() < 1) continue;
       final bh = math.max(3.0, (b.abs() / maxBar) * barH);
-      final c = b >= 0 ? CinemaColors.mint : CinemaColors.coral;
+      final c = b >= 0 ? CinemaColors.mintGlow : CinemaColors.coral;
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
+        RRect.fromRectAndCorners(
           Rect.fromLTWH(xOf(i) - barW / 2, barTop + barH - bh, barW, bh),
-          const Radius.circular(3),
+          topLeft: const Radius.circular(3),
+          topRight: const Radius.circular(3),
         ),
         Paint()..color = c.withValues(alpha: 0.72),
       );
     }
 
-    // Legend strip
-    _drawLbl(canvas, '● NAV', const Offset(padL, 2), CinemaColors.mintGlow, 10.5, bold: true);
-    _drawLbl(canvas, '--- Net Deposits', const Offset(padL + 52, 2), CinemaColors.sky, 10.5, bold: true);
-    _drawLbl(canvas, '▮ Cashflow Bars', const Offset(padL + 158, 2), CinemaColors.mint, 10.5, bold: true);
+    // Bilingual Legend Strip
+    _drawLbl(
+      canvas,
+      isZh ? '● 总净值 NAV' : '● Total NAV',
+      const Offset(padL, 2),
+      CinemaColors.mintGlow,
+      10.5,
+      bold: true,
+    );
+    _drawLbl(
+      canvas,
+      isZh ? '--- 累计净投入' : '--- Net Deposits',
+      Offset(padL + (isZh ? 84 : 80), 2),
+      CinemaColors.sky,
+      10.5,
+      bold: true,
+    );
+    _drawLbl(
+      canvas,
+      isZh ? '▮ 现金流柱' : '▮ Cashflow Bars',
+      Offset(padL + (isZh ? 174 : 186), 2),
+      CinemaColors.mint,
+      10.5,
+      bold: true,
+    );
 
-    // X-axis date ticks
-    for (final idx in [0, (points.length / 2).floor(), points.length - 1]) {
-      _drawLbl(canvas, points[idx].label, Offset(xOf(idx) - 18, padT + totalH + 5), CinemaColors.faint, 9.5);
+    // X-axis date ticks (up to 4 ticks)
+    final xIdxs = <int>{
+      0,
+      points.length ~/ 3,
+      (points.length * 2) ~/ 3,
+      points.length - 1,
+    }.toList()
+      ..sort();
+    for (final idx in xIdxs) {
+      final lx = (xOf(idx) - 18).clamp(padL, size.width - 44);
+      _drawLbl(canvas, points[idx].label, Offset(lx, barTop + barH + 5), CinemaColors.faint, 10.0);
     }
   }
 
-  void _drawLbl(Canvas canvas, String s, Offset pos, Color c, double sz, {bool bold = false}) {
+  void _drawLbl(
+    Canvas canvas,
+    String s,
+    Offset pos,
+    Color c,
+    double sz, {
+    bool bold = false,
+  }) {
     final tp = TextPainter(
       text: TextSpan(
         text: s,
