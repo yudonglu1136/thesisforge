@@ -266,3 +266,20 @@
   - 先跑 `node scripts/backup-aws-user-data.mjs` 完成用户加密备份核验；
   - 新增并运行 `scripts/cleanup-aws-redundancy.mjs --dry-run`，输出待清理 EB 旧应用版本、S3 旧包、CloudWatch 保留期、孤立 EBS/快照/旧环境变量与 EC2 空间审计报告，经创始人确认后 `--execute` 清理并启用 EB Lifecycle Policy（`MaxCountRule: 10`, `DeleteSourceFromS3: true`）；
   - 执行全套质量门禁：`flutter analyze`、`flutter test`、`npm run test:server`、`npm run test:proxy`、`npm run test:performance`、Playwright 桌面 `1440×900` + 手机 `390×844`（未登录公开态 + 登录后私有态双端零报错、零横向溢出）、提交 `trunk` 推送 GitHub、部署瘦身后的 AWS EB + Vercel 并核验 `thesisforge.tech` 与 `www.thesisforge.tech` 双域名一致。
+
+---
+
+## 九、v3.0 商业与架构演进增补（2026-12-25 · AI-Native MCP + GEO + 零激励裂变增长飞轮）
+
+结合 2026–2027 年 AI 分发范式迁移（用户在 Claude / ChatGPT / Cursor 内完成投资研究而非频繁跳转孤立网页）与 Flutter Web CanvasKit 天然不被搜索引擎/AI 爬虫索引的短板，商业计划升级为 **「Web 极速终端 × 原生 Remote MCP 协议 × GEO 事实索引页 × 零激励社交裂变」四位一体商业闭环**：
+
+1. **原生 Remote MCP 服务器 + OpenAPI 3.1（把独家数据库直接插进 Claude / ChatGPT / Cursor）**
+   - 公开端点：`POST https://www.thesisforge.tech/mcp`（Streamable HTTP JSON-RPC 2.0）与 `GET /.well-known/mcp.json`、`GET /openapi.json`。
+   - **免费免登录即可实测（45 次/分钟限流）**，直接暴露 ThesisForge 8 大独家时点量化能力：美股宏观质量与净回购温度计、DBMF×KMLM CTA 实盘持仓、8,185 美股 10 年财报、红利通道、8,810 家 SEC 13F 机构/主动资金流向、30 位大师持仓档案、45 年 FIRE 蒙特卡洛压测、V5 生命周期分批入金引擎。
+   - **商业化锚点强化**：未来 `Pro`（`$19/月` 或 `$149/年`）不再只卖网页图表，而是具备极强机构级护城河——**无限额度 Personal MCP Key + 私有家庭资产/IBKR/TIPS 专属 MCP 工具 + 危机/大V异动实时推送**。
+2. **GEO / LLM SEO 引擎（破除 Flutter Canvas 对 AI 搜索引擎的隐身盲区）**
+   - 根路径部署 `/llms.txt`、`/llms-full.txt`（实时水合最新 VIX/DBMF/净回购与大师持仓数字）、`/robots.txt`（显式欢迎 `GPTBot`、`ClaudeBot`、`PerplexityBot`）、`/sitemap.xml`。
+   - 服务端直出 Dark-Obsidian 语义化 HTML + `application/ld+json` 结构化事实页：`/facts`、`/facts/macro`、`/facts/cta`、`/facts/gurus`、`/facts/fire`、`/facts/stock/:symbol`，确保 ChatGPT Search / Claude Web / Perplexity / Google 直接抓取引用 ThesisForge 一手实盘数据并导流回终端。
+3. **「一键喂给 Claude」+ 零激励病毒式退休体检卡**
+   - 在个股财务抽屉、大师档案、大盘脉搏顶栏嵌入 **`✨ 喂给 Claude`**（一键复制当前标的完整实盘数据 + 投研专家提示词），以及 **`🔌 接入 AI`** 原生连接器弹窗（含 Claude/Cursor/ChatGPT 配置模板与**在线实测 8 大 MCP 工具 Playground**）。
+   - Tab 3 `退休规划` 升级 URL 参数深链（`?view=plan&cap=1500&spend=60&tax=wht10&flex=1`）、**无按钮纯净版电影 KV「45 年退休体检等级卡（A+/A/B/C）」** PNG 导出，以及一键「复制战绩发 X/微信」，以“展示理性与安全垫”的天然炫耀感替代补贴激励，驱动自然转发与回访。

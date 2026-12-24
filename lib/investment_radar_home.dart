@@ -211,6 +211,79 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                               ? CinemaColors.amber
                               : CinemaColors.mintGlow,
                         ),
+                      InkWell(
+                        key: const ValueKey('radar-copy-claude-btn'),
+                        borderRadius: BorderRadius.circular(7),
+                        onTap: () async {
+                          final brief = StringBuffer()
+                            ..writeln('# ThesisForge Live US Market Pulse')
+                            ..writeln('- Source: https://www.thesisforge.tech/?view=pulse')
+                            ..writeln('- Remote MCP: https://www.thesisforge.tech/mcp')
+                            ..writeln('- Regime: $badgeText')
+                            ..writeln('- Summary: $headlineText')
+                            ..writeln(
+                              '- Telemetry: VIX=${telemetry['vix'] ?? 'N/A'}, 10Y TIPS=${telemetry['dfii10Pct'] ?? 'N/A'}%, DBMF Equity Net=${telemetry['dbmfEquityNetPct'] ?? 'N/A'}%, NDX ex-SBC Net Buyback=${telemetry['nasdaqNetBuybackPct'] ?? 'N/A'}%',
+                            )
+                            ..writeln(
+                              context.tr(
+                                '\n请结合以上实时市场脉搏（如已接入 ThesisForge MCP 请同步拉取 get_us_market_pulse 与 get_cta_futures_positioning），帮我评估当前美股风险收益比与定投/对冲仓位建议。',
+                                '\nUsing this live US market pulse (and ThesisForge MCP tools get_us_market_pulse & get_cta_futures_positioning if connected), evaluate current US equity risk-reward and tactical allocation posture.',
+                              ),
+                            );
+                          await Clipboard.setData(
+                            ClipboardData(text: brief.toString()),
+                          );
+                          fireTelemetryEvent(
+                            'copy_for_claude',
+                            tab: 'pulse',
+                            detail: 'verdict_bar',
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            SnackBar(
+                              duration: const Duration(seconds: 2),
+                              content: Text(
+                                context.tr(
+                                  '已复制今日大盘脉搏与提示词，直接发给 Claude！',
+                                  'Copied live market pulse & prompt for Claude!',
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CinemaColors.lilac.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: CinemaColors.lilac.withValues(alpha: 0.42),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 12,
+                                color: CinemaColors.lilac,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                context.tr('喂给 Claude', 'Ask Claude'),
+                                style: const TextStyle(
+                                  color: CinemaColors.lilac,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ],

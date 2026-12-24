@@ -75,6 +75,7 @@ part 'investment_copycat_hub.dart';
 part 'investment_stock_cinema_sheet.dart';
 part 'investment_smart_money_cinema.dart';
 part 'investment_portfolio_cinema.dart';
+part 'investment_mcp_connector_modal.dart';
 part 'investment_open_terminal.dart';
 
 const investmentWorkflowEnabled = bool.fromEnvironment(

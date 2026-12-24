@@ -33,6 +33,8 @@ import {
 } from "./auth/entitlements.js";
 import { mountPublicTelemetryRoutes } from "./analytics/retentionTelemetry.js";
 import { mountDigestSubscriptionRoutes } from "./digestSubscriptions.js";
+import { mountMcpRoutes } from "./mcpServer.js";
+import { mountGeoDiscoverabilityRoutes } from "./geoDiscoverability.js";
 
 export const PUBLIC_EDGE_CACHE_HEADER =
   "public, s-maxage=300, stale-while-revalidate=3600";
@@ -146,6 +148,8 @@ export function cleanInstitutionName(raw) {
 export function mountPublicTerminalRoutes(app, { getInvestmentService = () => null } = {}) {
   mountPublicTelemetryRoutes(app);
   mountDigestSubscriptionRoutes(app);
+  mountMcpRoutes(app, { getInvestmentService });
+  mountGeoDiscoverabilityRoutes(app, { getInvestmentService });
 
   // 1. Tab 1 — 3-Second Plain-Language Market Verdict + Founding Member Counter
   app.get("/api/public/verdict", async (_request, response) => {

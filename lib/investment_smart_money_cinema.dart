@@ -1363,6 +1363,86 @@ class _InvestmentSmartMoneyCinemaPageState
                       ),
                     ),
                   ),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('dossier-copy-claude-btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: CinemaColors.lilac.withValues(alpha: 0.16),
+                    foregroundColor: CinemaColors.lilac,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    minimumSize: const Size(0, 34),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  onPressed: () async {
+                    final qLabel = text(
+                      filing['quarterLabel'],
+                      reportQuarterLabel(text(filing['reportDate'])),
+                    );
+                    final buf = StringBuffer()
+                      ..writeln(
+                        '# $gName — SEC 13F Portfolio ($qLabel)',
+                      )
+                      ..writeln(
+                        '- Source: https://www.thesisforge.tech/?view=smart-money&guru=$_selectedGuruId',
+                      )
+                      ..writeln(
+                        '- Reported 13F Value: ${totalVal != null ? "\$${(totalVal / 1e9).toStringAsFixed(2)}B" : "N/A"} | Positions: ${posCount?.round() ?? holdings.length} | Top-5 Concentration: ${top5 != null ? "${(top5 * 100).toStringAsFixed(1)}%" : "N/A"}',
+                      )
+                      ..writeln('\n## Top Holdings');
+                    for (final item in holdings.take(12)) {
+                      final h = asMap(item);
+                      final w = nullableNumber(h['pctPortfolio'] ?? h['weight']);
+                      buf.writeln(
+                        '- ${text(h['ticker'])} (${text(h['issuer'], text(h['name']))}): ${w != null ? "${(w * 100).toStringAsFixed(2)}%" : "N/A"} [${text(h['action'], 'held')}]',
+                      );
+                    }
+                    if (buys.isNotEmpty) {
+                      buf.writeln(
+                        '\nKey Buys: ${buys.take(6).map((b) => text(asMap(b)['ticker'])).where((s) => s.isNotEmpty).join(", ")}',
+                      );
+                    }
+                    if (sells.isNotEmpty) {
+                      buf.writeln(
+                        'Key Sells: ${sells.take(6).map((s) => text(asMap(s)['ticker'])).where((s) => s.isNotEmpty).join(", ")}',
+                      );
+                    }
+                    buf.writeln(
+                      context.tr(
+                        '\n请从机构买方角度分析这位大师本季度的核心仓位意图、隐含宏观押注，以及普通个人投资者最值得借鉴和最不能盲抄的风险点。',
+                        '\nAnalyze this superinvestor’s latest 13F positioning, implied macro bet, and what retail investors should learn vs avoid blindly copying.',
+                      ),
+                    );
+                    final copiedToast = context.tr(
+                      '已复制 $gName 季报持仓与提示词，直接发给 Claude！',
+                      'Copied $gName 13F dossier & prompt for Claude!',
+                    );
+                    await Clipboard.setData(ClipboardData(text: buf.toString()));
+                    fireTelemetryEvent(
+                      'copy_for_claude',
+                      tab: 'smart_money',
+                      detail: _selectedGuruId,
+                    );
+                    if (!mounted) return;
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 2),
+                        content: Text(copiedToast),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+                  label: Text(
+                    context.tr('喂给 Claude', 'Copy for Claude'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: CinemaColors.mintGlow,

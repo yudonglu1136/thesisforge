@@ -57,6 +57,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   String _smartMoneyInitialGuruId = '';
   double? _syncedGoalNavUsd;
   int? _syncedGoalRetireAge;
+  double? _urlPlanCapUsd;
+  double? _urlPlanSpendUsd;
+  String? _urlPlanTaxMode;
+  bool? _urlPlanFlexBear;
 
   Map<String, dynamic> _crisisSelection = const {};
   Map<String, dynamic> _ctaSelection = const {};
@@ -105,6 +109,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     final discoverTab = (q['discoverTab'] ?? '').trim().toLowerCase();
     final candidate = (q['candidate'] ?? q['symbol'] ?? '').trim().toUpperCase();
     final guruParam = (q['guru'] ?? '').trim();
+    final aiParam = (q['ai'] ?? '').trim().toLowerCase();
+    final capK = double.tryParse((q['cap'] ?? '').trim());
+    final spendK = double.tryParse((q['spend'] ?? '').trim());
+    final taxQ = (q['tax'] ?? '').trim().toLowerCase();
+    final flexQ = (q['flex'] ?? '').trim().toLowerCase();
 
     var nextTab = 'pulse';
     var nextEngine = 'macro';
@@ -156,6 +165,20 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       _radarInitialEngine = nextEngine;
       _smartMoneyInitialSubTab = nextSmartSub;
       _smartMoneyInitialGuruId = guruParam;
+      if (capK != null && capK >= 100 && capK <= 20000) {
+        _urlPlanCapUsd = capK * 1000.0;
+      }
+      if (spendK != null && spendK >= 10 && spendK <= 1000) {
+        _urlPlanSpendUsd = spendK * 1000.0;
+      }
+      if (taxQ == 'wht10' || taxQ == 'wht30' || taxQ == 'ucits') {
+        _urlPlanTaxMode = taxQ;
+      }
+      if (flexQ == '0' || flexQ == 'false') {
+        _urlPlanFlexBear = false;
+      } else if (flexQ == '1' || flexQ == 'true') {
+        _urlPlanFlexBear = true;
+      }
       if (q['co_window'] != null || q['co_win'] != null) {
         _crisisSelection = {'window': q['co_window'] ?? q['co_win']};
       }
@@ -163,6 +186,14 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             _openStockSheet(candidate);
+          }
+        });
+      } else if (aiParam == 'mcp' || aiParam == 'api' || aiParam == 'playground') {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _openMcpConnector(
+              initialTab: aiParam == 'playground' ? 'playground' : 'claude',
+            );
           }
         });
       }
@@ -174,6 +205,16 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         if (guruParam.isNotEmpty) _smartMoneyInitialGuruId = guruParam;
       });
     }
+  }
+
+  void _openMcpConnector({String initialTab = 'claude'}) {
+    unawaited(
+      showCinemaMcpConnectorModal(
+        context,
+        api: widget.api,
+        initialTab: initialTab,
+      ),
+    );
   }
 
   void _openStockSheet(String symbol, {ValueChanged<String>? onOpenGuru}) {
@@ -529,16 +570,36 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                   ),
                   const SizedBox(height: 8),
                   const Divider(height: 1, color: CinemaColors.border),
-                  const SizedBox(height: 6),
-                  Text(
-                    context.tr(
-                      '核心数据 100% 免费免登录开放',
-                      '100% Free Open Access · No Login Wall',
-                    ),
-                    style: const TextStyle(
-                      color: CinemaColors.faint,
-                      fontSize: 10,
-                      height: 1.35,
+                  const SizedBox(height: 7),
+                  InkWell(
+                    key: const ValueKey('sidebar-mcp-link'),
+                    borderRadius: BorderRadius.circular(7),
+                    onTap: () => _openMcpConnector(),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.hub_outlined,
+                            size: 13,
+                            color: CinemaColors.mintGlow,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              context.tr(
+                                '接入 Claude / MCP →',
+                                'Connect Claude / MCP →',
+                              ),
+                              style: const TextStyle(
+                                color: CinemaColors.mintGlow,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -657,6 +718,42 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 ),
               ),
             ),
+            const SizedBox(width: 8),
+            InkWell(
+              key: const ValueKey('topbar-ai-mcp-btn'),
+              borderRadius: BorderRadius.circular(9),
+              onTap: () => _openMcpConnector(),
+              child: Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                decoration: BoxDecoration(
+                  color: CinemaColors.mintGlow.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: CinemaColors.mintGlow.withValues(alpha: 0.42),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.hub_outlined,
+                      size: 14,
+                      color: CinemaColors.mintGlow,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      context.tr('接入 AI / MCP', 'Connect AI'),
+                      style: const TextStyle(
+                        color: CinemaColors.mintGlow,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             const Spacer(),
           ],
           if (!desktop)
@@ -674,6 +771,33 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                   border: Border.all(color: CinemaColors.border),
                 ),
                 child: const Icon(Icons.search_rounded, size: 16, color: CinemaColors.mintGlow),
+              ),
+            ),
+          if (!desktop) const SizedBox(width: 5),
+          if (!desktop)
+            Tooltip(
+              message: context.tr('接入 Claude / MCP', 'Connect AI / MCP'),
+              child: InkWell(
+                key: const ValueKey('mobile-ai-mcp-btn'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _openMcpConnector(),
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: CinemaColors.mintGlow.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: CinemaColors.mintGlow.withValues(alpha: 0.42),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.hub_outlined,
+                    size: 16,
+                    color: CinemaColors.mintGlow,
+                  ),
+                ),
               ),
             ),
           if (!desktop) const SizedBox(width: 5),
@@ -879,6 +1003,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         api: widget.api,
         isAuthenticated: widget.isAuthenticated,
         onRequestLogin: widget.onRequestLogin,
+        initialCapitalUsd: _urlPlanCapUsd,
+        initialSpendUsd: _urlPlanSpendUsd,
+        initialTaxMode: _urlPlanTaxMode,
+        initialFlexBear: _urlPlanFlexBear,
         onSyncGoalToWealth: (targetCapitalUsd, _, retireAge) {
           setState(() {
             _syncedGoalNavUsd = targetCapitalUsd;
@@ -1046,6 +1174,7 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
     final readiness = asMap(r['monetizationReadiness']);
     final tierCounts = asMap(e['tierCounts']);
     final digestSub = asMap(r['digestSubscribers']);
+    final mcpTel = asMap(r['mcpTelemetry']);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1126,6 +1255,18 @@ class _RetentionAdminBoardState extends State<_RetentionAdminBoard> {
                       label: context.tr('早期会员', 'Early Members'),
                       value: '${tierCounts['founding_member'] ?? 0}',
                       accent: CinemaColors.lilac,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 170,
+                    child: CinemaKpiPill(
+                      label: context.tr('MCP 调用 (7D / 累计)', 'MCP Calls (7d / All)'),
+                      value: '${mcpTel['callsLast7d'] ?? 0} / ${mcpTel['totalCalls'] ?? 0}',
+                      subtext: context.tr(
+                        '喂给 AI ${mcpTel['copyForClaude30d'] ?? 0} 次',
+                        '${mcpTel['copyForClaude30d'] ?? 0} Claude handoffs',
+                      ),
+                      accent: CinemaColors.mintGlow,
                     ),
                   ),
                 ],

@@ -34,6 +34,8 @@ const REQUEST_HEADERS = [
   "authorization",
   "content-type",
   "if-none-match",
+  "mcp-protocol-version",
+  "mcp-session-id",
   "user-agent"
 ];
 

@@ -113,6 +113,42 @@
       "dest": "/index.html"
     },
     {
+      "src": "^/mcp$",
+      "dest": "/api/proxy.js?path=/api/public/mcp"
+    },
+    {
+      "src": "^/\\.well-known/mcp\\.json$",
+      "dest": "/api/proxy.js?path=/api/public/mcp-manifest"
+    },
+    {
+      "src": "^/llms\\.txt$",
+      "dest": "/api/proxy.js?path=/api/public/llms.txt"
+    },
+    {
+      "src": "^/llms-full\\.txt$",
+      "dest": "/api/proxy.js?path=/api/public/llms-full.txt"
+    },
+    {
+      "src": "^/openapi\\.json$",
+      "dest": "/api/proxy.js?path=/api/public/openapi.json"
+    },
+    {
+      "src": "^/robots\\.txt$",
+      "dest": "/api/proxy.js?path=/api/public/robots.txt"
+    },
+    {
+      "src": "^/sitemap\\.xml$",
+      "dest": "/api/proxy.js?path=/api/public/sitemap.xml"
+    },
+    {
+      "src": "^/facts$",
+      "dest": "/api/proxy.js?path=/api/public/facts"
+    },
+    {
+      "src": "^/facts/(.*)$",
+      "dest": "/api/proxy.js?path=/api/public/facts/$1"
+    },
+    {
       "src": "/api/(.*)",
       "dest": "/api/proxy.js?path=/api/$1"
     },

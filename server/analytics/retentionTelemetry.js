@@ -35,7 +35,12 @@ const ALLOWED_EVENTS = new Set([
   "goal_saved",
   "share_card_export",
   "digest_opt_in",
-  "login_success"
+  "login_success",
+  "mcp_tool_call",
+  "mcp_modal_open",
+  "copy_for_claude",
+  "share_link_copied",
+  "fire_grade_export"
 ]);
 
 const ALLOWED_TABS = new Set([
@@ -43,6 +48,7 @@ const ALLOWED_TABS = new Set([
   "smart_money",
   "plan",
   "wealth",
+  "mcp",
   "radar",
   "fire",
   "copycat",
@@ -290,6 +296,17 @@ export function summarizeRetention({ asOfDay = utcDay() } = {}) {
     }
   }
 
+  const mcpTotalRow = db.prepare(`
+    SELECT COUNT(*) AS n
+    FROM telemetry_events
+    WHERE event = 'mcp_tool_call'
+  `).get();
+  const mcp7dRow = db.prepare(`
+    SELECT COUNT(*) AS n, COUNT(DISTINCT COALESCE(user_hash, visitor_id)) AS actors
+    FROM telemetry_events
+    WHERE event = 'mcp_tool_call' AND day >= ? AND day <= ?
+  `).get(day7Start, asOfDay);
+
   return {
     ok: true,
     asOfDay,
@@ -304,6 +321,13 @@ export function summarizeRetention({ asOfDay = utcDay() } = {}) {
       uniqueActors: Number(r.actors)
     })),
     events30d: eventMap,
+    mcpTelemetry: {
+      totalCalls: Number(mcpTotalRow?.n || 0),
+      callsLast7d: Number(mcp7dRow?.n || 0),
+      actorsLast7d: Number(mcp7dRow?.actors || 0),
+      copyForClaude30d: eventMap.copy_for_claude?.events || 0,
+      shareLinks30d: eventMap.share_link_copied?.events || 0
+    },
     funnel30d: {
       uniqueVisitors: mau,
       loginSuccess: eventMap.login_success?.actors || 0,
@@ -311,6 +335,9 @@ export function summarizeRetention({ asOfDay = utcDay() } = {}) {
       goalSaved: eventMap.goal_saved?.actors || 0,
       depositAdded: eventMap.portfolio_deposit_add?.actors || 0,
       shareCardExport: eventMap.share_card_export?.actors || 0,
+      fireGradeExport: eventMap.fire_grade_export?.actors || 0,
+      copyForClaude: eventMap.copy_for_claude?.actors || 0,
+      mcpModalOpen: eventMap.mcp_modal_open?.actors || 0,
       digestOptIn: eventMap.digest_opt_in?.actors || 0,
       digestSubscribe: eventMap.digest_subscribe?.actors || 0
     },

@@ -9,6 +9,10 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
     required this.isAuthenticated,
     required this.onRequestLogin,
     this.onSyncGoalToWealth,
+    this.initialCapitalUsd,
+    this.initialSpendUsd,
+    this.initialTaxMode,
+    this.initialFlexBear,
   });
 
   final ApiClient api;
@@ -16,6 +20,10 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
   final VoidCallback onRequestLogin;
   final void Function(double targetCapitalUsd, double annualSpendUsd, int retireAge)?
   onSyncGoalToWealth;
+  final double? initialCapitalUsd;
+  final double? initialSpendUsd;
+  final String? initialTaxMode;
+  final bool? initialFlexBear;
 
   @override
   State<InvestmentFireLifecyclePage> createState() =>
@@ -59,13 +67,49 @@ class _InvestmentFireLifecyclePageState
   @override
   void initState() {
     super.initState();
+    if (widget.initialCapitalUsd != null) {
+      _capitalUsd = widget.initialCapitalUsd!.clamp(500_000, 4_000_000);
+    }
+    if (widget.initialSpendUsd != null) {
+      _annualSpendUsd = widget.initialSpendUsd!.clamp(30_000, 150_000);
+    }
+    if (widget.initialTaxMode != null) {
+      _taxMode = widget.initialTaxMode!;
+    }
+    if (widget.initialFlexBear != null) {
+      _flexBearSpend = widget.initialFlexBear!;
+    }
     _loadFireMatrix();
-    if (widget.isAuthenticated) {
+    final hasUrlOverride = widget.initialCapitalUsd != null ||
+        widget.initialSpendUsd != null ||
+        widget.initialTaxMode != null ||
+        widget.initialFlexBear != null;
+    if (widget.isAuthenticated && !hasUrlOverride) {
       _loadSavedCloudProfile();
     } else {
       _evaluateV5();
     }
     fireTelemetryEvent('page_view', tab: 'fire');
+  }
+
+  String _currentShareUrl() {
+    final capK = (_capitalUsd / 1000).round();
+    final spendK = (_annualSpendUsd / 1000).round();
+    final flexBit = _flexBearSpend ? 1 : 0;
+    return 'https://www.thesisforge.tech/?view=plan&cap=$capK&spend=$spendK&tax=$_taxMode&flex=$flexBit';
+  }
+
+  void _syncPlanUrl() {
+    replaceBrowserQuery(
+      {
+        'view': 'plan',
+        'cap': '${(_capitalUsd / 1000).round()}',
+        'spend': '${(_annualSpendUsd / 1000).round()}',
+        'tax': _taxMode,
+        'flex': _flexBearSpend ? '1' : '0',
+      },
+      replaceCurrent: true,
+    );
   }
 
   @override
@@ -651,6 +695,7 @@ class _InvestmentFireLifecyclePageState
                             _capitalUsd = pr.$2.clamp(500_000, 4_000_000);
                             _annualSpendUsd = pr.$3.clamp(30_000, 150_000);
                           });
+                          _syncPlanUrl();
                           fireTelemetryEvent('fire_preset', tab: 'fire', detail: pr.$1);
                         },
                         child: Container(
@@ -712,6 +757,7 @@ class _InvestmentFireLifecyclePageState
                           value: _flexBearSpend,
                           onChanged: (v) {
                             setState(() => _flexBearSpend = v);
+                            _syncPlanUrl();
                             fireTelemetryEvent('fire_simulate', tab: 'plan', detail: 'flex_$v');
                           },
                         ),
@@ -753,48 +799,48 @@ class _InvestmentFireLifecyclePageState
         ),
         const SizedBox(height: 14),
 
-        // 2. HERO VERDICT + 3 CLEAR PORTFOLIO COMPARISON CARDS (Exportable PNG)
-        RepaintBoundary(
-          key: _shareCardKey,
-          child: CinemaGlassCard(
-            showViewfinderTicks: true,
-            accentBorder: verdictColor.withValues(alpha: 0.42),
-            child: Column(
+        // 2. ACTION STRIP (Kept Outside RepaintBoundary so Exported PNG is 100% Pure Viral Card!)
+        Builder(
+          builder: (context) {
+            final String gradeLetter;
+            final Color gradeColor;
+            if (shieldSurv >= 95.0) {
+              gradeLetter = 'A+';
+              gradeColor = CinemaColors.mintGlow;
+            } else if (shieldSurv >= 90.0) {
+              gradeLetter = 'A';
+              gradeColor = CinemaColors.mintGlow;
+            } else if (shieldSurv >= 84.0) {
+              gradeLetter = 'B+';
+              gradeColor = CinemaColors.sky;
+            } else if (shieldSurv >= 76.0) {
+              gradeLetter = 'B';
+              gradeColor = CinemaColors.amber;
+            } else {
+              gradeLetter = 'C';
+              gradeColor = CinemaColors.coral;
+            }
+            final shareUrl = _currentShareUrl();
+
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Wrap(
-                  spacing: 10,
+                  spacing: 8,
                   runSpacing: 8,
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        CinemaStatusBeacon(label: verdictBadge, color: verdictColor),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: CinemaColors.border),
-                          ),
-                          child: Text(
-                            context.tr(
-                              '提取率 ${swrPct.toStringAsFixed(2)}% · 月花 $monthlyStr',
-                              'SWR ${swrPct.toStringAsFixed(2)}% · $monthlyStr/mo',
-                            ),
-                            style: const TextStyle(
-                              color: CinemaColors.muted,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      context.tr(
+                        '第二步 · 你的 45 年退休体检报告（纯净无按钮可晒图）',
+                        'Step 2 · Your 45-Year Retirement Grade Card',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     Wrap(
                       spacing: 8,
@@ -819,10 +865,76 @@ class _InvestmentFireLifecyclePageState
                             },
                             icon: const Icon(Icons.sync_alt_rounded, size: 15),
                             label: Text(
-                              context.tr('同步目标至我的财富 →', 'Sync Goal to Wealth →'),
+                              context.tr('同步至我的财富 →', 'Sync to Wealth →'),
                               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                             ),
                           ),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('fire-copy-viral-share-btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: CinemaColors.amber.withValues(alpha: 0.16),
+                            foregroundColor: CinemaColors.amber,
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          onPressed: () async {
+                            _syncPlanUrl();
+                            final postText = context.tr(
+                              '刚在 ThesisForge 跑了一遍 50 年真实市场 45 年退休压测（评级 $gradeLetter）：\n本金 $capStr / 年花 $spendStr（提取率 ${swrPct.toStringAsFixed(1)}%）：\n· 稳健抗危机组合 (QQQ+CTA+TIPS)：45 年存活率 ${shieldSurv.toStringAsFixed(1)}%\n· 高息红利 SCHD：${schdSurv.toStringAsFixed(1)}%\n· 纯纳指硬扛：${qqqSurv.toStringAsFixed(1)}%\n直接打开我的参数复现或测测你自己的：$shareUrl',
+                              'Just ran a 50-year real-index 45Y retirement stress test on ThesisForge (Grade $gradeLetter):\n$capStr nest egg / $spendStr/yr spend (${swrPct.toStringAsFixed(1)}% SWR):\n- Balanced Shield (QQQ+CTA+TIPS): ${shieldSurv.toStringAsFixed(1)}% survival\n- High-Dividend SCHD: ${schdSurv.toStringAsFixed(1)}%\n- 100% QQQ: ${qqqSurv.toStringAsFixed(1)}%\nReproduce or test your own numbers free: $shareUrl',
+                            );
+                            await Clipboard.setData(ClipboardData(text: postText));
+                            fireTelemetryEvent('share_link_copied', tab: 'plan', detail: gradeLetter);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              SnackBar(
+                                duration: const Duration(seconds: 2),
+                                content: Text(
+                                  context.tr(
+                                    '已复制 $gradeLetter 级退休战绩文案与参数直达链接！',
+                                    'Copied Grade $gradeLetter share post & direct URL!',
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.share_rounded, size: 14),
+                          label: Text(
+                            context.tr('复制战绩分享', 'Copy Share Post'),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('fire-copy-claude-btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: CinemaColors.lilac.withValues(alpha: 0.16),
+                            foregroundColor: CinemaColors.lilac,
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          onPressed: () async {
+                            final prompt = context.tr(
+                              '# 个人 45 年退休压测参数（ThesisForge 实盘引擎）\n- 初始本金：$capStr（\$${_capitalUsd.round()}）\n- 每年开销：$spendStr（提取率 ${swrPct.toStringAsFixed(2)}%）\n- 熊市省 20% 护栏：${_flexBearSpend ? "开启" : "关闭"} | 股息税模式：$_taxMode\n- 45 年存活率：稳健抗危机 ${shieldSurv.toStringAsFixed(1)}% vs 红利 SCHD ${schdSurv.toStringAsFixed(1)}% vs 纯纳指 ${qqqSurv.toStringAsFixed(1)}%\n- 在线复现链接：$shareUrl\n\n请以独立财富顾问视角，评估我这套退休计划最大的潜在死穴（通胀/汇率/税务/序列风险），并给出可执行的前 3 年过渡执行清单。',
+                              '# Personal 45-Year FIRE Stress Test (ThesisForge)\n- Capital: $capStr (\$${_capitalUsd.round()}) | Spend: $spendStr/yr (${swrPct.toStringAsFixed(2)}% SWR)\n- Bear -20% Guardrails: $_flexBearSpend | Tax: $_taxMode\n- 45Y Survival: Balanced Shield ${shieldSurv.toStringAsFixed(1)}% vs SCHD ${schdSurv.toStringAsFixed(1)}% vs 100% QQQ ${qqqSurv.toStringAsFixed(1)}%\n- Interactive Link: $shareUrl\n\nStress-test the biggest hidden risks in this plan (sequence risk, inflation, tax drag) and give a concrete 3-year transition playbook.',
+                            );
+                            await Clipboard.setData(ClipboardData(text: prompt));
+                            fireTelemetryEvent('copy_for_claude', tab: 'plan', detail: gradeLetter);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              SnackBar(
+                                duration: const Duration(seconds: 2),
+                                content: Text(
+                                  context.tr('已复制退休方案与提示词，直接发给 Claude！', 'Copied FIRE plan & prompt for Claude!'),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+                          label: Text(
+                            context.tr('喂给 Claude', 'Ask Claude'),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
                         FilledButton.tonalIcon(
                           key: const ValueKey('fire-export-share-card'),
                           style: FilledButton.styleFrom(
@@ -837,8 +949,9 @@ class _InvestmentFireLifecyclePageState
                                   setState(() => _exportingPng = true);
                                   final ok = await exportCinemaWidgetToPng(
                                     _shareCardKey,
-                                    'thesisforge-retirement-plan.png',
+                                    'thesisforge-retirement-grade-$gradeLetter.png',
                                   );
+                                  fireTelemetryEvent('fire_grade_export', tab: 'plan', detail: gradeLetter);
                                   fireTelemetryEvent('share_card_export', tab: 'plan');
                                   if (!context.mounted) return;
                                   setState(() => _exportingPng = false);
@@ -846,7 +959,7 @@ class _InvestmentFireLifecyclePageState
                                     SnackBar(
                                       content: Text(
                                         ok
-                                            ? context.tr('已导出个人退休测算卡片 PNG', 'Exported Retirement Plan PNG')
+                                            ? context.tr('已导出 $gradeLetter 级退休体检卡 PNG（无按钮纯净版）', 'Exported clean Grade $gradeLetter PNG Card')
                                             : context.tr('当前环境不支持直接下载图片', 'PNG export requires browser'),
                                       ),
                                     ),
@@ -854,7 +967,7 @@ class _InvestmentFireLifecyclePageState
                                 },
                           icon: const Icon(Icons.download_rounded, size: 15),
                           label: Text(
-                            context.tr('导出结论图', 'Save PNG'),
+                            context.tr('导出体检卡 PNG', 'Save Grade PNG'),
                             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -862,125 +975,255 @@ class _InvestmentFireLifecyclePageState
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  verdictSummary,
-                  style: const TextStyle(
-                    color: CinemaColors.text,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    height: 1.5,
-                  ),
-                ),
+                const SizedBox(height: 10),
 
-                // Concrete Capital Saved Insight Banner
-                if (safeCapShield != null && safeCapSchd != null && capitalSavedByShield > 40_000) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: CinemaColors.mint.withValues(alpha: 0.09),
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(color: CinemaColors.mint.withValues(alpha: 0.3)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                // PURE, BUTTON-FREE VIRAL CINEMA KV RETIREMENT GRADE CARD
+                RepaintBoundary(
+                  key: _shareCardKey,
+                  child: CinemaGlassCard(
+                    showViewfinderTicks: true,
+                    accentBorder: verdictColor.withValues(alpha: 0.44),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Icon(Icons.lightbulb_outline_rounded, size: 18, color: CinemaColors.mintGlow),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            context.tr(
-                              '同样按每年花 $spendStr、达到 95% 稳妥线：靠高息红利吃息需要准备约 ${formatCinemaMoney(safeCapSchd, currency, usdcny: usdcny, compact: true)}；换成稳健抗危机组合只需约 ${formatCinemaMoney(safeCapShield, currency, usdcny: usdcny, compact: true)}——足足少攒 ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)}！',
-                              'To hit 95% safety at $spendStr/yr spend: Dividend SCHD requires ${formatCinemaMoney(safeCapSchd, currency, usdcny: usdcny, compact: true)}, whereas Balanced Shield needs only ${formatCinemaMoney(safeCapShield, currency, usdcny: usdcny, compact: true)} — saving ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)} of required nest egg.',
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  CinemaStatusBeacon(label: verdictBadge, color: verdictColor),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.05),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: CinemaColors.border),
+                                    ),
+                                    child: Text(
+                                      context.tr(
+                                        '本金 $capStr · 提取率 ${swrPct.toStringAsFixed(2)}% · 月花 $monthlyStr',
+                                        '$capStr · SWR ${swrPct.toStringAsFixed(2)}% · $monthlyStr/mo',
+                                      ),
+                                      style: const TextStyle(
+                                        color: CinemaColors.muted,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        fontFeatures: [FontFeature.tabularFigures()],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                            style: const TextStyle(
-                              color: CinemaColors.mintGlow,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              height: 1.45,
+                            const SizedBox(width: 10),
+                            Container(
+                              key: const ValueKey('fire-viral-grade-seal'),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: gradeColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(11),
+                                border: Border.all(
+                                  color: gradeColor.withValues(alpha: 0.65),
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        context.tr('45年体检评级', '45Y GRADE'),
+                                        style: const TextStyle(
+                                          color: CinemaColors.muted,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${shieldSurv.toStringAsFixed(1)}%',
+                                        style: TextStyle(
+                                          color: gradeColor,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          fontFeatures: const [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Text(
+                                    gradeLetter,
+                                    style: TextStyle(
+                                      color: gradeColor,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w900,
+                                      height: 1.0,
+                                      letterSpacing: -0.6,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          verdictSummary,
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            height: 1.5,
+                          ),
+                        ),
+
+                        // Concrete Capital Saved Insight Banner
+                        if (safeCapShield != null && safeCapSchd != null && capitalSavedByShield > 40_000) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: CinemaColors.mint.withValues(alpha: 0.09),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: CinemaColors.mint.withValues(alpha: 0.3)),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.lightbulb_outline_rounded, size: 18, color: CinemaColors.mintGlow),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    context.tr(
+                                      '同样按每年花 $spendStr、达到 95% 稳妥线：靠高息红利吃息需要准备约 ${formatCinemaMoney(safeCapSchd, currency, usdcny: usdcny, compact: true)}；换成稳健抗危机组合只需约 ${formatCinemaMoney(safeCapShield, currency, usdcny: usdcny, compact: true)}——足足少攒 ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)}！',
+                                      'To hit 95% safety at $spendStr/yr spend: Dividend SCHD requires ${formatCinemaMoney(safeCapSchd, currency, usdcny: usdcny, compact: true)}, whereas Balanced Shield needs only ${formatCinemaMoney(safeCapShield, currency, usdcny: usdcny, compact: true)} — saving ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)} of required nest egg.',
+                                    ),
+                                    style: const TextStyle(
+                                      color: CinemaColors.mintGlow,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.45,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+
+                        // 3 Plain-Language Portfolio Strategy Comparison Cards
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final cols = constraints.maxWidth >= 760 ? 3 : 1;
+                            final tileW = (constraints.maxWidth - (cols - 1) * 10) / cols;
+                            return Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                SizedBox(
+                                  width: tileW,
+                                  child: _strategyCompareCard(
+                                    context,
+                                    title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (Recommended)'),
+                                    badge: context.tr('胜出 +${edgeVsSchd.toStringAsFixed(1)}%', '+${edgeVsSchd.toStringAsFixed(1)} pp'),
+                                    composition: context.tr(
+                                      '买什么：67.5% 纳指 QQQ + 20% 趋势对冲 CTA + 12.5% 抗通胀美债',
+                                      'Holds: 67.5% QQQ + 20% Managed Futures CTA + 12.5% US TIPS',
+                                    ),
+                                    survivalPct: shieldSurv,
+                                    note: context.tr(
+                                      '大跌时靠 CTA 与美债续命不割肉，牛市靠成长股跑赢通胀',
+                                      'CTA & TIPS pay bills during crashes so equities never sell at bottoms',
+                                    ),
+                                    accent: CinemaColors.mintGlow,
+                                    recommended: true,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: tileW,
+                                  child: _strategyCompareCard(
+                                    context,
+                                    title: context.tr('高息红利吃息方案', 'High-Dividend Income (SCHD)'),
+                                    badge: _taxMode == 'wht30'
+                                        ? context.tr('30% 股息税', '30% WHT')
+                                        : context.tr('10% 股息税', '10% WHT'),
+                                    composition: context.tr(
+                                      '买什么：100% 高股息红利 ETF（按年扣税并提取生活费）',
+                                      'Holds: 100% High-Dividend Equity ETF (after dividend tax)',
+                                    ),
+                                    survivalPct: schdSurv,
+                                    note: context.tr(
+                                      '看似波动小，但股息税损耗叠加长期滞胀会逐步吃穿本金',
+                                      'Feels calm early on, but dividend tax drag & inflation erode principal',
+                                    ),
+                                    accent: schdSurv >= 85 ? CinemaColors.sky : CinemaColors.amber,
+                                  ),
+                                ),
+                                SizedBox(
+                                  width: tileW,
+                                  child: _strategyCompareCard(
+                                    context,
+                                    title: context.tr('纯股票硬扛方案', 'All-Stock Growth (100% QQQ)'),
+                                    badge: context.tr('差 ${edgeVsQqq >= 0 ? '-' : '+'}${edgeVsQqq.abs().toStringAsFixed(1)}%', '${edgeVsQqq >= 0 ? '-' : '+'}${edgeVsQqq.abs().toStringAsFixed(1)} pp'),
+                                    composition: context.tr(
+                                      '买什么：100% 纳斯达克 100（无对冲、无债券防线）',
+                                      'Holds: 100% Nasdaq-100 (zero crash hedge, zero bond ballast)',
+                                    ),
+                                    survivalPct: qqqSurv,
+                                    note: context.tr(
+                                      '牛市涨得猛，但刚退休撞上股灾被迫低位卖股极易提前花光',
+                                      'High upside in bulls, but forced selling in early crashes causes ruin',
+                                    ),
+                                    accent: CinemaColors.coral,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.only(top: 9),
+                          decoration: const BoxDecoration(
+                            border: Border(top: BorderSide(color: CinemaColors.border)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.verified_outlined, size: 13, color: CinemaColors.mintGlow),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  context.tr(
+                                    'thesisforge.tech · 50 年真指数 (1976–2026) 1 万次蒙特卡洛退休压测 · 免费开放终端',
+                                    'thesisforge.tech · 50Y Real-Index (1976–2026) 10,000-Path Stress Test · Free Open Terminal',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: CinemaColors.faint,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-                const SizedBox(height: 14),
-
-                // 3 Plain-Language Portfolio Strategy Comparison Cards
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final cols = constraints.maxWidth >= 760 ? 3 : 1;
-                    final tileW = (constraints.maxWidth - (cols - 1) * 10) / cols;
-                    return Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        SizedBox(
-                          width: tileW,
-                          child: _strategyCompareCard(
-                            context,
-                            title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (Recommended)'),
-                            badge: context.tr('胜出 +${edgeVsSchd.toStringAsFixed(1)}%', '+${edgeVsSchd.toStringAsFixed(1)} pp'),
-                            composition: context.tr(
-                              '买什么：67.5% 纳指 QQQ + 20% 趋势对冲 CTA + 12.5% 抗通胀美债',
-                              'Holds: 67.5% QQQ + 20% Managed Futures CTA + 12.5% US TIPS',
-                            ),
-                            survivalPct: shieldSurv,
-                            note: context.tr(
-                              '大跌时靠 CTA 与美债续命不割肉，牛市靠成长股跑赢通胀',
-                              'CTA & TIPS pay bills during crashes so equities never sell at bottoms',
-                            ),
-                            accent: CinemaColors.mintGlow,
-                            recommended: true,
-                          ),
-                        ),
-                        SizedBox(
-                          width: tileW,
-                          child: _strategyCompareCard(
-                            context,
-                            title: context.tr('高息红利吃息方案', 'High-Dividend Income (SCHD)'),
-                            badge: _taxMode == 'wht30'
-                                ? context.tr('30% 股息税', '30% WHT')
-                                : context.tr('10% 股息税', '10% WHT'),
-                            composition: context.tr(
-                              '买什么：100% 高股息红利 ETF（按年扣税并提取生活费）',
-                              'Holds: 100% High-Dividend Equity ETF (after dividend tax)',
-                            ),
-                            survivalPct: schdSurv,
-                            note: context.tr(
-                              '看似波动小，但股息税损耗叠加长期滞胀会逐步吃穿本金',
-                              'Feels calm early on, but dividend tax drag & inflation erode principal',
-                            ),
-                            accent: schdSurv >= 85 ? CinemaColors.sky : CinemaColors.amber,
-                          ),
-                        ),
-                        SizedBox(
-                          width: tileW,
-                          child: _strategyCompareCard(
-                            context,
-                            title: context.tr('纯股票硬扛方案', 'All-Stock Growth (100% QQQ)'),
-                            badge: context.tr('差 ${edgeVsQqq >= 0 ? '-' : '+'}${edgeVsQqq.abs().toStringAsFixed(1)}%', '${edgeVsQqq >= 0 ? '-' : '+'}${edgeVsQqq.abs().toStringAsFixed(1)} pp'),
-                            composition: context.tr(
-                              '买什么：100% 纳斯达克 100（无对冲、无债券防线）',
-                              'Holds: 100% Nasdaq-100 (zero crash hedge, zero bond ballast)',
-                            ),
-                            survivalPct: qqqSurv,
-                            note: context.tr(
-                              '牛市涨得猛，但刚退休撞上股灾被迫低位卖股极易提前花光',
-                              'High upside in bulls, but forced selling in early crashes causes ruin',
-                            ),
-                            accent: CinemaColors.coral,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
                 ),
               ],
-            ),
-          ),
+            );
+          },
         ),
         const SizedBox(height: 14),
 

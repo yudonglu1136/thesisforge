@@ -598,6 +598,99 @@ class _CinemaStockResearchDialogState
     );
   }
 
+  Future<void> _copyStockForClaude() async {
+    final comp = asMap(_fundamentals?['company']);
+    final snap = _snapshot ?? const <String, dynamic>{};
+    final metrics = asMap(comp['metrics']);
+    final name = text(comp['name'], text(snap['name'], _symbol));
+    final sector = text(comp['sector'], text(snap['sector']));
+    final price =
+        nullableNumber(asMap(_fundamentals?['price'])['value']) ??
+        nullableNumber(snap['price']);
+    final annual = asList(_fundamentals?['annual']);
+    final divSum = asMap(_dividends?['summary']);
+    final instRow = asMap(_instDetailAll?['row']);
+
+    String fmtB(dynamic v) {
+      final n = nullableNumber(v);
+      if (n == null) return 'N/A';
+      if (n.abs() >= 1e9) return '\$${(n / 1e9).toStringAsFixed(2)}B';
+      if (n.abs() >= 1e6) return '\$${(n / 1e6).toStringAsFixed(1)}M';
+      return '\$${n.toStringAsFixed(0)}';
+    }
+
+    String fmtPct(dynamic v) {
+      final n = nullableNumber(v);
+      return n == null ? 'N/A' : '${(n * 100).toStringAsFixed(1)}%';
+    }
+
+    final buf = StringBuffer()
+      ..writeln('# $_symbol ($name) — ThesisForge Live PIT Financial Snapshot')
+      ..writeln('- Source: https://www.thesisforge.tech/?symbol=$_symbol')
+      ..writeln('- Remote MCP Server: https://www.thesisforge.tech/mcp')
+      ..writeln(
+        '- Sector: ${sector.isEmpty ? "US Equity" : sector} | Price: ${price != null ? "\$${price.toStringAsFixed(2)}" : "N/A"}',
+      )
+      ..writeln(
+        '- TTM Revenue: ${fmtB(metrics['ttmRevenue'])} (YoY ${fmtPct(metrics['revenueGrowth'])}) | Gross Margin: ${fmtPct(metrics['grossMargin'])} | Operating Margin: ${fmtPct(metrics['operatingMargin'])} | FCF Margin: ${fmtPct(metrics['fcfMargin'])} | Pre-Tax ROIC: ${fmtPct(metrics['preTaxCapitalReturn'])}',
+      );
+    if (divSum.isNotEmpty && divSum['currentYieldPct'] != null) {
+      buf.writeln(
+        '- Dividend Yield: ${number(divSum['currentYieldPct']).toStringAsFixed(2)}% | 5Y Avg: ${divSum['fiveYearAvgYieldPct'] != null ? "${number(divSum['fiveYearAvgYieldPct']).toStringAsFixed(2)}%" : "N/A"} | 5Y CAGR: ${divSum['cagr5yPct'] != null ? "${number(divSum['cagr5yPct']).toStringAsFixed(1)}%" : "N/A"}',
+      );
+    }
+    if (instRow.isNotEmpty) {
+      buf.writeln(
+        '- SEC 13F Institutional Ownership: ${instRow['institutionalOwnershipPct'] ?? "N/A"}% across ${instRow['holders'] ?? "N/A"} filers (+${instRow['newPositions'] ?? 0} new / +${instRow['increases'] ?? 0} added / -${instRow['reductions'] ?? 0} trimmed)',
+      );
+    }
+    if (annual.isNotEmpty) {
+      buf.writeln('\n## Recent Annual Statements (USD)');
+      for (final row in annual.take(6)) {
+        final r = asMap(row);
+        buf.writeln(
+          '- ${text(r['reportperiod'])}: Rev ${fmtB(r['revenue'])}, GP ${fmtB(r['gp'])}, OpInc ${fmtB(r['opinc'])}, NetInc ${fmtB(r['netinccmn'])}, FCF ${fmtB(r['fcf'])}',
+        );
+      }
+    }
+    buf.writeln(
+      context.tr(
+        '\n请基于以上真实财报与 13F 数据做买方视角硬核拆解：1) 自由现金流质量与 SBC 稀释风险；2) 护城河与利润率拐点；3) 列出 3 个未来两个季度最关键的证伪监控指标。',
+        '\nPlease provide a crisp buy-side institutional teardown using these live PIT financials and 13F flows: 1) FCF conversion & SBC dilution risk, 2) margin durability, and 3) top 3 falsifiable KPIs to monitor over the next 2 quarters.',
+      ),
+    );
+
+    await Clipboard.setData(ClipboardData(text: buf.toString()));
+    fireTelemetryEvent('copy_for_claude', tab: 'smart_money', detail: _symbol);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(
+          context.tr(
+            '已复制 $_symbol 实盘财报与提示词，直接粘贴给 Claude / ChatGPT！',
+            'Copied $_symbol live financials & prompt for Claude / ChatGPT!',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _copyStockShareLink() async {
+    final url = 'https://www.thesisforge.tech/?symbol=$_symbol';
+    await Clipboard.setData(ClipboardData(text: url));
+    fireTelemetryEvent('share_link_copied', tab: 'smart_money', detail: _symbol);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(
+          context.tr('已复制 $_symbol 深度研究直达链接', 'Copied $_symbol direct link'),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCompanyHero(bool compact, Palette palette) {
     final comp = asMap(_fundamentals?['company']);
     final snap = _snapshot ?? const <String, dynamic>{};
@@ -608,7 +701,7 @@ class _CinemaStockResearchDialogState
         nullableNumber(snap['price']);
     final mcapB = nullableNumber(asMap(snap['fundamentals'])['marketCapB']);
 
-    return Row(
+    final identityRow = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         StockLogo(ticker: _symbol, palette: palette, size: compact ? 38 : 44),
@@ -677,7 +770,60 @@ class _CinemaStockResearchDialogState
             ],
           ),
         ),
-        const SizedBox(width: 8),
+      ],
+    );
+
+    final actionButtons = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        FilledButton.tonalIcon(
+          key: const ValueKey('stock-sheet-copy-claude-btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: CinemaColors.lilac.withValues(alpha: 0.16),
+            foregroundColor: CinemaColors.lilac,
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 11,
+              vertical: 8,
+            ),
+            minimumSize: const Size(0, 34),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(9),
+            ),
+          ),
+          onPressed: _copyStockForClaude,
+          icon: const Icon(Icons.auto_awesome_rounded, size: 14),
+          label: Text(
+            compact
+                ? context.tr('喂给 Claude', 'Copy for Claude')
+                : context.tr('喂给 Claude', 'Copy for Claude'),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+          ),
+        ),
+        Tooltip(
+          message: context.tr('复制个股直达链接', 'Copy stock link'),
+          child: InkWell(
+            key: const ValueKey('stock-sheet-share-btn'),
+            borderRadius: BorderRadius.circular(9),
+            onTap: _copyStockShareLink,
+            child: Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: CinemaColors.surface2,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: CinemaColors.border),
+              ),
+              child: const Icon(
+                Icons.link_rounded,
+                size: 16,
+                color: CinemaColors.muted,
+              ),
+            ),
+          ),
+        ),
         OutlinedButton.icon(
           key: const ValueKey('stock-sheet-alert-btn'),
           style: OutlinedButton.styleFrom(
@@ -686,9 +832,10 @@ class _CinemaStockResearchDialogState
               color: CinemaColors.mintGlow.withValues(alpha: 0.45),
             ),
             padding: EdgeInsets.symmetric(
-              horizontal: compact ? 10 : 12,
-              vertical: 9,
+              horizontal: compact ? 10 : 11,
+              vertical: 8,
             ),
+            minimumSize: const Size(0, 34),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(9),
             ),
@@ -696,12 +843,29 @@ class _CinemaStockResearchDialogState
           onPressed: () => setState(() => _alertBoxOpen = !_alertBoxOpen),
           icon: const Icon(Icons.notifications_active_outlined, size: 15),
           label: Text(
-            compact
-                ? context.tr('13F 提醒', '13F Alert')
-                : context.tr('关注 13F 变动提醒', 'Watch 13F Alerts'),
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            context.tr('13F 提醒', '13F Alert'),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
           ),
         ),
+      ],
+    );
+
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          identityRow,
+          const SizedBox(height: 10),
+          actionButtons,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: identityRow),
+        const SizedBox(width: 10),
+        actionButtons,
       ],
     );
   }
