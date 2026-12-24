@@ -725,19 +725,28 @@ class _InvestmentSmartMoneyCinemaPageState
             children: [
               Row(
                 children: [
-                  Text(
-                    context.tr(
-                      '顶级大师 13F 实时头像墙 · 点击任意头像看完整持仓与调仓',
-                      'Tracked Superinvestors · Click Any Portrait for Full Quarterly Holdings',
-                    ),
-                    style: const TextStyle(
-                      color: CinemaColors.muted,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: Text(
+                      compact
+                          ? context.tr(
+                              '顶级大师 13F 头像墙 · 点击看持仓',
+                              'Superinvestors · Tap for Holdings',
+                            )
+                          : context.tr(
+                              '顶级大师 13F 实时头像墙 · 点击任意头像看完整持仓与调仓',
+                              'Tracked Superinvestors · Click Any Portrait for Full Quarterly Holdings',
+                            ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                  const Spacer(),
-                  if (_guruQuarter.isNotEmpty)
+                  if (_guruQuarter.isNotEmpty) ...[
+                    const SizedBox(width: 8),
                     Text(
                       'SEC 13F · ${reportQuarterLabel(_guruQuarter)}',
                       style: const TextStyle(
@@ -747,6 +756,7 @@ class _InvestmentSmartMoneyCinemaPageState
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
+                  ],
                 ],
               ),
               const SizedBox(height: 10),
@@ -1253,8 +1263,26 @@ class _InvestmentSmartMoneyCinemaPageState
     final turnTier = text(style['turnoverTier']);
     final avgTurn = nullableNumber(style['avgQuarterlyTurnover']);
     final top5 = nullableNumber(filing['top5Weight']);
-    final totalVal = nullableNumber(filing['totalValue']);
-    final posCount = nullableNumber(filing['holdingsCount']);
+    final totalVal = nullableNumber(
+      filing['reported13fValue'] ??
+          filing['totalValue'] ??
+          filing['totalValueUsd'],
+    );
+    final posCount = nullableNumber(
+      filing['positionCount'] ?? filing['holdingsCount'],
+    );
+    final validHistory = history
+        .where((h) => text(h['accessionNumber']).isNotEmpty)
+        .take(16)
+        .toList();
+    final activeAcc = text(filing['accessionNumber']);
+    final selectedAcc = validHistory.any(
+      (h) => text(h['accessionNumber']) == activeAcc,
+    )
+        ? activeAcc
+        : (validHistory.isNotEmpty
+              ? text(validHistory.first['accessionNumber'])
+              : '');
 
     String concLabel(String t) => switch (t) {
       'ultra_concentrated' => context.tr('极致集中型', 'Ultra-Concentrated'),
@@ -1295,7 +1323,7 @@ class _InvestmentSmartMoneyCinemaPageState
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (history.isNotEmpty)
+                if (validHistory.isNotEmpty && selectedAcc.isNotEmpty)
                   Container(
                     height: 34,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1306,10 +1334,10 @@ class _InvestmentSmartMoneyCinemaPageState
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
-                        value: text(filing['accessionNumber']),
+                        value: selectedAcc,
                         isDense: true,
                         dropdownColor: CinemaColors.surface2,
-                        items: history.take(16).map((h) {
+                        items: validHistory.map((h) {
                           final acc = text(h['accessionNumber']);
                           final lbl = text(
                             h['quarterLabel'],
@@ -1669,9 +1697,14 @@ class _InvestmentSmartMoneyCinemaPageState
 
   Widget _buildDossierHoldingRow(Map<String, dynamic> h, Palette palette) {
     final sym = text(h['ticker']);
-    final name = text(h['name'], sym);
-    final wFrac = (nullableNumber(h['weight']) ?? 0.0).clamp(0.0, 1.0);
-    final val = nullableNumber(h['value']);
+    final name = text(h['issuer'], text(h['name'], sym));
+    final wFrac =
+        (nullableNumber(
+                  h['pctPortfolio'] ?? h['pctCommonLong'] ?? h['weight'],
+                ) ??
+                0.0)
+            .clamp(0.0, 1.0);
+    final val = nullableNumber(h['value'] ?? h['reportedValue']);
     final act = text(h['action']);
     final actColor = (act == 'new' || act == 'increased')
         ? CinemaColors.mintGlow

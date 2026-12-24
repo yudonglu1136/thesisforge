@@ -604,9 +604,10 @@ class _DbmfKmlmDailyPanelState extends State<DbmfKmlmDailyPanel> {
         ),
         const SizedBox(width: 6),
         SizedBox(
-          width: 48,
+          width: 58,
           child: Text(
             '${weightPct >= 0 ? '+' : ''}${weightPct.toStringAsFixed(1)}%',
+            maxLines: 1,
             textAlign: TextAlign.right,
             style: TextStyle(
               color: color,

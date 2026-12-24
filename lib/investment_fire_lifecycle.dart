@@ -287,18 +287,22 @@ class _InvestmentFireLifecyclePageState
                   (
                     id: 'retire',
                     icon: Icons.shield_outlined,
-                    label: context.tr(
-                      '退休测算 · 钱够花 45 年吗',
-                      'Retirement Test · 45Y',
-                    ),
+                    label: wide
+                        ? context.tr(
+                            '退休测算 · 钱够花 45 年吗',
+                            'Retirement Test · 45Y',
+                          )
+                        : context.tr('退休 45 年测算', '45Y Retire'),
                   ),
                   (
                     id: 'deposit',
                     icon: Icons.savings_outlined,
-                    label: context.tr(
-                      '今日入金 · 这笔新钱怎么投',
-                      'New Deposit Split',
-                    ),
+                    label: wide
+                        ? context.tr(
+                            '今日入金 · 这笔新钱怎么投',
+                            'New Deposit Split',
+                          )
+                        : context.tr('今日入金分配', 'Deposit Split'),
                   ),
                 ],
                 onSelected: (next) {

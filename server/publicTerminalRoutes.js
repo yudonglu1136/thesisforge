@@ -114,7 +114,11 @@ export function buildThreeSecondVerdict({ crisis, cta, dbmf, macro }) {
       recentFlips: flips,
       ctaScore: Number(ctaScore.toFixed(2)),
       nasdaqCashErpPct: erp,
-      nasdaqNetBuybackPct: netBb
+      nasdaqNetBuybackPct: netBb,
+      dfii10Pct:
+        macro?.dfii10?.valuePct != null
+          ? Number(Number(macro.dfii10.valuePct).toFixed(2))
+          : null
     }
   };
 }
