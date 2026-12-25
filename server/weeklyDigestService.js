@@ -4,6 +4,7 @@ import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
 import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
 import { buildWealthCockpitPayload } from "./portfolioGoalsRoutes.js";
 import { findUserHashByEmail } from "./userPortfolioStore.js";
+import { renderYtdNavChartPng, renderRetirementPlanChartPng } from "./digestChartRenderer.js";
 import {
   hasDigestRunBeenSent,
   listActiveDigestSubscribers,
@@ -188,16 +189,18 @@ export async function buildWeeklyDigestMarketSnapshot() {
   };
 }
 
-export function renderWeeklyDigestHtml({
+export function renderWeeklyDigestBundle({
   snapshot,
   personalCockpit = null,
   locale = "zh",
-  unsubscribeUrl = `${SITE_ORIGIN}/`
+  unsubscribeUrl = `${SITE_ORIGIN}/`,
+  chartMode = "cid"
 } = {}) {
   const isEn = String(locale || "zh").toLowerCase().startsWith("en");
   const m = snapshot?.market || {};
   const pillars = Array.isArray(snapshot?.pillars) ? snapshot.pillars : [];
   const flips = Array.isArray(snapshot?.flips) ? snapshot.flips : [];
+  const attachments = [];
 
   // Extract live personal wealth cockpit fields (exact canonical schema from portfolioGoalsRoutes.js)
   const pSum = personalCockpit?.summary || null;
@@ -208,8 +211,25 @@ export function renderWeeklyDigestHtml({
   const pDep = personalCockpit?.depositPlan || null;
   const pHoldings = Array.isArray(personalCockpit?.holdings) ? personalCockpit.holdings : [];
   const pPassive = personalCockpit?.passiveIncome || null;
+  const pNavSeries = Array.isArray(personalCockpit?.navSeries) ? personalCockpit.navSeries : [];
+  const pFwd = personalCockpit?.forwardLifecycle || null;
+  const pRec = personalCockpit?.reconciliation || null;
   const navUsd = Number(pSum?.navConsolidatedUsd ?? pSum?.totalNavUsd ?? 0);
   const hasPersonal = Boolean(pSum && navUsd > 0);
+
+  const attachChartSrc = (cid, filename, pngBuf) => {
+    const b64 = pngBuf.toString("base64");
+    if (chartMode === "cid") {
+      attachments.push({
+        filename,
+        content: b64,
+        content_type: "image/png",
+        content_id: cid
+      });
+      return `cid:${cid}`;
+    }
+    return `data:image/png;base64,${b64}`;
+  };
 
   // Executive header verdict
   const isLocked = m.volGateStatus === "POST_TP_LOCKOUT";
@@ -220,13 +240,14 @@ export function renderWeeklyDigestHtml({
       ? (isEn ? "POST-TP 6D LOCKOUT · Hold Discipline, Pause New Puts" : "止盈后 6 日冷却锁仓 · 暂不追买新 Put，按纪律持有")
       : (isEn ? "ALL CLEAR · Stay Disciplined on Core DCA" : "常态安全区 · 无需额外开危机 Put，按计划定投");
 
-  // ── SECTION 1: PERSONAL WEALTH SCORECARD ────────────────────────────────────
+  // ── SECTION 1: PERSONAL WEALTH SCORECARD + YTD NAV CURVE & DEPOSIT BARS ─────
   let personalSectionHtml = "";
   if (hasPersonal) {
     const expRetPct = Number(pComp?.expectedAnnualReturnPct ?? 10);
     const expRetTxt = Number.isInteger(expRetPct) ? `${expRetPct}%` : `${expRetPct.toFixed(1)}%`;
     const yrTargetUsd = Number(pComp?.thisYearNavTargetUsd ?? 0);
     const yrPct = Number(pComp?.thisYearNavProgressPct ?? 0);
+    const ytdStartNavUsd = Number(pComp?.ytdStartNavUsd ?? 0);
     const ytdDepUsd = Number(pSum?.ytdDepositsUsd ?? 0);
     const planDepUsd = Number(pSum?.annualDepositPlanUsd ?? 0);
     const depPct = Number(pComp?.annualDepositProgressPct ?? 0);
@@ -236,6 +257,147 @@ export function renderWeeklyDigestHtml({
     const reqCagrPct = Number(pComp?.requiredCagrPct ?? 0);
     const yrsLeft = Number(pComp?.yearsToRetire ?? 0);
     const iwPct = Number(pIw?.iwConsPct ?? 0);
+    const ytdGainUsd = ytdStartNavUsd > 0 ? navUsd - ytdStartNavUsd - ytdDepUsd : null;
+    const ytdAvgCap = ytdStartNavUsd > 0 ? Math.max(1, ytdStartNavUsd + 0.5 * ytdDepUsd) : 0;
+    const ytdApproxRetPct = ytdGainUsd != null && ytdAvgCap > 0 ? (ytdGainUsd / ytdAvgCap) * 100 : null;
+
+    // Render 2x Retina PNG Chart 1 (YTD NAV Curve + Net Deposits + Annual Target + Deposit Bars)
+    const ytdChartBuf = renderYtdNavChartPng({
+      navSeries: pNavSeries,
+      thisYearNavTargetUsd: yrTargetUsd,
+      currentNavUsd: navUsd,
+      ytdStartNavUsd,
+      asOf: snapshot?.asOf
+    });
+    const ytdChartSrc = attachChartSrc("ytd_nav_chart", "ytd-nav-flow.png", ytdChartBuf);
+
+    // Render 2x Retina PNG Chart 2 (Retirement Glidepath + Yearly Planned Deposit Schedule Bars)
+    let planChartHtml = "";
+    if (pFwd && Array.isArray(pFwd.rows) && pFwd.rows.length >= 2) {
+      const planChartBuf = renderRetirementPlanChartPng({
+        forwardLifecycle: pFwd,
+        targetRetirementNavUsd: retireTargetUsd,
+        expectedAnnualReturnPct: expRetPct
+      });
+      const planChartSrc = attachChartSrc("plan_glidepath_chart", "retirement-plan-glidepath.png", planChartBuf);
+      const adv = pFwd.advisory || {};
+      const advCol = adv.urgency === "urgent" ? "#EC8C98" : (adv.urgency === "prepare" ? "#F2BC60" : "#7DB8F0");
+      const stopTxt = pFwd.firstStopYear
+        ? (isEn ? `Stop ${pFwd.firstStopYear}` : `${pFwd.firstStopYear} 年起停投`)
+        : (isEn ? "Full Horizon" : "持续投至退休");
+      planChartHtml = `
+      <!-- SECTION 2: RETIREMENT GLIDEPATH & YEARLY DEPOSIT SCHEDULE CHART -->
+      <div style="background:#0b111a;border:1px solid #1b2636;border-radius:12px;padding:16px;margin-bottom:14px;">
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom:8px;">
+          <tr>
+            <td style="font-size:11px;font-weight:800;letter-spacing:0.6px;color:#edf2f7;text-transform:uppercase;">
+              ${isEn ? `RETIREMENT GLIDEPATH & YEARLY DEPOSIT PLAN (${pFwd.rows[0]?.year}–${pFwd.rows.at(-1)?.year})` : `退休规划轨迹 & 分年入金规划图（${pFwd.rows[0]?.year}–${pFwd.rows.at(-1)?.year}）`}
+            </td>
+            <td style="text-align:right;font-size:11px;color:#F2BC60;font-weight:800;font-variant-numeric:tabular-nums;">
+              ${isEn ? `Goal ${fmtUsd(retireTargetUsd, { compact: true })}` : `目标 ${fmtUsd(retireTargetUsd, { compact: true })}`}
+            </td>
+          </tr>
+        </table>
+        <div style="font-size:11px;color:#9ba9b9;margin-bottom:9px;line-height:1.5;font-variant-numeric:tabular-nums;">
+          <span style="color:#5CE0B5;font-weight:700;">● ${isEn ? `Projected NAV (${expRetTxt})` : `预计复利净值 (${expRetTxt})`}</span>
+          &nbsp;·&nbsp;
+          <span style="color:#F2BC60;font-weight:700;">┈ ${isEn ? "Backward PV Target Line" : "按时退休反推达标线"}</span>
+          &nbsp;·&nbsp;
+          <span style="color:#7DB8F0;font-weight:700;">▮ ${isEn ? "Planned Yearly Deposits" : "分年计划入金柱"}</span>
+        </div>
+        <img src="${planChartSrc}" width="628" alt="Retirement Plan & Yearly Deposit Chart" style="display:block;width:100%;max-width:628px;height:auto;border-radius:10px;border:1px solid #182436;" />
+        <!-- 4 Plan KPI Chips -->
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:10px;border-collapse:separate;border-spacing:6px 0;margin-left:-6px;margin-right:-6px;">
+          <tr>
+            <td width="25%" style="background:#0f1722;border:1px solid #1c293a;border-radius:8px;padding:8px 9px;">
+              <div style="font-size:9.5px;color:#9ba9b9;">${isEn ? "ACTIVE DEPOSITS" : "活跃入金周期"}</div>
+              <div style="font-size:13px;font-weight:900;color:#5CE0B5;margin-top:2px;font-variant-numeric:tabular-nums;">${pFwd.activeDepositYears}/${pFwd.totalDepositYears}${isEn ? "y" : "年"}</div>
+              <div style="font-size:10px;color:#7c8da1;margin-top:1px;font-variant-numeric:tabular-nums;">${isEn ? "Sum" : "共"} ${fmtUsd(pFwd.totalPlannedDepositsUsd, { compact: true })}</div>
+            </td>
+            <td width="25%" style="background:#0f1722;border:1px solid #1c293a;border-radius:8px;padding:8px 9px;">
+              <div style="font-size:9.5px;color:#9ba9b9;">${isEn ? "CUTOFF SCHEDULE" : "停投锁仓节点"}</div>
+              <div style="font-size:13px;font-weight:900;color:${pFwd.firstStopYear ? "#EC8C98" : "#7DB8F0"};margin-top:2px;">${stopTxt}</div>
+              <div style="font-size:10px;color:#7c8da1;margin-top:1px;">${isEn ? `Phase 2: ${pFwd.firstPhase2Year}` : `Phase 2: ${pFwd.firstPhase2Year}年`}</div>
+            </td>
+            <td width="25%" style="background:#0f1722;border:1px solid #1c293a;border-radius:8px;padding:8px 9px;">
+              <div style="font-size:9.5px;color:#9ba9b9;">${isEn ? "DELEVERAGE / SHIELD" : "提前降杠杆 / 上盾"}</div>
+              <div style="font-size:13px;font-weight:900;color:#F2BC60;margin-top:2px;font-variant-numeric:tabular-nums;">${pFwd.deleverageStartYear} / ${pFwd.shieldBuildStartYear}</div>
+              <div style="font-size:10px;color:#7c8da1;margin-top:1px;">${isEn ? `Age ${pFwd.phase2Age} lock` : `${pFwd.phase2Age}岁锁无杠杆`}</div>
+            </td>
+            <td width="25%" style="background:#0f1722;border:1px solid #1c293a;border-radius:8px;padding:8px 9px;">
+              <div style="font-size:9.5px;color:#9ba9b9;">${isEn ? "REQ. CAGR" : "路径所需年化"}</div>
+              <div style="font-size:13px;font-weight:900;color:${reqCagrPct <= expRetPct ? "#5CE0B5" : "#EC8C98"};margin-top:2px;font-variant-numeric:tabular-nums;">${reqCagrPct.toFixed(1)}%/${isEn ? "yr" : "年"}</div>
+              <div style="font-size:10px;color:#7c8da1;margin-top:1px;">${isEn ? `Proj ${fmtUsd(pFwd.projectedRetireNavUsd, { compact: true })}` : `预计 ${fmtUsd(pFwd.projectedRetireNavUsd, { compact: true })}`}</div>
+            </td>
+          </tr>
+        </table>
+        ${adv.headlineZh ? `
+        <div style="margin-top:10px;padding:9px 11px;background:rgba(255,255,255,0.025);border:1px solid ${advCol};border-radius:9px;">
+          <div style="font-size:11px;font-weight:800;color:${advCol};">${escapeHtml(isEn ? adv.headlineEn : adv.headlineZh)}</div>
+          <div style="font-size:11px;color:#cbd5e1;margin-top:4px;line-height:1.45;">
+            ${escapeHtml(isEn ? adv.leverageAdviceEn : adv.leverageAdviceZh)}
+            ${escapeHtml(isEn ? ` ${adv.shieldAdviceEn}` : ` ${adv.shieldAdviceZh}`)}
+          </div>
+        </div>` : ""}
+      </div>`;
+    }
+
+    // Annual Reconciliation History Table (2026 YTD + 2025 Locked Archive + Prior Years)
+    const recYears = Array.isArray(pRec?.years) ? pRec.years : [];
+    const recSum = pRec?.summary || null;
+    const reconciliationHtml = recYears.length
+      ? `
+      <!-- SECTION 3: HISTORICAL ANNUAL RECONCILIATION LEDGER -->
+      <div style="background:#0b111a;border:1px solid #1b2636;border-radius:12px;padding:15px 16px;margin-bottom:14px;">
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom:8px;">
+          <tr>
+            <td style="font-size:11px;font-weight:800;letter-spacing:0.6px;color:#edf2f7;text-transform:uppercase;">
+              ${isEn ? `ANNUAL RECONCILIATION (${recYears.length} YRS)` : `往期年度对账档案（已存档 ${recYears.length} 年）`}
+            </td>
+            <td style="text-align:right;font-size:11px;color:#5CE0B5;font-weight:700;font-variant-numeric:tabular-nums;">
+              ${recSum ? (isEn ? `Hit ${recSum.navHitYears}/${recSum.totalYears} · Gain ${fmtUsd(recSum.cumulativeNetProfitUsd, { compact: true, signed: true })}` : `达标 ${recSum.navHitYears}/${recSum.totalYears} 年 · 累计净赚 ${fmtUsd(recSum.cumulativeNetProfitUsd, { compact: true, signed: true })}`) : ""}
+            </td>
+          </tr>
+        </table>
+        <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:collapse;">
+          <tr style="border-bottom:1px solid #1c293a;">
+            <th align="left" style="padding:5px 0;font-size:10px;color:#7c8da1;font-weight:700;">${isEn ? "YEAR" : "年度"}</th>
+            <th align="right" style="padding:5px 4px;font-size:10px;color:#7c8da1;font-weight:700;">${isEn ? "START → END" : "年初 → 年末"}</th>
+            <th align="right" style="padding:5px 4px;font-size:10px;color:#7c8da1;font-weight:700;">${isEn ? "NAV LINE" : "达标线"}</th>
+            <th align="right" style="padding:5px 4px;font-size:10px;color:#7c8da1;font-weight:700;">${isEn ? "DEPOSIT" : "实盘/计划入金"}</th>
+            <th align="right" style="padding:5px 0;font-size:10px;color:#7c8da1;font-weight:700;">${isEn ? "GAIN" : "净赚"}</th>
+          </tr>
+          ${recYears
+            .slice(0, 5)
+            .map((yr) => {
+              const hitCol = yr.navHit ? "#5CE0B5" : "#F2BC60";
+              const gCol = Number(yr.netProfitUsd || 0) >= 0 ? "#5CE0B5" : "#EC8C98";
+              const tag = yr.isCurrentYear
+                ? (isEn ? "YTD" : "本年")
+                : (yr.locked ? (isEn ? "LOCKED" : "已锁定") : "IBKR");
+              return `
+              <tr style="border-bottom:1px solid #16202e;">
+                <td style="padding:7px 0;font-size:12px;color:#edf2f7;font-weight:800;font-variant-numeric:tabular-nums;">
+                  ${yr.year} <span style="font-size:9.5px;color:#7DB8F0;font-weight:700;">${tag}</span>
+                </td>
+                <td align="right" style="padding:7px 4px;font-size:11.5px;color:#cbd5e1;font-variant-numeric:tabular-nums;">
+                  ${fmtUsd(yr.startNavUsd, { compact: true })} → <strong style="color:#edf2f7;">${fmtUsd(yr.endNavUsd, { compact: true })}</strong>
+                </td>
+                <td align="right" style="padding:7px 4px;font-size:11.5px;color:${hitCol};font-weight:800;font-variant-numeric:tabular-nums;">
+                  ${fmtUsd(yr.plannedNavTargetUsd, { compact: true })} (${Number(yr.navHitPct || 0).toFixed(0)}%)
+                </td>
+                <td align="right" style="padding:7px 4px;font-size:11.5px;color:#7DB8F0;font-variant-numeric:tabular-nums;">
+                  ${fmtUsd(yr.actualDepositUsd, { compact: true })} / ${fmtUsd(yr.plannedDepositUsd, { compact: true })}
+                </td>
+                <td align="right" style="padding:7px 0;font-size:11.5px;color:${gCol};font-weight:800;font-variant-numeric:tabular-nums;">
+                  ${fmtUsd(yr.netProfitUsd, { compact: true, signed: true })}
+                </td>
+              </tr>`;
+            })
+            .join("")}
+        </table>
+      </div>`
+      : "";
 
     const levColor = toneHex(pLev?.tone || "mint");
     const shdColor = toneHex(pShd?.tone || "mint");
@@ -340,8 +502,12 @@ export function renderWeeklyDigestHtml({
               <div style="font-size:32px;font-weight:900;color:#edf2f7;letter-spacing:-0.8px;margin-top:4px;font-variant-numeric:tabular-nums;">
                 ${fmtUsd(navUsd, { compact: true })}
               </div>
-              <div style="font-size:11.5px;color:#9ba9b9;margin-top:2px;">
-                ${isEn ? "Consolidated Net Worth" : "合并净资产"} ·
+              <div style="font-size:11.5px;color:#9ba9b9;margin-top:2px;font-variant-numeric:tabular-nums;">
+                ${isEn ? "Consolidated Net Worth" : "合并净资产"}
+                ${ytdStartNavUsd > 0 ? ` · ${isEn ? "YTD" : "年初至今"} ${fmtUsd(ytdStartNavUsd, { compact: true })} → ${fmtUsd(navUsd, { compact: true })}` : ""}
+                ${ytdGainUsd != null ? ` · <span style="color:${ytdGainUsd >= 0 ? "#5CE0B5" : "#EC8C98"};font-weight:700;">${isEn ? "Gain" : "净赚"} ${fmtUsd(ytdGainUsd, { compact: true, signed: true })}${ytdApproxRetPct != null ? ` (${ytdApproxRetPct >= 0 ? "+" : ""}${ytdApproxRetPct.toFixed(1)}%)` : ""}</span>` : ""}
+              </div>
+              <div style="font-size:11px;color:#9ba9b9;margin-top:3px;">
                 <span style="color:#5CE0B5;font-weight:700;">I/W ${iwPct.toFixed(1)}%</span>
                 (${escapeHtml(isEn ? (pIw?.labelEn || "") : (pIw?.labelZh || ""))})
               </div>
@@ -354,6 +520,24 @@ export function renderWeeklyDigestHtml({
             </td>
           </tr>
         </table>
+
+        <!-- HERO CHART 1: YTD NAV CURVE + CUMULATIVE DEPOSITS + ANNUAL TARGET + DEPOSIT BARS -->
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid #182332;">
+          <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom:6px;">
+            <tr>
+              <td style="font-size:11px;font-weight:800;color:#edf2f7;">
+                ${isEn ? "YTD NET WORTH CURVE & MONTHLY DEPOSIT BARS" : "本年 YTD 净资产走势 & 入金柱"}
+              </td>
+              <td style="text-align:right;font-size:10.5px;color:#9ba9b9;font-variant-numeric:tabular-nums;">
+                <span style="color:#5CE0B5;font-weight:700;">● NAV</span>
+                &nbsp;·&nbsp;
+                <span style="color:#7DB8F0;font-weight:700;">┈ ${isEn ? "Net Inflow" : "累计投入"}</span>
+                ${yrTargetUsd > 0 ? `&nbsp;·&nbsp;<span style="color:#F2BC60;font-weight:700;">┈ ${isEn ? "Target" : "达标线"} ${fmtUsd(yrTargetUsd, { compact: true })}</span>` : ""}
+              </td>
+            </tr>
+          </table>
+          <img src="${ytdChartSrc}" width="628" alt="YTD Family Net Worth Curve & Deposit Bars" style="display:block;width:100%;max-width:628px;height:auto;border-radius:10px;border:1px solid #182436;" />
+        </div>
 
         <!-- 3 Progress Bars -->
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid #182332;">
@@ -431,6 +615,10 @@ export function renderWeeklyDigestHtml({
           </tr>
         </table>
       </div>
+
+      ${planChartHtml}
+
+      ${reconciliationHtml}
 
       ${holdingsRowsHtml ? `
       <!-- SECTION 2: CONSOLIDATED HOLDINGS SNAPSHOT -->
@@ -515,7 +703,7 @@ export function renderWeeklyDigestHtml({
     })
     .join("");
 
-  return `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="${isEn ? "en" : "zh-CN"}">
 <head>
   <meta charset="utf-8" />
@@ -659,9 +847,14 @@ export function renderWeeklyDigestHtml({
   </table>
 </body>
 </html>`;
+  return { html, attachments };
 }
 
-export async function sendEmailViaResend({ to, subject, html } = {}) {
+export function renderWeeklyDigestHtml(opts = {}) {
+  return renderWeeklyDigestBundle({ ...opts, chartMode: "data_uri" }).html;
+}
+
+export async function sendEmailViaResend({ to, subject, html, attachments = [] } = {}) {
   const apiKey = String(process.env.RESEND_API_KEY || "").trim();
   const from = String(process.env.DIGEST_FROM_EMAIL || "ThesisForge <digest@thesisforge.tech>").trim();
   if (!apiKey) {
@@ -673,13 +866,20 @@ export async function sendEmailViaResend({ to, subject, html } = {}) {
       reason: "resend_api_key_not_configured"
     };
   }
+  const payload = {
+    from,
+    to: [to],
+    subject,
+    html,
+    ...(Array.isArray(attachments) && attachments.length ? { attachments } : {})
+  };
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ from, to: [to], subject, html })
+    body: JSON.stringify(payload)
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -728,18 +928,19 @@ export async function dispatchWeeklyDigest({
           loadPortfolioDashboard
         }).catch(() => null)
       : null;
-    const html = renderWeeklyDigestHtml({
+    const { html, attachments } = renderWeeklyDigestBundle({
       snapshot,
       personalCockpit,
       locale,
-      unsubscribeUrl: `${SITE_ORIGIN}/api/public/digest/unsubscribe?token=preview`
+      unsubscribeUrl: `${SITE_ORIGIN}/api/public/digest/unsubscribe?token=preview`,
+      chartMode: "cid"
     });
     const subject = subjectFor(locale, personalCockpit);
     if (dryRun) {
-      return { ok: true, dryRun: true, recipient: cleanEmail, subject, htmlBytes: html.length };
+      return { ok: true, dryRun: true, recipient: cleanEmail, subject, htmlBytes: html.length, chartsCount: attachments.length };
     }
-    const sent = await sendEmailViaResend({ to: cleanEmail, subject, html });
-    return { ...sent, isoWeek: snapshot.isoWeek, subject };
+    const sent = await sendEmailViaResend({ to: cleanEmail, subject, html, attachments });
+    return { ...sent, isoWeek: snapshot.isoWeek, subject, chartsCount: attachments.length };
   }
 
   const subscribers = listActiveDigestSubscribers();
@@ -755,11 +956,12 @@ export async function dispatchWeeklyDigest({
           loadPortfolioDashboard
         }).catch(() => null)
       : null;
-    const html = renderWeeklyDigestHtml({
+    const { html, attachments } = renderWeeklyDigestBundle({
       snapshot,
       personalCockpit,
       locale: sub.locale || "zh",
-      unsubscribeUrl: `${SITE_ORIGIN}/api/public/digest/unsubscribe?token=${encodeURIComponent(sub.unsubToken)}`
+      unsubscribeUrl: `${SITE_ORIGIN}/api/public/digest/unsubscribe?token=${encodeURIComponent(sub.unsubToken)}`,
+      chartMode: "cid"
     });
     const subject = subjectFor(sub.locale || "zh", personalCockpit);
     if (dryRunMode) {
@@ -769,7 +971,8 @@ export async function dispatchWeeklyDigest({
     const r = await sendEmailViaResend({
       to: sub.email,
       subject,
-      html
+      html,
+      attachments
     });
     if (r.ok) sentCount += 1;
     else failedCount += 1;

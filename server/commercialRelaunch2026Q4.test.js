@@ -589,12 +589,21 @@ test("Weekly digest email template renders personalized Wealth Home, consolidate
   });
 
   const snapshot = await buildWeeklyDigestMarketSnapshot();
+  const { renderWeeklyDigestBundle } = await import("./weeklyDigestService.js");
+  const bundle = renderWeeklyDigestBundle({ snapshot, personalCockpit: cockpit, locale: "zh", chartMode: "cid" });
   const html = renderWeeklyDigestHtml({ snapshot, personalCockpit: cockpit, locale: "zh" });
   assert.ok(html.includes("我的家庭财富周报"), "must render personalized Wealth Home block");
+  assert.ok(html.includes("本年 YTD 净资产走势"), "must embed YTD NAV & deposit bar chart section");
+  assert.ok(html.includes("退休规划轨迹"), "must embed Retirement Glidepath & yearly deposit plan chart");
+  assert.ok(html.includes("往期年度对账档案"), "must include annual reconciliation history table");
   assert.ok(html.includes("按预期 10%"), "must show custom expected return label");
   assert.ok(html.includes("合并持仓全景"), "must render consolidated holdings snapshot");
   assert.ok(html.includes("QQQ") && html.includes("GOOG"), "must include live tickers");
   assert.ok(html.includes("Plan D 三大危机支柱"), "must include 3-pillar crisis block");
+  assert.equal(bundle.attachments.length, 2, "must attach both inline CID Retina PNG charts");
+  assert.equal(bundle.attachments[0].content_id, "ytd_nav_chart");
+  assert.equal(bundle.attachments[1].content_id, "plan_glidepath_chart");
+  assert.ok(bundle.html.includes('src="cid:ytd_nav_chart"') && bundle.html.includes('src="cid:plan_glidepath_chart"'));
   assert.ok(!html.includes("NaN") && !html.includes("undefined"), "must never render NaN or undefined");
 });
 
