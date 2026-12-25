@@ -430,9 +430,16 @@ export function mountPublicTerminalRoutes(
       const liveDefaults = {
         qqqPrice: Number(liveMkt.qqq_price || 515),
         qqqSma200: Number(liveMkt.qqq_sma200 || 480),
-        dd3yPct: Number(liveMkt.qqq_dd252_pct || -2.5),
+        dd3yPct: Number(liveMkt.qqq_dd252_pct ?? -2.5),
+        vol1yPct: Number(liveMkt.vol1y_pct ?? 21.0),
         dfii10Pct: Number(macro?.dfii10?.valuePct ?? 2.45),
-        qqqCashErpPct: Number(ndxKpi?.cashErpPct ?? 1.25)
+        dfii30Pct: Number(
+          macro?.dfii30?.valuePct ??
+            (Number(macro?.dfii10?.valuePct ?? 2.45) + 0.35)
+        ),
+        qqqCashErpPct: Number(ndxKpi?.cashErpPct ?? 1.25),
+        capeLive: Number(liveMkt.cape ?? 36.0),
+        qqqPeLive: Number(ndxKpi?.pe ?? 34.0)
       };
       const result = evaluateV5LifecyclePlan(request.body || {}, liveDefaults);
       response.json(result);
