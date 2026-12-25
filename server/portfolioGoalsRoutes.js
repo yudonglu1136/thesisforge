@@ -24,11 +24,28 @@ function cleanDate(value) {
   return new Date().toISOString().slice(0, 10);
 }
 
+function normalizeDepositSchedule(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out = {};
+  const keys = Object.keys(raw).sort();
+  for (const k of keys) {
+    const yr = Number.parseInt(String(k).trim(), 10);
+    if (!Number.isInteger(yr) || yr < 2020 || yr > 2100) continue;
+    const amt = finiteOrNull(raw[k], 0, 1e9);
+    if (amt !== null) out[String(yr)] = Number(amt.toFixed(0));
+    if (Object.keys(out).length >= 60) break;
+  }
+  return out;
+}
+
 export function normalizeWealthGoals(raw = {}, updatedAt = "") {
   const annualDep = finiteOrNull(raw.annualDepositTargetUsd, 0, 1e9);
   const monthlyDep =
     finiteOrNull(raw.monthlyDepositPlanUsd, 0, 1e8) ??
     (annualDep != null && annualDep > 0 ? Number((annualDep / 12).toFixed(0)) : null);
+  const depositScheduleByYear = normalizeDepositSchedule(raw.depositScheduleByYear);
+  const stopYrRaw = finiteOrNull(raw.depositStopYear, 2024, 2100);
+  const depositStopYear = stopYrRaw != null ? Math.round(stopYrRaw) : null;
   return {
     configured: Boolean(
       raw &&
@@ -45,6 +62,8 @@ export function normalizeWealthGoals(raw = {}, updatedAt = "") {
     monthlyDepositPlanUsd: monthlyDep,
     annualNavTargetUsd: finiteOrNull(raw.annualNavTargetUsd, 0, 1e10),
     annualDepositTargetUsd: annualDep,
+    depositScheduleByYear,
+    depositStopYear,
     expectedAnnualReturnPct: finiteOrNull(raw.expectedAnnualReturnPct, 0, 50) ?? 10.0,
     targetRetireAge: finiteOrNull(raw.targetRetireAge, 25, 95),
     targetRetirementNavUsd: finiteOrNull(raw.targetRetirementNavUsd, 0, 1e10),
@@ -73,6 +92,10 @@ export function writeUserWealthGoals(user, patch = {}) {
     ...(patch.monthlyDepositPlanUsd !== undefined ? { monthlyDepositPlanUsd: patch.monthlyDepositPlanUsd } : {}),
     ...(patch.annualNavTargetUsd !== undefined ? { annualNavTargetUsd: patch.annualNavTargetUsd } : {}),
     ...(patch.annualDepositTargetUsd !== undefined ? { annualDepositTargetUsd: patch.annualDepositTargetUsd } : {}),
+    ...(patch.depositScheduleByYear !== undefined
+      ? { depositScheduleByYear: patch.depositScheduleByYear }
+      : {}),
+    ...(patch.depositStopYear !== undefined ? { depositStopYear: patch.depositStopYear } : {}),
     ...(patch.expectedAnnualReturnPct !== undefined
       ? { expectedAnnualReturnPct: patch.expectedAnnualReturnPct }
       : {}),
@@ -152,6 +175,379 @@ export function deleteUserManualCashflow(user, entryId) {
     updatedAt
   });
   return { deleted: true, deposits: nextDeposits, updatedAt };
+}
+
+function normalizeReconciliationEntry(yearNum, raw = {}) {
+  const yr = Number.parseInt(String(yearNum ?? raw.year ?? ""), 10);
+  if (!Number.isInteger(yr) || yr < 2000 || yr > 2100) return null;
+  const startNavUsd = finiteOrNull(raw.startNavUsd, 0, 1e10) ?? 0;
+  const endNavUsd = finiteOrNull(raw.endNavUsd, 0, 1e10) ?? 0;
+  const plannedDepositUsd = finiteOrNull(raw.plannedDepositUsd, 0, 1e9) ?? 0;
+  const actualDepositUsd = finiteOrNull(raw.actualDepositUsd, -1e9, 1e9) ?? 0;
+  const expectedReturnPct = finiteOrNull(raw.expectedReturnPct, 0, 50) ?? 10.0;
+  const plannedNavTargetRaw = finiteOrNull(raw.plannedNavTargetUsd, 0, 1e10);
+  const plannedNavTargetUsd =
+    plannedNavTargetRaw != null && plannedNavTargetRaw > 0
+      ? Math.round(plannedNavTargetRaw)
+      : Math.max(
+          Math.round(startNavUsd + plannedDepositUsd),
+          Math.round(startNavUsd * (1 + expectedReturnPct / 100) + plannedDepositUsd)
+        );
+  const source = ["ibkr_auto", "ibkr_snapshot", "manual"].includes(String(raw.source || ""))
+    ? String(raw.source)
+    : "manual";
+  return {
+    year: yr,
+    startNavUsd: Number(startNavUsd.toFixed(2)),
+    endNavUsd: Number(endNavUsd.toFixed(2)),
+    plannedDepositUsd: Number(plannedDepositUsd.toFixed(2)),
+    actualDepositUsd: Number(actualDepositUsd.toFixed(2)),
+    expectedReturnPct: Number(expectedReturnPct.toFixed(1)),
+    plannedNavTargetUsd,
+    source,
+    locked: Boolean(raw.locked),
+    note: String(raw.note || "").trim().slice(0, 240),
+    updatedAt: String(raw.updatedAt || new Date().toISOString())
+  };
+}
+
+export function readUserAnnualReconciliation(user) {
+  const rec = readUserPreferenceRecord(user, "annual_reconciliation");
+  const rawYears = rec?.value?.years && typeof rec.value.years === "object" ? rec.value.years : {};
+  const years = {};
+  for (const [k, v] of Object.entries(rawYears)) {
+    const clean = normalizeReconciliationEntry(k, v);
+    if (clean) years[String(clean.year)] = clean;
+  }
+  return { years, updatedAt: rec?.updatedAt || "" };
+}
+
+export function upsertUserAnnualReconciliation(user, yearNum, patch = {}) {
+  const yr = Number.parseInt(String(yearNum ?? patch.year ?? ""), 10);
+  if (!Number.isInteger(yr) || yr < 2000 || yr > 2100) {
+    throw new Error("Valid calendar year (2000-2100) is required.");
+  }
+  const current = readUserAnnualReconciliation(user);
+  const prev = current.years[String(yr)] || {};
+  const merged = normalizeReconciliationEntry(yr, {
+    ...prev,
+    ...patch,
+    year: yr,
+    updatedAt: new Date().toISOString()
+  });
+  if (!merged) throw new Error("Invalid annual reconciliation payload.");
+  const nextYears = { ...current.years, [String(yr)]: merged };
+  const updatedAt = new Date().toISOString();
+  writeUserPreferenceRecord(user, "annual_reconciliation", {
+    years: nextYears,
+    updatedAt
+  });
+  return { item: merged, years: nextYears, updatedAt };
+}
+
+export function deleteUserAnnualReconciliation(user, yearNum) {
+  const yr = Number.parseInt(String(yearNum), 10);
+  const current = readUserAnnualReconciliation(user);
+  if (!current.years[String(yr)]) {
+    return { deleted: false, years: current.years };
+  }
+  const nextYears = { ...current.years };
+  delete nextYears[String(yr)];
+  const updatedAt = new Date().toISOString();
+  writeUserPreferenceRecord(user, "annual_reconciliation", {
+    years: nextYears,
+    updatedAt
+  });
+  return { deleted: true, years: nextYears, updatedAt };
+}
+
+function enrichReconciliationRow(row, currentYearNum) {
+  const start = Number(row.startNavUsd) || 0;
+  const end = Number(row.endNavUsd) || 0;
+  const planDep = Number(row.plannedDepositUsd) || 0;
+  const actDep = Number(row.actualDepositUsd) || 0;
+  const expPct = Number(row.expectedReturnPct ?? 10.0);
+  const navTarget =
+    Number(row.plannedNavTargetUsd) > 0
+      ? Number(row.plannedNavTargetUsd)
+      : Math.max(Math.round(start + planDep), Math.round(start * (1 + expPct / 100) + planDep));
+  const navHitPct = navTarget > 0 ? Number(((end / navTarget) * 100).toFixed(1)) : 0;
+  const navDeltaUsd = Number((end - navTarget).toFixed(2));
+  const depositHitPct = planDep > 0 ? Number(((actDep / planDep) * 100).toFixed(1)) : 0;
+  const depositDeltaUsd = Number((actDep - planDep).toFixed(2));
+  const netProfitUsd = Number((end - start - actDep).toFixed(2));
+  const avgCapital = Math.max(1, start + 0.5 * actDep);
+  const approxReturnPct = start > 0 || actDep > 0 ? Number(((netProfitUsd / avgCapital) * 100).toFixed(1)) : 0;
+  const endIwPct = end > 0 ? Number(((Math.max(0, actDep) / end) * 100).toFixed(1)) : 0;
+  return {
+    ...row,
+    plannedNavTargetUsd: navTarget,
+    navHitPct,
+    navDeltaUsd,
+    navHit: navTarget > 0 && end >= navTarget * 0.995,
+    depositHitPct,
+    depositDeltaUsd,
+    depositHit: planDep > 0 && actDep >= planDep * 0.995,
+    netProfitUsd,
+    approxReturnPct,
+    endIwPct,
+    isCurrentYear: Number(row.year) === currentYearNum
+  };
+}
+
+export function buildAnnualReconciliationSummary(rows = []) {
+  const sorted = [...rows].sort((a, b) => b.year - a.year);
+  let totalPlannedDep = 0;
+  let totalActualDep = 0;
+  let totalNetProfit = 0;
+  let navHitCount = 0;
+  let depHitCount = 0;
+  for (const r of sorted) {
+    totalPlannedDep += Number(r.plannedDepositUsd) || 0;
+    totalActualDep += Number(r.actualDepositUsd) || 0;
+    totalNetProfit += Number(r.netProfitUsd) || 0;
+    if (r.navHit) navHitCount += 1;
+    if (r.depositHit) depHitCount += 1;
+  }
+  return {
+    years: sorted,
+    summary: {
+      totalYears: sorted.length,
+      navHitYears: navHitCount,
+      depositHitYears: depHitCount,
+      totalPlannedDepositUsd: Number(totalPlannedDep.toFixed(2)),
+      totalActualDepositUsd: Number(totalActualDep.toFixed(2)),
+      cumulativeDepositHitPct:
+        totalPlannedDep > 0 ? Number(((totalActualDep / totalPlannedDep) * 100).toFixed(1)) : 0,
+      cumulativeNetProfitUsd: Number(totalNetProfit.toFixed(2))
+    }
+  };
+}
+
+export function computeForwardLifecyclePlan({
+  currentYear,
+  age,
+  targetRetireAge,
+  currentNavUsd,
+  annualDepositPlanUsd,
+  expectedAnnualReturnPct = 10.0,
+  depositScheduleByYear = {},
+  depositStopYear = null,
+  targetRetirementNavUsd = 1_500_000,
+  currentLev = 1.0,
+  ctaWeightPct = 0,
+  tipsWeightPct = 0
+} = {}) {
+  const curYr = Number.isInteger(Number(currentYear)) ? Number(currentYear) : new Date().getUTCFullYear();
+  const curAge = Math.max(18, Math.round(Number(age) || 36));
+  const retAge = Math.max(curAge + 1, Math.round(Number(targetRetireAge) || curAge + 15));
+  const yrs = Math.max(1, Math.min(50, retAge - curAge));
+  const startNav = Math.max(0, Number(currentNavUsd) || 0);
+  const thisYearDep = Math.max(0, Number(annualDepositPlanUsd) || 0);
+  const expPct = Math.max(0, Math.min(50, Number.isFinite(Number(expectedAnnualReturnPct)) ? Number(expectedAnnualReturnPct) : 10.0));
+  const expR = expPct / 100;
+  const targetNav = Math.max(1000, Number(targetRetirementNavUsd) || 1_500_000);
+  const sched = normalizeDepositSchedule(depositScheduleByYear);
+  const stopYr = depositStopYear != null && Number.isFinite(Number(depositStopYear)) ? Math.round(Number(depositStopYear)) : null;
+
+  const plannedDepositFor = (yOffset) => {
+    const calYr = curYr + yOffset;
+    if (yOffset === 0) return thisYearDep;
+    if (Object.prototype.hasOwnProperty.call(sched, String(calYr))) {
+      return Math.max(0, Number(sched[String(calYr)]) || 0);
+    }
+    if (stopYr != null && calYr >= stopYr) return 0;
+    return thisYearDep;
+  };
+
+  const deposits = [];
+  let hasCustomSchedule = stopYr != null && stopYr < curYr + yrs;
+  for (let y = 0; y < yrs; y += 1) {
+    const d = plannedDepositFor(y);
+    deposits.push(d);
+    if (y > 0 && Math.abs(d - thisYearDep) > 1) hasCustomSchedule = true;
+  }
+
+  // Exact schedule-aware required CAGR from TODAY's live NAV using variable yearly deposits
+  const fvAt = (r) => {
+    let w = startNav;
+    for (let y = 0; y < yrs; y += 1) {
+      w = w * (1 + r) + deposits[y];
+    }
+    return w;
+  };
+  let reqR = 0;
+  if (startNav >= targetNav || fvAt(0) >= targetNav) {
+    reqR = 0;
+  } else if (fvAt(0.35) <= targetNav) {
+    reqR = 0.35;
+  } else {
+    let lo = 0;
+    let hi = 0.35;
+    for (let i = 0; i < 36; i += 1) {
+      const mid = (lo + hi) / 2;
+      if (fvAt(mid) >= targetNav) hi = mid;
+      else lo = mid;
+    }
+    reqR = hi;
+  }
+
+  const rows = [];
+  let runningNav = startNav;
+  let firstStopYear = null;
+  let firstCutoffDropYear = null;
+  let firstTransitionYear = null;
+  let firstPhase2Year = null;
+  let firstPhase2Reason = null;
+
+  for (let y = 0; y < yrs; y += 1) {
+    const calYr = curYr + y;
+    const yrAge = curAge + y;
+    const dep = deposits[y];
+    const nextDep = y + 1 < yrs ? deposits[y + 1] : 0;
+    const yrStartNav = runningNav;
+    const yrEndNav = Math.max(0, yrStartNav * (1 + expR) + dep);
+    const iwThisYrPct = yrStartNav > 0 ? (dep / yrStartNav) * 100 : dep > 0 ? 100 : 0;
+    const forwardIwPct = yrEndNav > 0 ? (nextDep / yrEndNav) * 100 : 0;
+    const yrsRemainingAfter = Math.max(0, yrs - (y + 1));
+
+    if (y > 0 && dep <= 0 && firstStopYear === null && thisYearDep > 0) {
+      firstStopYear = calYr;
+    }
+    if (y > 0 && thisYearDep > 0 && dep <= thisYearDep * 0.5 && firstCutoffDropYear === null) {
+      firstCutoffDropYear = calYr;
+    }
+
+    const isPhase2Next =
+      (y + 1 < yrs && (nextDep <= 0 || forwardIwPct < 4.0 || yrsRemainingAfter <= 8)) ||
+      (y === 0 && (iwThisYrPct < 4.0 || yrs <= 8));
+    const isTransitionNext = !isPhase2Next && forwardIwPct < 8.0;
+
+    if (isTransitionNext && firstTransitionYear === null) {
+      firstTransitionYear = calYr + 1;
+    }
+    if (isPhase2Next && firstPhase2Year === null) {
+      firstPhase2Year = y === 0 && (iwThisYrPct < 4.0 || yrs <= 8) ? calYr : calYr + 1;
+      if (nextDep <= 0 && y + 1 < yrs) firstPhase2Reason = "stop_deposit";
+      else if (forwardIwPct < 4.0 || (y === 0 && iwThisYrPct < 4.0)) firstPhase2Reason = "iw_below_4";
+      else firstPhase2Reason = "retire_window_8y";
+    }
+
+    let phase = "phase1";
+    let actionZh = "Phase 1 · 积累期";
+    let actionEn = "Phase 1 · Accumulate";
+    if (isPhase2Next) {
+      phase = "phase2";
+      actionZh = nextDep <= 0 && y + 1 < yrs ? "停投锁无杠杆 · 上盾" : "Phase 2 · 锁无杠杆上盾";
+      actionEn = nextDep <= 0 && y + 1 < yrs ? "Post-Stop · 1.0x + Shield" : "Phase 2 · 1.0x + Shield";
+    } else if (isTransitionNext) {
+      phase = "transition";
+      actionZh = "降杠杆过渡 · 建盾";
+      actionEn = "Taper Leverage · Build Shield";
+    }
+
+    rows.push({
+      year: calYr,
+      age: yrAge,
+      plannedDepositUsd: Number(dep.toFixed(0)),
+      projectedStartNavUsd: Number(yrStartNav.toFixed(0)),
+      projectedEndNavUsd: Number(yrEndNav.toFixed(0)),
+      iwPct: Number(iwThisYrPct.toFixed(1)),
+      forwardIwPct: Number(forwardIwPct.toFixed(1)),
+      phase,
+      actionZh,
+      actionEn
+    });
+    runningNav = yrEndNav;
+  }
+
+  const effectivePhase2Year = firstPhase2Year ?? curYr + yrs;
+  const yearsUntilPhase2 = Math.max(0, effectivePhase2Year - curYr);
+  const deleverageStartYear = Math.max(curYr, effectivePhase2Year - 2);
+  const shieldBuildStartYear = Math.max(curYr, effectivePhase2Year - 1);
+  const phase2Age = curAge + (effectivePhase2Year - curYr);
+  const totalPlannedDepositsUsd = deposits.reduce((s, v) => s + v, 0);
+  const activeDepositYears = deposits.filter((v) => v > 0).length;
+
+  let urgency = "on_track";
+  let headlineZh = `造血护航期充裕 · 预计 ${effectivePhase2Year} 年（${phase2Age} 岁）切入 Phase 2`;
+  let headlineEn = `Healthy Runway · Phase 2 Transition Projected in ${effectivePhase2Year} (Age ${phase2Age})`;
+  let leverageAdviceZh = `未来 ${yearsUntilPhase2} 年仍有稳定入金缓冲，可按 V5 安全帽运行；建议自 ${deleverageStartYear} 年起逐步收敛杠杆至 1.00x。`;
+  let leverageAdviceEn = `Cashflow runway spans ${yearsUntilPhase2} yrs; begin tapering leverage toward 1.00x in ${deleverageStartYear}.`;
+  let shieldAdviceZh = `建议在 ${shieldBuildStartYear} 年前逐步将 CTA 补足至 15%–20%、逢高锁定 10%–12.5% 美债 TIPS 护盾。`;
+  let shieldAdviceEn = `Ramp CTA to 15%–20% and lock 10%–12.5% TIPS ballast ahead of ${shieldBuildStartYear}.`;
+
+  const triggerLabelZh =
+    firstPhase2Reason === "stop_deposit"
+      ? `${effectivePhase2Year} 年起计划停投（I/W 归零）`
+      : firstPhase2Reason === "iw_below_4"
+        ? `${effectivePhase2Year} 年预期 I/W 降至 4% 以下`
+        : `${effectivePhase2Year} 年进入距退休 ≤ 8 年保护期`;
+  const triggerLabelEn =
+    firstPhase2Reason === "stop_deposit"
+      ? `deposits stop in ${effectivePhase2Year} (I/W drops to 0%)`
+      : firstPhase2Reason === "iw_below_4"
+        ? `projected I/W crosses below 4% in ${effectivePhase2Year}`
+        : `within 8 yrs of retirement in ${effectivePhase2Year}`;
+
+  if (yearsUntilPhase2 <= 1) {
+    urgency = "urgent";
+    headlineZh = `提前降杠杆与上盾预警：${triggerLabelZh}`;
+    headlineEn = `Early Deleverage & Shield Alert: ${triggerLabelEn}`;
+    leverageAdviceZh =
+      currentLev > 1.02
+        ? `你当前合并杠杆 ${currentLev.toFixed(2)}x，但 ${triggerLabelZh} 后将失去新入金缓冲：建议立即停止新增融资，今年起优先还债压回 1.00x。`
+        : `因 ${triggerLabelZh}，请提前锁定 1.00x 无杠杆安全态，严禁在停投前窗口加杠杆。`;
+    shieldAdviceZh =
+      ctaWeightPct < 15 || tipsWeightPct < 8
+        ? `当前 CTA ${ctaWeightPct.toFixed(1)}% / TIPS ${tipsWeightPct.toFixed(1)}% 偏薄：趁今年最后高现金流窗口，优先将新入金与止盈配向 CTA（目标 15%–20%）与 TIPS（目标 10%–12.5%）。`
+        : `当前护盾仓位已初步成型（CTA ${ctaWeightPct.toFixed(1)}% / TIPS ${tipsWeightPct.toFixed(1)}%），保持稳态防守即可。`;
+    leverageAdviceEn =
+      currentLev > 1.02
+        ? `Leverage is ${currentLev.toFixed(2)}x while ${triggerLabelEn}: stop new borrowing now and deleverage to 1.00x.`
+        : `Lock 1.00x unlevered posture ahead of ${effectivePhase2Year}; zero new margin.`;
+    shieldAdviceEn =
+      ctaWeightPct < 15 || tipsWeightPct < 8
+        ? `CTA (${ctaWeightPct.toFixed(1)}%) / TIPS (${tipsWeightPct.toFixed(1)}%) are light: use final inflow window to build 15%–20% CTA & 10%–12.5% TIPS.`
+        : `Shield ballast is solid (CTA ${ctaWeightPct.toFixed(1)}% / TIPS ${tipsWeightPct.toFixed(1)}%); maintain defensive posture.`;
+  } else if (yearsUntilPhase2 <= 3) {
+    urgency = "prepare";
+    headlineZh = `近 3 年 I/W 切换窗口：${triggerLabelZh}`;
+    headlineEn = `3-Year I/W Transition Window: ${triggerLabelEn}`;
+    leverageAdviceZh = `距 ${effectivePhase2Year} 年（${phase2Age} 岁）仅剩 ${yearsUntilPhase2} 年，建议从 ${deleverageStartYear} 年开始逐步去杠杆，严控融资在 1.15x 以内并于 ${effectivePhase2Year} 年前归零。`;
+    shieldAdviceZh = `建议用未来 ${yearsUntilPhase2} 年的剩余入金窗口，分批将 CTA 提至 15%–20%、TIPS 提至 10%–12.5%，确保进入停投/低 I/W 期时不靠割肉股票过冬。`;
+    leverageAdviceEn = `Only ${yearsUntilPhase2} yrs until ${effectivePhase2Year} (Age ${phase2Age}): begin tapering leverage in ${deleverageStartYear} toward 1.00x.`;
+    shieldAdviceEn = `Use the remaining ${yearsUntilPhase2}-yr deposit runway to build 15%–20% CTA and 10%–12.5% TIPS before inflows drop.`;
+  }
+
+  return {
+    hasCustomSchedule,
+    depositStopYear: stopYr ?? firstStopYear,
+    activeDepositYears,
+    totalDepositYears: yrs,
+    totalPlannedDepositsUsd: Number(totalPlannedDepositsUsd.toFixed(0)),
+    projectedRetireNavUsd: Number(runningNav.toFixed(0)),
+    scheduleRequiredCagrPct: Number((reqR * 100).toFixed(1)),
+    firstStopYear,
+    firstCutoffDropYear,
+    firstTransitionYear,
+    firstPhase2Year: effectivePhase2Year,
+    phase2Age,
+    yearsUntilPhase2,
+    deleverageStartYear,
+    shieldBuildStartYear,
+    advisory: {
+      urgency,
+      reason: firstPhase2Reason || "retire_window_8y",
+      headlineZh,
+      headlineEn,
+      leverageAdviceZh,
+      leverageAdviceEn,
+      shieldAdviceZh,
+      shieldAdviceEn
+    },
+    rows
+  };
 }
 
 const CTA_TICKER_RE = /^(DBMF|KMLM|CTA|WTMF|DBMF\.L|KMLM\.L|DBMF\.PA|KMLM\.PA|DBMFX)$/i;
@@ -587,6 +983,26 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     expectedAnnualReturnPct: goals.expectedAnnualReturnPct
   });
 
+  const currentYearNum = Number.parseInt(currentYear, 10) || new Date().getUTCFullYear();
+  const forwardLifecycle = computeForwardLifecyclePlan({
+    currentYear: currentYearNum,
+    age,
+    targetRetireAge,
+    currentNavUsd: navConsUsd,
+    annualDepositPlanUsd,
+    expectedAnnualReturnPct: goals.expectedAnnualReturnPct,
+    depositScheduleByYear: goals.depositScheduleByYear,
+    depositStopYear: goals.depositStopYear,
+    targetRetirementNavUsd,
+    currentLev,
+    ctaWeightPct: v5.balanceSheet.ctaWeightPct,
+    tipsWeightPct: v5.balanceSheet.tipsWeightPct
+  });
+  // Use schedule-aware required CAGR when user has customized future yearly deposits / cutoff
+  const effectiveRequiredCagrPct = forwardLifecycle.hasCustomSchedule
+    ? forwardLifecycle.scheduleRequiredCagrPct
+    : annualGlide.requiredCagrPct;
+
   const retirementProgressPct = targetRetirementNavUsd > 0 ? Number(((navConsUsd / targetRetirementNavUsd) * 100).toFixed(1)) : 0;
   const annualDepositProgressPct = annualDepositPlanUsd > 0 ? Number(((ytdDepositsUsd / annualDepositPlanUsd) * 100).toFixed(1)) : 0;
   const annualDepositDeltaUsd = Number((ytdDepositsUsd - annualDepositPlanUsd).toFixed(2));
@@ -688,6 +1104,116 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     shieldDetailEn = `${triggers.join("; ")}. Direct new cash into CTA (DBMF/KMLM) ballast${v5.gates.tipsBuyEligible ? " and 30Y TIPS" : ""}.`;
   }
 
+  // Fold forward I/W cliff / stop-deposit early warning into live Leverage & Shield directives
+  if (forwardLifecycle.advisory.urgency === "urgent") {
+    if (levAction === "INCREASE_OK") {
+      levAction = "HOLD";
+      levTone = "amber";
+      levHeadlineZh = "提前停借 · 即将进入停投/低 I/W 期";
+      levHeadlineEn = "Pause New Borrowing · Pre-Cutoff Window";
+    }
+    levDetailZh = `${levDetailZh} ${forwardLifecycle.advisory.leverageAdviceZh}`;
+    levDetailEn = `${levDetailEn} ${forwardLifecycle.advisory.leverageAdviceEn}`;
+    if (!v5.gates.inCrash && (ctaWeightPct < 15 || tipsWeightPct < 8)) {
+      shieldAction = "ACTIVATE_SHIELD";
+      if (shieldTone === "mint") shieldTone = "amber";
+      shieldHeadlineZh = "提前上盾 · 停投前补齐 CTA/TIPS";
+      shieldHeadlineEn = "Pre-Build Shield · Ramp CTA/TIPS Now";
+      shieldDetailZh = `${forwardLifecycle.advisory.shieldAdviceZh}`;
+      shieldDetailEn = `${forwardLifecycle.advisory.shieldAdviceEn}`;
+    } else if (ctaWeightPct < 15 || tipsWeightPct < 8) {
+      shieldDetailZh = `${shieldDetailZh} ${forwardLifecycle.advisory.shieldAdviceZh}`;
+      shieldDetailEn = `${shieldDetailEn} ${forwardLifecycle.advisory.shieldAdviceEn}`;
+    }
+  } else if (forwardLifecycle.advisory.urgency === "prepare") {
+    levDetailZh = `${levDetailZh} ${forwardLifecycle.advisory.headlineZh}。`;
+    levDetailEn = `${levDetailEn} ${forwardLifecycle.advisory.headlineEn}.`;
+  }
+
+  // Build & Auto-Persist Historical Annual Reconciliation Ledger (Never lose past years when IBKR window rolls!)
+  const storedRec = readUserAnnualReconciliation(user);
+  const reconciledMap = new Map();
+  for (const [yrKey, rec] of Object.entries(storedRec.years || {})) {
+    reconciledMap.set(Number(yrKey), rec);
+  }
+
+  // Extract per-year IBKR history (past completed years auto-archived once if not yet saved)
+  if (navDates.length) {
+    const byYearDates = new Map();
+    for (const d of navDates) {
+      const yNum = Number.parseInt(d.slice(0, 4), 10);
+      if (!Number.isInteger(yNum)) continue;
+      if (!byYearDates.has(yNum)) byYearDates.set(yNum, []);
+      byYearDates.get(yNum).push(d);
+    }
+    const yearsAsc = [...byYearDates.keys()].sort((a, b) => a - b);
+    for (const yNum of yearsAsc) {
+      if (yNum >= currentYearNum) continue;
+      const prevYearDates = byYearDates.get(yNum - 1) || [];
+      const curDates = byYearDates.get(yNum) || [];
+      if (!curDates.length) continue;
+      const startV = prevYearDates.length
+        ? navByDate.get(prevYearDates[prevYearDates.length - 1])
+        : navByDate.get(curDates[0]);
+      const endV = navByDate.get(curDates[curDates.length - 1]);
+      let yrDep = 0;
+      for (const [cfDate, cfAmt] of depByDate.entries()) {
+        if (cfDate.startsWith(`${yNum}-`)) yrDep += cfAmt;
+      }
+      const existing = reconciledMap.get(yNum);
+      if (!existing) {
+        const autoPlanDep =
+          Number(goals.depositScheduleByYear?.[String(yNum)]) ||
+          (yrDep > 0 ? Math.round(yrDep) : annualDepositPlanUsd);
+        const autoItem = {
+          year: yNum,
+          startNavUsd: Number((startV || 0).toFixed(2)),
+          endNavUsd: Number((endV || 0).toFixed(2)),
+          plannedDepositUsd: Number(autoPlanDep.toFixed(2)),
+          actualDepositUsd: Number(yrDep.toFixed(2)),
+          expectedReturnPct: Number(goals.expectedAnnualReturnPct ?? 10.0),
+          source: "ibkr_auto",
+          locked: false,
+          note: ""
+        };
+        try {
+          const saved = upsertUserAnnualReconciliation(user, yNum, autoItem);
+          reconciledMap.set(yNum, saved.item);
+        } catch {
+          reconciledMap.set(yNum, normalizeReconciliationEntry(yNum, autoItem));
+        }
+      } else if (!existing.locked && existing.source === "ibkr_auto" && endV > 0) {
+        reconciledMap.set(yNum, {
+          ...existing,
+          startNavUsd: existing.startNavUsd > 0 ? existing.startNavUsd : Number((startV || 0).toFixed(2)),
+          endNavUsd: Number(endV.toFixed(2)),
+          actualDepositUsd: Math.abs(yrDep) > 1 ? Number(yrDep.toFixed(2)) : existing.actualDepositUsd
+        });
+      }
+    }
+  }
+
+  // Live current year YTD reconciliation row (blended with any saved note/override)
+  const curExisting = reconciledMap.get(currentYearNum);
+  const liveCurrentRow = normalizeReconciliationEntry(currentYearNum, {
+    ...(curExisting || {}),
+    year: currentYearNum,
+    startNavUsd: curExisting?.locked ? curExisting.startNavUsd : ytdStartNavUsd,
+    endNavUsd: curExisting?.locked ? curExisting.endNavUsd : navConsUsd,
+    plannedDepositUsd: curExisting?.locked ? curExisting.plannedDepositUsd : annualDepositPlanUsd,
+    actualDepositUsd: curExisting?.locked ? curExisting.actualDepositUsd : ytdDepositsUsd,
+    expectedReturnPct: curExisting?.locked ? curExisting.expectedReturnPct : annualGlide.expectedAnnualReturnPct,
+    plannedNavTargetUsd: curExisting?.locked ? curExisting.plannedNavTargetUsd : annualGlide.thisYearNavTargetUsd,
+    source: curExisting?.locked ? curExisting.source : (hasIbkr ? "ibkr_snapshot" : "manual"),
+    locked: Boolean(curExisting?.locked),
+    note: curExisting?.note || ""
+  });
+  if (liveCurrentRow) reconciledMap.set(currentYearNum, liveCurrentRow);
+
+  const reconciliation = buildAnnualReconciliationSummary(
+    [...reconciledMap.values()].filter(Boolean).map((r) => enrichReconciliationRow(r, currentYearNum))
+  );
+
   let passiveIncome = portfolioRaw?.passiveIncome || null;
   if (!passiveIncome && hasIbkr && analysisAccounts.length > 0) {
     const usdAccounts = analysisAccounts.filter(
@@ -777,7 +1303,7 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
       paceNavTodayUsd: annualGlide.paceNavTodayUsd,
       thisYearNavOnTrack: annualGlide.thisYearNavOnTrack,
       yearElapsedPct: annualGlide.yearElapsedPct,
-      requiredCagrPct: annualGlide.requiredCagrPct,
+      requiredCagrPct: effectiveRequiredCagrPct,
       expectedAnnualReturnPct: annualGlide.expectedAnnualReturnPct,
       glidepathCagrPct: annualGlide.glidepathCagrPct,
       currentSwrPct,
@@ -832,7 +1358,9 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     },
     navSeries,
     holdings: cleanHoldings,
-    passiveIncome
+    passiveIncome,
+    forwardLifecycle,
+    reconciliation
   };
 }
 
@@ -958,6 +1486,45 @@ export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null }
     }
     invalidateWealthCockpitCache(request.user);
     response.json({ ok: true, ...result });
+  });
+
+  app.get("/api/portfolio/reconciliation", (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    const currentYearNum = new Date().getUTCFullYear();
+    const rec = readUserAnnualReconciliation(request.user);
+    const enriched = Object.values(rec.years).map((r) => enrichReconciliationRow(r, currentYearNum));
+    response.json({ ok: true, ...buildAnnualReconciliationSummary(enriched), updatedAt: rec.updatedAt });
+  });
+
+  app.put("/api/portfolio/reconciliation/:year", (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    try {
+      const currentYearNum = new Date().getUTCFullYear();
+      const result = upsertUserAnnualReconciliation(request.user, request.params.year, request.body || {});
+      invalidateWealthCockpitCache(request.user);
+      const enriched = Object.values(result.years).map((r) => enrichReconciliationRow(r, currentYearNum));
+      response.json({
+        ok: true,
+        item: enrichReconciliationRow(result.item, currentYearNum),
+        ...buildAnnualReconciliationSummary(enriched),
+        updatedAt: result.updatedAt
+      });
+    } catch (error) {
+      response.status(400).json({ ok: false, error: "invalid_reconciliation", message: error.message });
+    }
+  });
+
+  app.delete("/api/portfolio/reconciliation/:year", (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    const currentYearNum = new Date().getUTCFullYear();
+    const result = deleteUserAnnualReconciliation(request.user, request.params.year);
+    if (!result.deleted) {
+      response.status(404).json({ ok: false, error: "reconciliation_not_found" });
+      return;
+    }
+    invalidateWealthCockpitCache(request.user);
+    const enriched = Object.values(result.years).map((r) => enrichReconciliationRow(r, currentYearNum));
+    response.json({ ok: true, ...buildAnnualReconciliationSummary(enriched), updatedAt: result.updatedAt });
   });
 
   app.get("/api/user/saved-fire-profile", (request, response) => {

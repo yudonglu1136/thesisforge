@@ -70,6 +70,8 @@ class _InvestmentFireLifecyclePageState
   double _ibkrMarginUsd = 0;
   double _offBrokerDebtUsd = 30_000;
   double _annualSavingsUsd = 60_000;
+  Map<int, double> _depositScheduleByYear = {};
+  int? _depositStopYear;
   double _depositUsd = 10_000;
   bool _syncingToWealth = false;
   bool _loadingIbkr = false;
@@ -227,6 +229,22 @@ class _InvestmentFireLifecyclePageState
           } else if (p['annualSavingsUsd'] is num) {
             _annualSavingsUsd = (p['annualSavingsUsd'] as num).toDouble();
           }
+          final rawSched = asMap(
+            goals['depositScheduleByYear'] ?? p['depositScheduleByYear'],
+          );
+          final parsedSched = <int, double>{};
+          rawSched.forEach((k, v) {
+            final yr = int.tryParse(k);
+            final val = nullableNumber(v);
+            if (yr != null && val != null && val >= 0) {
+              parsedSched[yr] = val;
+            }
+          });
+          _depositScheduleByYear = parsedSched;
+          final rawStop = nullableNumber(
+            goals['depositStopYear'] ?? p['depositStopYear'],
+          );
+          _depositStopYear = rawStop?.round();
           if (goals['annualExpenseUsd'] is num &&
               (goals['annualExpenseUsd'] as num) > 0) {
             _annualSpendUsd = (goals['annualExpenseUsd'] as num)
@@ -357,34 +375,79 @@ class _InvestmentFireLifecyclePageState
   }
 
   ({
-    int yearsToRetire,
+    int currentYear,
+    int totalYears,
+    int activeDepositYears,
+    bool hasCustomSchedule,
+    int? firstStopYear,
+    int firstPhase2Year,
+    int phase2Age,
+    int yearsUntilPhase2,
+    int deleverageStartYear,
+    int shieldBuildStartYear,
+    double totalPlannedDepositsUsd,
+    double projectedRetireNavUsd,
     double requiredCagrPct,
-    double expectedReturnPct,
-    double baseStartNavUsd,
-    bool usingYtdStart,
-    double thisYearNavTargetUsd,
-    double next12mNavTargetUsd,
-  }) _computeAnnualGlidepath() {
-    final yrs = math.max(1, _retireAge.round() - _age.round());
+    String urgency,
+    String reason,
+    List<({
+      int year,
+      int age,
+      double depositUsd,
+      double endNavUsd,
+      double forwardIwPct,
+      String phase,
+    })> rows,
+  }) _computeForwardDepositPlan({
+    Map<int, double>? overrideSchedule,
+    int? overrideStopYear,
+    bool useOverrideStop = false,
+  }) {
+    final curYr = DateTime.now().year;
+    final curAge = _age.round().clamp(18, 85);
+    final yrs = math.max(1, math.min(50, _retireAge.round() - curAge));
     final curr = math.max(0.0, _currentWealthUsd);
-    final dep = math.max(0.0, _annualSavingsUsd);
+    final thisYearDep = math.max(0.0, _annualSavingsUsd);
+    final expR = _expectedReturnPct.clamp(0.0, 50.0) / 100.0;
     final target = math.max(10_000.0, _capitalUsd);
+    final sched = overrideSchedule ?? _depositScheduleByYear;
+    final stopYr = useOverrideStop ? overrideStopYear : _depositStopYear;
+
+    final deposits = <double>[];
+    var hasCustom = stopYr != null && stopYr < curYr + yrs;
+    for (var y = 0; y < yrs; y++) {
+      final calYr = curYr + y;
+      double d;
+      if (y == 0) {
+        d = thisYearDep;
+      } else if (sched.containsKey(calYr)) {
+        d = math.max(0.0, sched[calYr]!);
+      } else if (stopYr != null && calYr >= stopYr) {
+        d = 0.0;
+      } else {
+        d = thisYearDep;
+      }
+      deposits.add(d);
+      if (y > 0 && (d - thisYearDep).abs() > 1.0) hasCustom = true;
+    }
 
     double fvAt(double r) {
-      if (r <= 1e-6) return curr + dep * yrs;
-      final g = math.pow(1 + r, yrs).toDouble();
-      return curr * g + dep * ((g - 1) / r);
+      var w = curr;
+      for (var y = 0; y < yrs; y++) {
+        w = w * (1.0 + r) + deposits[y];
+      }
+      return w;
     }
 
     double reqR = 0.0;
-    if (curr >= target || fvAt(0) >= target) {
+    if (curr >= target || fvAt(0.0) >= target) {
       reqR = 0.0;
-    } else if (fvAt(0.25) <= target) {
-      reqR = 0.25;
+    } else if (fvAt(0.35) <= target) {
+      reqR = 0.35;
     } else {
       var lo = 0.0;
-      var hi = 0.25;
-      for (var i = 0; i < 32; i++) {
+      var hi = 0.35;
+      for (var i = 0; i < 36; i++) {
         final mid = (lo + hi) / 2;
         if (fvAt(mid) >= target) {
           hi = mid;
@@ -394,6 +457,99 @@ class _InvestmentFireLifecyclePageState
       }
       reqR = hi;
     }
+
+    final rows = <({
+      int year,
+      int age,
+      double depositUsd,
+      double endNavUsd,
+      double forwardIwPct,
+      String phase,
+    })>[];
+    var runningNav = curr;
+    int? firstStopYr;
+    int? firstP2Yr;
+    var p2Reason = 'retire_window_8y';
+
+    for (var y = 0; y < yrs; y++) {
+      final calYr = curYr + y;
+      final yrAge = curAge + y;
+      final dep = deposits[y];
+      final nextDep = (y + 1 < yrs) ? deposits[y + 1] : 0.0;
+      final endNav = math.max(0.0, runningNav * (1.0 + expR) + dep);
+      final iwThis = runningNav > 0 ? (dep / runningNav) * 100.0 : (dep > 0 ? 100.0 : 0.0);
+      final fwdIw = endNav > 0 ? (nextDep / endNav) * 100.0 : 0.0;
+      final yrsRemAfter = math.max(0, yrs - (y + 1));
+
+      if (y > 0 && dep <= 0 && firstStopYr == null && thisYearDep > 0) {
+        firstStopYr = calYr;
+      }
+
+      final isP2Next =
+          (y + 1 < yrs && (nextDep <= 0 || fwdIw < 4.0 || yrsRemAfter <= 8)) ||
+          (y == 0 && (iwThis < 4.0 || yrs <= 8));
+      final isTransNext = !isP2Next && fwdIw < 8.0;
+
+      if (isP2Next && firstP2Yr == null) {
+        firstP2Yr = (y == 0 && (iwThis < 4.0 || yrs <= 8)) ? calYr : calYr + 1;
+        if (nextDep <= 0 && y + 1 < yrs) {
+          p2Reason = 'stop_deposit';
+        } else if (fwdIw < 4.0 || (y == 0 && iwThis < 4.0)) {
+          p2Reason = 'iw_below_4';
+        } else {
+          p2Reason = 'retire_window_8y';
+        }
+      }
+
+      rows.add((
+        year: calYr,
+        age: yrAge,
+        depositUsd: dep,
+        endNavUsd: endNav,
+        forwardIwPct: fwdIw,
+        phase: isP2Next ? 'phase2' : (isTransNext ? 'transition' : 'phase1'),
+      ));
+      runningNav = endNav;
+    }
+
+    final effP2 = firstP2Yr ?? (curYr + yrs);
+    final yrsToP2 = math.max(0, effP2 - curYr);
+    final urgency = yrsToP2 <= 1
+        ? 'urgent'
+        : (yrsToP2 <= 3 ? 'prepare' : 'on_track');
+
+    return (
+      currentYear: curYr,
+      totalYears: yrs,
+      activeDepositYears: deposits.where((d) => d > 0).length,
+      hasCustomSchedule: hasCustom,
+      firstStopYear: stopYr ?? firstStopYr,
+      firstPhase2Year: effP2,
+      phase2Age: curAge + (effP2 - curYr),
+      yearsUntilPhase2: yrsToP2,
+      deleverageStartYear: math.max(curYr, effP2 - 2),
+      shieldBuildStartYear: math.max(curYr, effP2 - 1),
+      totalPlannedDepositsUsd: deposits.fold<double>(0.0, (a, b) => a + b),
+      projectedRetireNavUsd: runningNav,
+      requiredCagrPct: reqR * 100.0,
+      urgency: urgency,
+      reason: p2Reason,
+      rows: rows,
+    );
+  }
+
+  ({
+    int yearsToRetire,
+    double requiredCagrPct,
+    double expectedReturnPct,
+    double baseStartNavUsd,
+    bool usingYtdStart,
+    double thisYearNavTargetUsd,
+    double next12mNavTargetUsd,
+  }) _computeAnnualGlidepath() {
+    final fwd = _computeForwardDepositPlan();
+    final curr = math.max(0.0, _currentWealthUsd);
+    final dep = math.max(0.0, _annualSavingsUsd);
 
     final expPct = _expectedReturnPct.clamp(0.0, 50.0);
     final expR = expPct / 100.0;
@@ -411,8 +567,8 @@ class _InvestmentFireLifecyclePageState
       (curr * (1.0 + expR) + dep).roundToDouble(),
     );
     return (
-      yearsToRetire: yrs,
-      requiredCagrPct: reqR * 100.0,
+      yearsToRetire: fwd.totalYears,
+      requiredCagrPct: fwd.requiredCagrPct,
       expectedReturnPct: expPct,
       baseStartNavUsd: baseStart,
       usingYtdStart: useYtd,
@@ -536,6 +692,11 @@ class _InvestmentFireLifecyclePageState
     );
   }
 
+  Map<String, dynamic> _serializedDepositSchedule() => {
+    for (final e in _depositScheduleByYear.entries)
+      e.key.toString(): e.value.round(),
+  };
+
   Map<String, dynamic> _buildPlanSyncMap() {
     final glide = _computeAnnualGlidepath();
     return <String, dynamic>{
@@ -543,6 +704,8 @@ class _InvestmentFireLifecyclePageState
       'retireAge': math.max(_age.round() + 1, _retireAge.round()),
       'currentNavUsd': _currentWealthUsd,
       'annualDepositUsd': _annualSavingsUsd,
+      'depositScheduleByYear': _serializedDepositSchedule(),
+      'depositStopYear': _depositStopYear,
       'annualSpendUsd': _annualSpendUsd,
       'targetCapitalUsd': _capitalUsd,
       'expectedAnnualReturnPct': glide.expectedReturnPct,
@@ -556,12 +719,15 @@ class _InvestmentFireLifecyclePageState
   Future<void> _persistPlanToCloud({bool notifyWealth = true}) async {
     if (!widget.isAuthenticated) return;
     final planMap = _buildPlanSyncMap();
+    final schedJson = _serializedDepositSchedule();
     await Future.wait([
       widget.api.putJson('/api/portfolio/goals', {
         'age': _age.round(),
         'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
         'annualDepositTargetUsd': _annualSavingsUsd,
         'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
+        'depositScheduleByYear': schedJson,
+        'depositStopYear': _depositStopYear,
         'annualExpenseUsd': _annualSpendUsd,
         'targetRetirementNavUsd': _capitalUsd,
         'expectedAnnualReturnPct': _expectedReturnPct,
@@ -585,6 +751,8 @@ class _InvestmentFireLifecyclePageState
         'offBrokerDebtUsd': _offBrokerDebtUsd,
         'debtUsd': _offBrokerDebtUsd + _ibkrMarginUsd,
         'annualSavingsUsd': _annualSavingsUsd,
+        'depositScheduleByYear': schedJson,
+        'depositStopYear': _depositStopYear,
         'depositUsd': _depositUsd,
       }),
     ]);
@@ -1688,6 +1856,8 @@ class _InvestmentFireLifecyclePageState
                         height: 1.38,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    _buildForwardIwEarlyWarningStrip(context, currency, usdcny),
                   ],
                 ),
               ),
@@ -4955,30 +5125,665 @@ class _InvestmentFireLifecyclePageState
     );
   }
 
+  Widget _buildForwardIwEarlyWarningStrip(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny,
+  ) {
+    final fwd = _computeForwardDepositPlan();
+    final col = switch (fwd.urgency) {
+      'urgent' => CinemaColors.coral,
+      'prepare' => CinemaColors.amber,
+      _ => CinemaColors.sky,
+    };
+    final triggerZh = switch (fwd.reason) {
+      'stop_deposit' => '${fwd.firstPhase2Year} 年起计划停投（I/W 归零）',
+      'iw_below_4' => '${fwd.firstPhase2Year} 年预期 I/W 降至 4% 以下',
+      _ => '${fwd.firstPhase2Year} 年（${fwd.phase2Age} 岁）进入距退休 ≤ 8 年保护期',
+    };
+    final triggerEn = switch (fwd.reason) {
+      'stop_deposit' => 'deposits stop in ${fwd.firstPhase2Year} (I/W -> 0%)',
+      'iw_below_4' => 'projected I/W < 4% in ${fwd.firstPhase2Year}',
+      _ => 'within 8 yrs of retirement in ${fwd.firstPhase2Year}',
+    };
+    final msg = switch (fwd.urgency) {
+      'urgent' => context.tr(
+        '提前降杠杆与上盾预警：$triggerZh → 建议今年起停借并压回 1.00x，同步把 CTA（15%–20%）与 TIPS（10%–12.5%）护盾建齐。',
+        'Early Deleverage & Shield Alert ($triggerEn): deleverage to 1.00x now and ramp 15%–20% CTA + 10%–12.5% TIPS.',
+      ),
+      'prepare' => context.tr(
+        '未来 ${fwd.yearsUntilPhase2} 年 I/W 切换窗口：$triggerZh → 建议 ${fwd.deleverageStartYear} 年开始逐步降杠杆，${fwd.shieldBuildStartYear} 年前用剩余入金建齐 CTA/TIPS 护盾。',
+        '${fwd.yearsUntilPhase2}-yr I/W transition ($triggerEn): taper leverage in ${fwd.deleverageStartYear}, build CTA/TIPS by ${fwd.shieldBuildStartYear}.',
+      ),
+      _ => context.tr(
+        '未来 I/W 路径推演：预计 ${fwd.firstPhase2Year} 年（${fwd.phase2Age} 岁）切入 Phase 2，建议 ${fwd.deleverageStartYear} 年起降杠杆、${fwd.shieldBuildStartYear} 年补齐护盾（共投 ${fwd.activeDepositYears}/${fwd.totalYears} 年，累计入金 ${formatCinemaMoney(fwd.totalPlannedDepositsUsd, currency, usdcny: usdcny, compact: true)}）。',
+        'Forward I/W Roadmap: Phase 2 in ${fwd.firstPhase2Year} (Age ${fwd.phase2Age}); taper leverage ${fwd.deleverageStartYear}, build shield ${fwd.shieldBuildStartYear} (${fwd.activeDepositYears}/${fwd.totalYears} active deposit yrs).',
+      ),
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: () => unawaited(_showDepositScheduleDialog(context, currency, usdcny)),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: col.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: col.withValues(alpha: 0.34)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              fwd.urgency == 'urgent'
+                  ? Icons.warning_amber_rounded
+                  : Icons.shield_outlined,
+              size: 15,
+              color: col,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                msg,
+                style: TextStyle(
+                  color: col,
+                  fontSize: 11.0,
+                  fontWeight: FontWeight.w700,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              context.tr('分年规划 →', 'Schedule →'),
+              style: TextStyle(
+                color: col,
+                fontSize: 11.0,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showDepositScheduleDialog(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny,
+  ) async {
+    final curYr = DateTime.now().year;
+    final yrs = math.max(1, math.min(40, _retireAge.round() - _age.round()));
+    var draftSched = Map<int, double>.from(_depositScheduleByYear);
+    int? draftStopYr = _depositStopYear;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final sim = _computeForwardDepositPlan(
+            overrideSchedule: draftSched,
+            overrideStopYear: draftStopYr,
+            useOverrideStop: true,
+          );
+          final urgColor = switch (sim.urgency) {
+            'urgent' => CinemaColors.coral,
+            'prepare' => CinemaColors.amber,
+            _ => CinemaColors.mintGlow,
+          };
+
+          void applyPreset(String preset) {
+            setModalState(() {
+              draftSched = {};
+              draftStopYr = null;
+              if (preset == 'stop3') {
+                draftStopYr = curYr + 3;
+                for (var y = 3; y < yrs; y++) {
+                  draftSched[curYr + y] = 0.0;
+                }
+              } else if (preset == 'stop5') {
+                draftStopYr = curYr + 5;
+                for (var y = 5; y < yrs; y++) {
+                  draftSched[curYr + y] = 0.0;
+                }
+              } else if (preset == 'half3') {
+                for (var y = 3; y < yrs; y++) {
+                  draftSched[curYr + y] = (_annualSavingsUsd * 0.5).roundToDouble();
+                }
+              } else if (preset == 'grow5') {
+                for (var y = 1; y < yrs; y++) {
+                  draftSched[curYr + y] =
+                      (_annualSavingsUsd * math.pow(1.05, y)).roundToDouble();
+                }
+              }
+            });
+          }
+
+          return AlertDialog(
+            backgroundColor: CinemaColors.glassElevated,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: CinemaColors.borderBright),
+            ),
+            titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+            contentPadding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ctx.tr(
+                    '分年入金计划 · 未来 I/W 演进与提前降杠杆/上盾',
+                    'Yearly Deposit Schedule · Forward I/W & Risk-Transfer Roadmap',
+                  ),
+                  style: const TextStyle(
+                    color: CinemaColors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  ctx.tr(
+                    '外面滑块只控制今年（$curYr 年）；在这里可按年自定义金额，或设置几年后停投锁仓（Coast FIRE）。',
+                    'The main slider sets this year ($curYr) only. Customize future years or set a Coast-FIRE stop year below.',
+                  ),
+                  style: const TextStyle(
+                    color: CinemaColors.muted,
+                    fontSize: 11.2,
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 650,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.68,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 1-Click Presets
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final p in [
+                          ('flat', ctx.tr('每年同额（默认）', 'Equal Every Year')),
+                          ('stop3', ctx.tr('只投 3 年后停投', 'Invest 3Y -> Stop')),
+                          ('stop5', ctx.tr('只投 5 年后停投', 'Invest 5Y -> Stop')),
+                          ('half3', ctx.tr('3 年后减半', 'Halve After 3Y')),
+                          ('grow5', ctx.tr('逐年递增 +5%', 'Grow +5%/yr')),
+                        ])
+                          InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => applyPreset(p.$1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: CinemaColors.border),
+                              ),
+                              child: Text(
+                                p.$2,
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Live Early-Warning Summary Card
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: urgColor.withValues(alpha: 0.09),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: urgColor.withValues(alpha: 0.42),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                '${ctx.tr('活跃入金', 'Active')}: ${sim.activeDepositYears}/${sim.totalYears}${ctx.tr('年', 'y')} (${formatCinemaMoney(sim.totalPlannedDepositsUsd, currency, usdcny: usdcny, compact: true)})',
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              Text(
+                                '${ctx.tr('路径所需年化', 'Req CAGR')}: ${sim.requiredCagrPct.toStringAsFixed(1)}%/${ctx.tr('年', 'yr')}',
+                                style: TextStyle(
+                                  color: sim.requiredCagrPct <= _expectedReturnPct
+                                      ? CinemaColors.mintGlow
+                                      : CinemaColors.coral,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              Text(
+                                '${ctx.tr('预计 Phase 2', 'Phase 2')}: ${sim.firstPhase2Year}${ctx.tr('年', '')} (${sim.phase2Age}${ctx.tr('岁', 'y')})',
+                                style: TextStyle(
+                                  color: urgColor,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            ctx.tr(
+                              '提前风控建议：${sim.deleverageStartYear} 年起逐步去杠杆至 1.00x；${sim.shieldBuildStartYear} 年前用高现金流窗口补齐 15%–20% CTA + 10%–12.5% TIPS 护盾（按预期 ${_expectedReturnPct.toStringAsFixed(0)}% 退休预计达 ${formatCinemaMoney(sim.projectedRetireNavUsd, currency, usdcny: usdcny, compact: true)}）。',
+                              'Proactive Risk Advice: begin deleveraging to 1.00x in ${sim.deleverageStartYear}; build 15%–20% CTA + 10%–12.5% TIPS by ${sim.shieldBuildStartYear} (projected retire NAV ${formatCinemaMoney(sim.projectedRetireNavUsd, currency, usdcny: usdcny, compact: true)} at ${_expectedReturnPct.toStringAsFixed(0)}%).',
+                            ),
+                            style: const TextStyle(
+                              color: CinemaColors.muted,
+                              fontSize: 11,
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Scrollable Year-by-Year Schedule Table
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < sim.rows.length; i++)
+                              Builder(
+                                builder: (_) {
+                                  final r = sim.rows[i];
+                                  final isThisYr = i == 0;
+                                  final phCol = switch (r.phase) {
+                                    'phase2' => CinemaColors.coral,
+                                    'transition' => CinemaColors.amber,
+                                    _ => CinemaColors.mintGlow,
+                                  };
+                                  final phTxt = switch (r.phase) {
+                                    'phase2' => ctx.tr('锁 1.0x + 上盾', '1.0x + Shield'),
+                                    'transition' => ctx.tr('降杠杆过渡', 'Taper Lev'),
+                                    _ => ctx.tr('Phase 1 积累', 'Phase 1'),
+                                  };
+                                  return LayoutBuilder(
+                                    builder: (_, rc) {
+                                      final isNarrow = rc.maxWidth < 490;
+                                      final yearWidget = Text(
+                                        '${r.year} (${r.age}${ctx.tr('岁', 'y')})${isThisYr ? ' ★' : ''}',
+                                        style: TextStyle(
+                                          color: isThisYr
+                                              ? CinemaColors.mintGlow
+                                              : CinemaColors.text,
+                                          fontSize: 11.8,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      );
+                                      final depPill = InkWell(
+                                        borderRadius: BorderRadius.circular(7),
+                                        onTap: isThisYr
+                                            ? null
+                                            : () => unawaited(
+                                                _editNumericDialog(
+                                                  title: ctx.tr(
+                                                    '设置 ${r.year} 年计划入金',
+                                                    'Set ${r.year} Planned Deposit',
+                                                  ),
+                                                  currentUsd: r.depositUsd,
+                                                  minUsd: 0,
+                                                  maxUsd: 2_000_000,
+                                                  onApplyUsd: (v) {
+                                                    setModalState(() {
+                                                      draftSched[r.year] = v;
+                                                    });
+                                                  },
+                                                ),
+                                              ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: r.depositUsd <= 0
+                                                ? Colors.white.withValues(alpha: 0.04)
+                                                : CinemaColors.mintGlow.withValues(
+                                                    alpha: isThisYr ? 0.16 : 0.10,
+                                                  ),
+                                            borderRadius: BorderRadius.circular(7),
+                                            border: Border.all(
+                                              color: r.depositUsd <= 0
+                                                  ? CinemaColors.border
+                                                  : CinemaColors.mintGlow.withValues(
+                                                      alpha: 0.35,
+                                                    ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                r.depositUsd <= 0
+                                                    ? ctx.tr('停投 \$0', 'Stop \$0')
+                                                    : formatCinemaMoney(
+                                                        r.depositUsd,
+                                                        currency,
+                                                        usdcny: usdcny,
+                                                        compact: true,
+                                                      ),
+                                                style: TextStyle(
+                                                  color: r.depositUsd <= 0
+                                                      ? CinemaColors.faint
+                                                      : CinemaColors.mintGlow,
+                                                  fontSize: 11.8,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (!isThisYr) ...[
+                                                const SizedBox(width: 3),
+                                                const Icon(
+                                                  Icons.edit_outlined,
+                                                  size: 10.5,
+                                                  color: CinemaColors.muted,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                      final stopBtn = isThisYr
+                                          ? const SizedBox.shrink()
+                                          : InkWell(
+                                              borderRadius: BorderRadius.circular(6),
+                                              onTap: () {
+                                                setModalState(() {
+                                                  draftStopYr = r.year;
+                                                  for (var y = i; y < yrs; y++) {
+                                                    draftSched[curYr + y] = 0.0;
+                                                  }
+                                                });
+                                              },
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 2,
+                                                ),
+                                                child: Text(
+                                                  ctx.tr('此年起停投', 'Stop here'),
+                                                  style: const TextStyle(
+                                                    color: CinemaColors.faint,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                      final navText = Text(
+                                        'NAV ${formatCinemaMoney(r.endNavUsd, currency, usdcny: usdcny, compact: true)}',
+                                        style: const TextStyle(
+                                          color: CinemaColors.muted,
+                                          fontSize: 11,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      );
+                                      final iwText = Text(
+                                        'I/W ${r.forwardIwPct.toStringAsFixed(1)}%',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          color: phCol,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      );
+                                      final phBadge = Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: phCol.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          phTxt,
+                                          style: TextStyle(
+                                            color: phCol,
+                                            fontSize: 9.8,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      );
+
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 7,
+                                          horizontal: 8,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          border: Border(
+                                            bottom: BorderSide(
+                                              color: Colors.white.withValues(alpha: 0.06),
+                                            ),
+                                          ),
+                                        ),
+                                        child: isNarrow
+                                            ? Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      yearWidget,
+                                                      const Spacer(),
+                                                      depPill,
+                                                      if (!isThisYr) ...[
+                                                        const SizedBox(width: 4),
+                                                        stopBtn,
+                                                      ],
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 5),
+                                                  Row(
+                                                    children: [
+                                                      navText,
+                                                      const SizedBox(width: 10),
+                                                      iwText,
+                                                      const Spacer(),
+                                                      phBadge,
+                                                    ],
+                                                  ),
+                                                ],
+                                              )
+                                            : Row(
+                                                children: [
+                                                  SizedBox(
+                                                    width: 96,
+                                                    child: yearWidget,
+                                                  ),
+                                                  depPill,
+                                                  if (!isThisYr) ...[
+                                                    const SizedBox(width: 5),
+                                                    stopBtn,
+                                                  ],
+                                                  const Spacer(),
+                                                  navText,
+                                                  const SizedBox(width: 10),
+                                                  SizedBox(
+                                                    width: 68,
+                                                    child: iwText,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  phBadge,
+                                                ],
+                                              ),
+                                      );
+                                    },
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dCtx).pop(),
+                child: Text(ctx.tr('取消', 'Cancel')),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: CinemaColors.mintGlow,
+                  foregroundColor: const Color(0xFF04120D),
+                ),
+                onPressed: () {
+                  setState(() {
+                    _depositScheduleByYear = draftSched;
+                    _depositStopYear = draftStopYr;
+                  });
+                  _scheduleAutoSyncCloudPlan(delayMs: 120);
+                  Navigator.of(dCtx).pop();
+                },
+                child: Text(
+                  ctx.tr('应用分年计划并同步', 'Apply & Sync Schedule'),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _annualDepositSlider(
     BuildContext context,
     AppCurrency currency,
     double usdcny,
   ) {
+    final fwd = _computeForwardDepositPlan();
+    final schedLabel = fwd.hasCustomSchedule
+        ? (fwd.firstStopYear != null
+              ? context.tr(
+                  '分年规划 · ${fwd.firstStopYear}停投',
+                  'Schedule · Stop ${fwd.firstStopYear}',
+                )
+              : context.tr(
+                  '分年规划 · ${fwd.activeDepositYears}年明细',
+                  'Schedule · ${fwd.activeDepositYears}y Custom',
+                ))
+        : context.tr('分年规划', 'Multi-Year');
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(
-              context.tr('今年 / 每年计划入金', 'Annual Deposit Plan'),
-              style: const TextStyle(
-                color: CinemaColors.muted,
-                fontSize: 12.2,
-                fontWeight: FontWeight.w600,
-              ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  context.tr('今年计划入金', 'This Year Deposit'),
+                  style: const TextStyle(
+                    color: CinemaColors.muted,
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  key: const ValueKey('fire-deposit-schedule-btn'),
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => unawaited(
+                    _showDepositScheduleDialog(context, currency, usdcny),
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: (fwd.hasCustomSchedule
+                              ? CinemaColors.amber
+                              : CinemaColors.sky)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: (fwd.hasCustomSchedule
+                                ? CinemaColors.amber
+                                : CinemaColors.sky)
+                            .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.calendar_month_rounded,
+                          size: 10.5,
+                          color: fwd.hasCustomSchedule
+                              ? CinemaColors.amber
+                              : CinemaColors.sky,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          schedLabel,
+                          style: TextStyle(
+                            color: fwd.hasCustomSchedule
+                                ? CinemaColors.amber
+                                : CinemaColors.sky,
+                            fontSize: 9.8,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
             InkWell(
               borderRadius: BorderRadius.circular(7),
               onTap: () => unawaited(
                 _editNumericDialog(
-                  title: context.tr('输入年度入金计划', 'Enter Annual Deposit Plan'),
+                  title: context.tr('输入今年计划入金', 'Enter This Year Deposit Plan'),
                   currentUsd: _annualSavingsUsd,
                   minUsd: 0,
                   maxUsd: 1_000_000,

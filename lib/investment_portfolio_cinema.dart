@@ -587,6 +587,11 @@ class _InvestmentPortfolioCinemaPageState
               label: context.tr('被动收入', 'Income'),
             ),
             (
+              id: 'reconciliation',
+              icon: Icons.fact_check_outlined,
+              label: context.tr('往期对账', 'Reconcile'),
+            ),
+            (
               id: 'settings',
               icon: Icons.tune_rounded,
               label: context.tr('目标与同步', 'Sync & Plan'),
@@ -693,6 +698,13 @@ class _InvestmentPortfolioCinemaPageState
           )
         else if (_wealthTag == 'income')
           _buildPassiveIncomeSection(context)
+        else if (_wealthTag == 'reconciliation')
+          _buildReconciliationSection(
+            context,
+            currency,
+            usdcny,
+            isDemo: false,
+          )
         else ...[
           _buildAccountHeaderStrip(context, hasIbkr: hasIbkr),
           const SizedBox(height: 12),
@@ -1262,6 +1274,11 @@ class _InvestmentPortfolioCinemaPageState
               icon: Icons.payments_outlined,
               label: context.tr('被动收入', 'Income'),
             ),
+            (
+              id: 'reconciliation',
+              icon: Icons.fact_check_outlined,
+              label: context.tr('往期对账', 'Reconcile'),
+            ),
           ],
           onSelected: (next) => setState(() => _wealthTag = next),
         ),
@@ -1621,6 +1638,13 @@ class _InvestmentPortfolioCinemaPageState
           _buildSnowballAllocationSection(
             context,
             demoHoldings,
+            currency,
+            usdcny,
+            isDemo: true,
+          )
+        else if (_wealthTag == 'reconciliation')
+          _buildReconciliationSection(
+            context,
             currency,
             usdcny,
             isDemo: true,
@@ -2611,6 +2635,72 @@ class _InvestmentPortfolioCinemaPageState
                             height: 1.4,
                           ),
                         ),
+                        ...(() {
+                          final fwd = asMap(_cockpit?['forwardLifecycle']);
+                          final adv = asMap(fwd['advisory']);
+                          if (adv.isEmpty) return const <Widget>[];
+                          final urg = text(adv['urgency'], 'on_track');
+                          final aCol = urg == 'urgent'
+                              ? CinemaColors.coral
+                              : (urg == 'prepare'
+                                    ? CinemaColors.amber
+                                    : CinemaColors.sky);
+                          return <Widget>[
+                            const SizedBox(height: 8),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: widget.onJumpToFireTab,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: aCol.withValues(alpha: 0.09),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: aCol.withValues(alpha: 0.34),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      urg == 'urgent'
+                                          ? Icons.warning_amber_rounded
+                                          : Icons.calendar_month_rounded,
+                                      size: 13.5,
+                                      color: aCol,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        context.tr(
+                                          text(adv['headlineZh']),
+                                          text(adv['headlineEn']),
+                                        ),
+                                        style: TextStyle(
+                                          color: aCol,
+                                          fontSize: 10.8,
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.32,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      context.tr('分年 →', 'Plan →'),
+                                      style: TextStyle(
+                                        color: aCol,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ];
+                        })(),
                       ],
                     ),
                   ),
@@ -3216,7 +3306,801 @@ class _InvestmentPortfolioCinemaPageState
     );
   }
 
-  // ── SUB-TAB 3: NATIVE IBKR FLEX SYNC & DIGEST PREFERENCES ──────────────────
+  // ── SUB-TAB 3: HISTORICAL ANNUAL RECONCILIATION (往期对账) ─────────────────
+
+  List<Map<String, dynamic>> _demoReconciliationRows() {
+    final curYr = DateTime.now().year;
+    return [
+      {
+        'year': curYr,
+        'startNavUsd': 320_000.0,
+        'endNavUsd': 442_000.0,
+        'plannedDepositUsd': 60_000.0,
+        'actualDepositUsd': 52_000.0,
+        'expectedReturnPct': 10.0,
+        'plannedNavTargetUsd': 412_000.0,
+        'navHitPct': 107.3,
+        'navDeltaUsd': 30_000.0,
+        'navHit': true,
+        'depositHitPct': 86.7,
+        'depositDeltaUsd': -8_000.0,
+        'depositHit': false,
+        'netProfitUsd': 70_000.0,
+        'approxReturnPct': 20.2,
+        'endIwPct': 11.8,
+        'source': 'ibkr_snapshot',
+        'locked': false,
+        'isCurrentYear': true,
+        'note': '本年净值提前超额达标，剩余 1 笔年终奖入金待记账',
+      },
+      {
+        'year': curYr - 1,
+        'startNavUsd': 235_000.0,
+        'endNavUsd': 320_000.0,
+        'plannedDepositUsd': 55_000.0,
+        'actualDepositUsd': 58_000.0,
+        'expectedReturnPct': 10.0,
+        'plannedNavTargetUsd': 313_500.0,
+        'navHitPct': 102.1,
+        'navDeltaUsd': 6_500.0,
+        'navHit': true,
+        'depositHitPct': 105.5,
+        'depositDeltaUsd': 3_000.0,
+        'depositHit': true,
+        'netProfitUsd': 27_000.0,
+        'approxReturnPct': 10.2,
+        'endIwPct': 18.1,
+        'source': 'ibkr_auto',
+        'locked': true,
+        'isCurrentYear': false,
+        'note': '年中回撤期坚持定投 QQQ + 补仓 DBMF',
+      },
+      {
+        'year': curYr - 2,
+        'startNavUsd': 168_000.0,
+        'endNavUsd': 235_000.0,
+        'plannedDepositUsd': 50_000.0,
+        'actualDepositUsd': 50_000.0,
+        'expectedReturnPct': 10.0,
+        'plannedNavTargetUsd': 234_800.0,
+        'navHitPct': 100.1,
+        'navDeltaUsd': 200.0,
+        'navHit': true,
+        'depositHitPct': 100.0,
+        'depositDeltaUsd': 0.0,
+        'depositHit': true,
+        'netProfitUsd': 17_000.0,
+        'approxReturnPct': 8.8,
+        'endIwPct': 21.3,
+        'source': 'manual',
+        'locked': true,
+        'isCurrentYear': false,
+        'note': '初始建仓年度，100% 兑现年度入金纪律',
+      },
+    ];
+  }
+
+  Widget _buildReconciliationSection(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny, {
+    required bool isDemo,
+  }) {
+    final recPayload = asMap(_cockpit?['reconciliation']);
+    final rows = isDemo
+        ? _demoReconciliationRows()
+        : asList(recPayload['years']).map(asMap).toList();
+    final sumMap = isDemo ? <String, dynamic>{} : asMap(recPayload['summary']);
+
+    final totalYears = rows.length;
+    final navHitYears = isDemo
+        ? rows.where((r) => r['navHit'] == true).length
+        : number(sumMap['navHitYears']).round();
+    final totalPlanDep = isDemo
+        ? rows.fold<double>(0.0, (s, r) => s + number(r['plannedDepositUsd']))
+        : number(sumMap['totalPlannedDepositUsd']);
+    final totalActDep = isDemo
+        ? rows.fold<double>(0.0, (s, r) => s + number(r['actualDepositUsd']))
+        : number(sumMap['totalActualDepositUsd']);
+    final cumDepPct = totalPlanDep > 0 ? (totalActDep / totalPlanDep * 100.0) : 0.0;
+    final totalProfit = isDemo
+        ? rows.fold<double>(0.0, (s, r) => s + number(r['netProfitUsd']))
+        : number(sumMap['cumulativeNetProfitUsd']);
+
+    final curYearRow = rows.cast<Map<String, dynamic>?>().firstWhere(
+      (r) => r?['isCurrentYear'] == true,
+      orElse: () => null,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Header + 1-Click Archive & Manual Backfill Actions
+        CinemaGlassCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr(
+                          '往期年度对账 · 计划 vs 实盘永久档案',
+                          'Annual Reconciliation · Plan vs Actual Permanent Archive',
+                        ),
+                        style: const TextStyle(
+                          color: CinemaColors.text,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        context.tr(
+                          '自动保存 IBKR 历年年末净值与现金流（不因券商 365 天滚动窗口丢失），支持补录更早年份与年末结账锁定。',
+                          'Auto-archives IBKR annual NAV & cashflows permanently (survives 365-day broker rolling windows). Backfill earlier years or lock year-end snapshots.',
+                        ),
+                        style: const TextStyle(
+                          color: CinemaColors.faint,
+                          fontSize: 11.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!isDemo)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (curYearRow != null)
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: CinemaColors.amber.withValues(alpha: 0.5),
+                              ),
+                              foregroundColor: CinemaColors.amber,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                            ),
+                            onPressed: () => unawaited(
+                              _showEditReconciliationDialog(
+                                context,
+                                currency,
+                                usdcny,
+                                existing: curYearRow,
+                                defaultLock: true,
+                              ),
+                            ),
+                            icon: const Icon(Icons.lock_clock_outlined, size: 15),
+                            label: Text(
+                              context.tr(
+                                '结账归档 ${number(curYearRow['year']).round()} 年',
+                                'Archive ${number(curYearRow['year']).round()}',
+                              ),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        FilledButton.icon(
+                          key: const ValueKey('reconcile-add-year-btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: CinemaColors.mintGlow,
+                            foregroundColor: const Color(0xFF04120D),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                          ),
+                          onPressed: () => unawaited(
+                            _showEditReconciliationDialog(
+                              context,
+                              currency,
+                              usdcny,
+                            ),
+                          ),
+                          icon: const Icon(Icons.add_rounded, size: 16),
+                          label: Text(
+                            context.tr('补录往期年份', 'Add Past Year'),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // 3-KPI Multi-Year Summary Strip
+              LayoutBuilder(
+                builder: (_, kc) {
+                  final cols = kc.maxWidth >= 680 ? 3 : 1;
+                  final kw = (kc.maxWidth - (cols - 1) * 8) / cols;
+                  Widget kpiBox(String label, String val, String sub, Color col) =>
+                      Container(
+                        width: kw,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CinemaColors.surface1,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: CinemaColors.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              label,
+                              style: const TextStyle(
+                                color: CinemaColors.muted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              val,
+                              style: TextStyle(
+                                color: col,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              sub,
+                              style: const TextStyle(
+                                color: CinemaColors.faint,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      kpiBox(
+                        context.tr('已存档年度 · NAV 达标', 'Archived Years · NAV Hit'),
+                        '$navHitYears / $totalYears ${context.tr('年达标', 'Hit')}',
+                        totalYears > 0
+                            ? context.tr(
+                                '历史达成率 ${(navHitYears / totalYears * 100).toStringAsFixed(0)}%',
+                                '${(navHitYears / totalYears * 100).toStringAsFixed(0)}% hit rate',
+                              )
+                            : context.tr('暂无记录', 'No records yet'),
+                        CinemaColors.mintGlow,
+                      ),
+                      kpiBox(
+                        context.tr('累计实际入金 / 计划', 'Cumulative Deposits vs Plan'),
+                        '${_fmtMoney(totalActDep, currency, usdcny)} / ${_fmtMoney(totalPlanDep, currency, usdcny)}',
+                        '${context.tr('入金执行率', 'Deposit pace')} ${cumDepPct.toStringAsFixed(0)}%',
+                        cumDepPct >= 99 ? CinemaColors.sky : CinemaColors.amber,
+                      ),
+                      kpiBox(
+                        context.tr('跨年累计投资净赚', 'Cumulative Market Gain'),
+                        _fmtMoney(totalProfit, currency, usdcny, signed: true),
+                        context.tr(
+                          '已扣除实盘净入金后的真实复利增值',
+                          'Pure market return net of cashflows',
+                        ),
+                        totalProfit >= 0
+                            ? CinemaColors.mintGlow
+                            : CinemaColors.coral,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Year-by-Year Detailed Reconciliation Cards (Newest First)
+        if (rows.isEmpty)
+          CinemaGlassCard(
+            child: Text(
+              context.tr(
+                '暂无往期年度对账记录，点击上方「补录往期年份」即可存入过往净值与入金数据。',
+                'No historical years recorded yet. Click "Add Past Year" above to archive past NAV & deposits.',
+              ),
+              style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
+            ),
+          )
+        else
+          for (final r in rows) ...[
+            Builder(
+              builder: (_) {
+                final yr = number(r['year']).round();
+                final isCur = r['isCurrentYear'] == true;
+                final locked = r['locked'] == true;
+                final src = text(r['source'], 'manual');
+                final startNav = number(r['startNavUsd']);
+                final endNav = number(r['endNavUsd']);
+                final navTarget = number(r['plannedNavTargetUsd']);
+                final navPct = number(r['navHitPct']);
+                final navDelta = number(r['navDeltaUsd']);
+                final navHit = r['navHit'] == true;
+                final planDep = number(r['plannedDepositUsd']);
+                final actDep = number(r['actualDepositUsd']);
+                final depPct = number(r['depositHitPct']);
+                final depHit = r['depositHit'] == true;
+                final profit = number(r['netProfitUsd']);
+                final approxRet = number(r['approxReturnPct']);
+                final expPct = number(r['expectedReturnPct']);
+                final endIw = number(r['endIwPct']);
+                final note = text(r['note']);
+
+                final srcBadge = isCur
+                    ? context.tr('本年实时 YTD', 'Live YTD')
+                    : (locked
+                          ? context.tr('已锁定归档', 'Locked')
+                          : (src.startsWith('ibkr')
+                                ? context.tr('IBKR 自动存档', 'IBKR Archived')
+                                : context.tr('手动存档', 'Manual')));
+
+                return CinemaGlassCard(
+                  padding: const EdgeInsets.all(14),
+                  accentBorder: (navHit
+                          ? CinemaColors.mintGlow
+                          : CinemaColors.amber)
+                      .withValues(alpha: isCur ? 0.42 : 0.22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 5,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '$yr ${context.tr('年度', '')}',
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              _pillTag(
+                                srcBadge,
+                                isCur
+                                    ? CinemaColors.sky
+                                    : (locked
+                                          ? CinemaColors.mintGlow
+                                          : CinemaColors.muted),
+                              ),
+                              _pillTag(
+                                navHit
+                                    ? context.tr(
+                                        'NAV 达标 ${navPct.toStringAsFixed(1)}% ✓',
+                                        'NAV Hit ${navPct.toStringAsFixed(1)}% ✓',
+                                      )
+                                    : context.tr(
+                                        'NAV ${navPct.toStringAsFixed(1)}% (${_fmtMoney(navDelta, currency, usdcny, signed: true)})',
+                                        'NAV ${navPct.toStringAsFixed(1)}%',
+                                      ),
+                                navHit ? CinemaColors.mintGlow : CinemaColors.amber,
+                              ),
+                              _pillTag(
+                                depHit
+                                    ? context.tr(
+                                        '入金 ${depPct.toStringAsFixed(0)}% ✓',
+                                        'Deposit ${depPct.toStringAsFixed(0)}% ✓',
+                                      )
+                                    : context.tr(
+                                        '入金 ${depPct.toStringAsFixed(0)}%',
+                                        'Deposit ${depPct.toStringAsFixed(0)}%',
+                                      ),
+                                depHit ? CinemaColors.sky : CinemaColors.coral,
+                              ),
+                            ],
+                          ),
+                          if (!isDemo)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => unawaited(
+                                _showEditReconciliationDialog(
+                                  context,
+                                  currency,
+                                  usdcny,
+                                  existing: r,
+                                ),
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.05),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: CinemaColors.border),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.edit_outlined,
+                                      size: 12,
+                                      color: CinemaColors.muted,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      context.tr('编辑 / 锁定', 'Edit / Lock'),
+                                      style: const TextStyle(
+                                        color: CinemaColors.muted,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      LayoutBuilder(
+                        builder: (_, mc) {
+                          final cols = mc.maxWidth >= 680 ? 4 : 2;
+                          final mw = (mc.maxWidth - (cols - 1) * 10) / cols;
+                          Widget stat(String k, String v, Color vc) => SizedBox(
+                            width: mw,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  k,
+                                  style: const TextStyle(
+                                    color: CinemaColors.faint,
+                                    fontSize: 10.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  v,
+                                  style: TextStyle(
+                                    color: vc,
+                                    fontSize: 13.2,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                          return Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              stat(
+                                context.tr('年初 → 年末净值', 'Start -> End NAV'),
+                                '${_fmtMoney(startNav, currency, usdcny)} → ${_fmtMoney(endNav, currency, usdcny)}',
+                                CinemaColors.text,
+                              ),
+                              stat(
+                                context.tr(
+                                  '年度达标线（预期 ${expPct.toStringAsFixed(0)}%）',
+                                  'NAV Line (${expPct.toStringAsFixed(0)}% exp)',
+                                ),
+                                _fmtMoney(navTarget, currency, usdcny),
+                                CinemaColors.amber,
+                              ),
+                              stat(
+                                context.tr('实盘入金 / 计划', 'Actual / Plan Deposit'),
+                                '${_fmtMoney(actDep, currency, usdcny)} / ${_fmtMoney(planDep, currency, usdcny)}',
+                                CinemaColors.sky,
+                              ),
+                              stat(
+                                context.tr('当年净赚（年末 I/W ${endIw.toStringAsFixed(1)}%）', 'Net Gain (I/W ${endIw.toStringAsFixed(1)}%)'),
+                                '${_fmtMoney(profit, currency, usdcny, signed: true)} (${approxRet >= 0 ? '+' : ''}${approxRet.toStringAsFixed(1)}%)',
+                                profit >= 0
+                                    ? CinemaColors.mintGlow
+                                    : CinemaColors.coral,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      _goalProgressRow(
+                        context.tr('年度 NAV 达标进度', 'Annual NAV Target Completion'),
+                        navPct,
+                        navHit ? CinemaColors.mintGlow : CinemaColors.amber,
+                      ),
+                      const SizedBox(height: 7),
+                      _goalProgressRow(
+                        context.tr('年度入金纪律完成度', 'Annual Deposit Discipline'),
+                        depPct,
+                        depHit ? CinemaColors.sky : CinemaColors.coral,
+                      ),
+                      if (note.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          '📝 $note',
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 11.2,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
+      ],
+    );
+  }
+
+  Future<void> _showEditReconciliationDialog(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny, {
+    Map<String, dynamic>? existing,
+    bool defaultLock = false,
+  }) async {
+    final mult = currency == AppCurrency.cny ? usdcny : 1.0;
+    final unit = currency == AppCurrency.cny ? '¥' : '\$';
+    final defYear = existing != null
+        ? number(existing['year']).round()
+        : DateTime.now().year - 1;
+    String fmtInit(dynamic v) {
+      final n = nullableNumber(v);
+      return n != null ? (n * mult).toStringAsFixed(0) : '';
+    }
+
+    final yearCtrl = TextEditingController(text: '$defYear');
+    final startCtrl = TextEditingController(text: fmtInit(existing?['startNavUsd']));
+    final endCtrl = TextEditingController(text: fmtInit(existing?['endNavUsd']));
+    final planDepCtrl = TextEditingController(
+      text: fmtInit(existing?['plannedDepositUsd'] ?? _goals['annualDepositTargetUsd']),
+    );
+    final actDepCtrl = TextEditingController(text: fmtInit(existing?['actualDepositUsd']));
+    final expCtrl = TextEditingController(
+      text: (nullableNumber(existing?['expectedReturnPct']) ??
+              nullableNumber(_goals['expectedAnnualReturnPct']) ??
+              10.0)
+          .toStringAsFixed(0),
+    );
+    final noteCtrl = TextEditingController(text: text(existing?['note']));
+    var locked = existing?['locked'] == true || defaultLock;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: CinemaColors.glassElevated,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: CinemaColors.borderBright),
+          ),
+          title: Text(
+            existing != null
+                ? ctx.tr('编辑 / 归档 $defYear 年度对账', 'Edit / Archive $defYear Reconciliation')
+                : ctx.tr('补录往期年度对账数据', 'Backfill Past Annual Record'),
+            style: const TextStyle(
+              color: CinemaColors.text,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _darkInput(
+                          yearCtrl,
+                          ctx.tr('年份 (如 2024)', 'Year (e.g. 2024)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _darkInput(
+                          expCtrl,
+                          ctx.tr('当年预期回报 (%)', 'Expected Return (%)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _darkInput(
+                          startCtrl,
+                          ctx.tr('年初净值 ($unit)', 'Start NAV ($unit)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _darkInput(
+                          endCtrl,
+                          ctx.tr('年末净值 ($unit)', 'End NAV ($unit)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _darkInput(
+                          planDepCtrl,
+                          ctx.tr('计划入金 ($unit)', 'Planned Deposit ($unit)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _darkInput(
+                          actDepCtrl,
+                          ctx.tr('实际入金 ($unit)', 'Actual Deposit ($unit)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    style: const TextStyle(color: CinemaColors.text, fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: CinemaColors.bgDeep,
+                      labelText: ctx.tr('年度复盘备注（选填）', 'Annual Review Note (optional)'),
+                      labelStyle: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      CinemaMiniSwitch(
+                        value: locked,
+                        onChanged: (v) => setModalState(() => locked = v),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          ctx.tr(
+                            '结账锁定此年记录（永久保存，不被 IBKR 滚动账单覆盖）',
+                            'Lock archived record (permanent, never overwritten by broker sync)',
+                          ),
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 11.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (existing != null && existing['isCurrentYear'] != true)
+              TextButton(
+                onPressed: () async {
+                  Navigator.of(dCtx).pop();
+                  try {
+                    await widget.api.deleteJson(
+                      '/api/portfolio/reconciliation/$defYear',
+                    );
+                    await _loadPrivateCockpit(silent: true, forceRefresh: true);
+                  } catch (_) {}
+                },
+                child: Text(
+                  ctx.tr('删除', 'Delete'),
+                  style: const TextStyle(color: CinemaColors.coral),
+                ),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(dCtx).pop(),
+              child: Text(ctx.tr('取消', 'Cancel')),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: CinemaColors.mintGlow,
+                foregroundColor: const Color(0xFF04120D),
+              ),
+              onPressed: () async {
+                final yr = int.tryParse(yearCtrl.text.trim());
+                if (yr == null || yr < 2000 || yr > 2100) return;
+                double toUsd(String raw) {
+                  final v = double.tryParse(raw.replaceAll(RegExp(r'[^0-9.-]'), '')) ?? 0.0;
+                  return currency == AppCurrency.cny ? v / usdcny : v;
+                }
+
+                Navigator.of(dCtx).pop();
+                try {
+                  await widget.api.putJson('/api/portfolio/reconciliation/$yr', {
+                    'startNavUsd': math.max(0.0, toUsd(startCtrl.text)),
+                    'endNavUsd': math.max(0.0, toUsd(endCtrl.text)),
+                    'plannedDepositUsd': math.max(0.0, toUsd(planDepCtrl.text)),
+                    'actualDepositUsd': toUsd(actDepCtrl.text),
+                    'expectedReturnPct': (double.tryParse(
+                              expCtrl.text.trim().replaceAll('%', ''),
+                            ) ??
+                            10.0)
+                        .clamp(0.0, 50.0),
+                    'source': existing != null
+                        ? text(existing['source'], 'manual')
+                        : 'manual',
+                    'locked': locked,
+                    'note': noteCtrl.text.trim(),
+                  });
+                  await _loadPrivateCockpit(silent: true, forceRefresh: true);
+                  if (mounted) {
+                    setState(() {
+                      _syncNotice = context.tr(
+                        '已保存 $yr 年度对账档案 ✓',
+                        'Saved $yr reconciliation record ✓',
+                      );
+                    });
+                  }
+                } catch (_) {}
+              },
+              child: Text(
+                ctx.tr('保存至云端档案', 'Save Archive'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── SUB-TAB 4: NATIVE IBKR FLEX SYNC & DIGEST PREFERENCES ──────────────────
 
   Widget _buildBrokerAndSettingsSection(
     BuildContext context,

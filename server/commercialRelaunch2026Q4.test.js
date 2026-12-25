@@ -585,3 +585,87 @@ test("Weekly digest email template renders personalized Wealth Home, consolidate
   assert.ok(html.includes("Plan D 三大危机支柱"), "must include 3-pillar crisis block");
   assert.ok(!html.includes("NaN") && !html.includes("undefined"), "must never render NaN or undefined");
 });
+
+test("Variable yearly deposit schedule triggers early deleverage/shield warnings and historical reconciliation archives past years", async () => {
+  const {
+    buildWealthCockpitPayload,
+    writeUserWealthGoals,
+    upsertUserAnnualReconciliation,
+    readUserAnnualReconciliation
+  } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-sched-rec-1", email: "schedrec@example.com", name: "Schedule User" };
+  recordPortfolioUser(user);
+
+  // User invests $105k this year (2026) and stops deposits in 2027 (Coast-FIRE cutoff!)
+  writeUserWealthGoals(user, {
+    age: 31,
+    targetRetireAge: 45,
+    annualDepositTargetUsd: 105_000,
+    depositStopYear: 2027,
+    depositScheduleByYear: { "2026": 105_000, "2027": 0, "2028": 0 },
+    targetRetirementNavUsd: 3_585_714,
+    annualExpenseUsd: 107_500,
+    expectedAnnualReturnPct: 10
+  });
+
+  // Manually record 2024 historical reconciliation year
+  upsertUserAnnualReconciliation(user, 2024, {
+    startNavUsd: 210_000,
+    endNavUsd: 315_000,
+    plannedDepositUsd: 80_000,
+    actualDepositUsd: 85_000,
+    expectedReturnPct: 10,
+    locked: true,
+    note: "2024 超额完成入金"
+  });
+
+  const cockpit = await buildWealthCockpitPayload({
+    user,
+    loadPortfolioDashboard: async () => ({
+      connection: { status: "linked" },
+      analysisAccounts: [
+        {
+          accountId: "U_REC",
+          currency: "USD",
+          reportDate: "2026-12-25",
+          reportedNav: 538_000,
+          navHistory: [
+            { date: "2025-01-02", nav: 315_000 },
+            { date: "2025-12-31", nav: 370_322 },
+            { date: "2026-12-25", nav: 538_000 }
+          ],
+          historyEvidence: {
+            cashFlows: [
+              { date: "2025-06-15", amount: 90_000 },
+              { date: "2026-05-10", amount: 140_000 }
+            ]
+          },
+          positions: [
+            { ticker: "QQQ", name: "QQQ", assetCategory: "STK", currency: "USD", quantity: 800, price: 672.5, localValue: 538_000, fxRateToBase: 1 }
+          ]
+        }
+      ]
+    })
+  });
+
+  // 1. Forward lifecycle detects 2027 stop-deposit cliff -> urgent early deleverage & shield warning!
+  assert.equal(cockpit.forwardLifecycle.hasCustomSchedule, true);
+  assert.equal(cockpit.forwardLifecycle.firstStopYear, 2027);
+  assert.equal(cockpit.forwardLifecycle.advisory.urgency, "urgent");
+  assert.ok(cockpit.forwardLifecycle.scheduleRequiredCagrPct > 12.0, "stopping deposits after 1 yr must raise required CAGR");
+  assert.equal(cockpit.completion.requiredCagrPct, cockpit.forwardLifecycle.scheduleRequiredCagrPct);
+  assert.ok(
+    cockpit.shieldSignal.detailZh.includes("CTA") && cockpit.leverageSignal.detailZh.includes("1.00x"),
+    `expected proactive deleverage & shield advice, got lev=${cockpit.leverageSignal.detailZh} shd=${cockpit.shieldSignal.detailZh}`
+  );
+
+  // 2. Reconciliation merges 2024 (manual locked) + 2025 (auto-archived from IBKR!) + 2026 (live YTD)
+  const years = cockpit.reconciliation.years.map((y) => y.year);
+  assert.deepEqual(years, [2026, 2025, 2024]);
+  const stored = readUserAnnualReconciliation(user);
+  assert.ok(stored.years["2025"], "2025 IBKR history must be persisted so future rolling windows never lose it");
+  assert.equal(stored.years["2025"].endNavUsd, 370322);
+  assert.equal(stored.years["2024"].locked, true);
+});
