@@ -2004,134 +2004,205 @@ class _InvestmentSmartMoneyCinemaPageState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Header + Window Selector (1Y / 3Y / 5Y / 10Y)
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Row(
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: CinemaColors.mintGlow,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: CinemaColors.mintGlow.withValues(
+                              alpha: 0.65,
+                            ),
+                            blurRadius: 8,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          '13F 披露模拟净值曲线与风控指标（vs SPY）',
+                          '13F Simulated NAV Curve & Risk Metrics (vs SPY)',
+                        ),
+                        style: TextStyle(
+                          color: CinemaColors.text,
+                          fontSize: compact ? 14 : 15.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(width: 10),
+                      _pillTag(
+                        isProxy
+                            ? context.tr(
+                                'Top-60 公开多头代理口径',
+                                'Top-60 Public-Sleeve Proxy',
+                              )
+                            : context.tr(
+                                '严格全持仓复权口径',
+                                'Strict Full-Book Total Return',
+                              ),
+                        isProxy ? CinemaColors.sky : CinemaColors.mintGlow,
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: CinemaColors.surface2,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: CinemaColors.border),
+                        ),
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: CinemaColors.mintGlow,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: CinemaColors.mintGlow.withValues(
-                                      alpha: 0.65,
-                                    ),
-                                    blurRadius: 8,
+                            for (final k in availableKeys)
+                              InkWell(
+                                key: ValueKey('dossier-bt-win-$k'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(() {
+                                  _dossierBtWindow = k;
+                                  _dossierBtHoverIndex = null;
+                                }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
                                   ),
-                                ],
+                                  decoration: BoxDecoration(
+                                    color: activeKey == k
+                                        ? CinemaColors.mintGlow.withValues(
+                                            alpha: 0.18,
+                                          )
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: activeKey == k
+                                          ? CinemaColors.mintGlow.withValues(
+                                              alpha: 0.55,
+                                            )
+                                          : Colors.transparent,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    k,
+                                    style: TextStyle(
+                                      color: activeKey == k
+                                          ? CinemaColors.mintGlow
+                                          : CinemaColors.muted,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              context.tr(
-                                '13F 披露模拟净值曲线与风控指标（vs SPY）',
-                                '13F Simulated NAV Curve & Risk Metrics (vs SPY)',
-                              ),
-                              style: TextStyle(
-                                color: CinemaColors.text,
-                                fontSize: compact ? 14 : 15.5,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
                           ],
                         ),
-                        _pillTag(
-                          isProxy
-                              ? context.tr(
-                                  'Top-60 公开多头代理口径',
-                                  'Top-60 Public-Sleeve Proxy',
-                                )
-                              : context.tr(
-                                  '严格全持仓复权口径',
-                                  'Strict Full-Book Total Return',
-                                ),
-                          isProxy ? CinemaColors.sky : CinemaColors.mintGlow,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      context.tr(
-                        '区间 $startDate 至 $endDate · 按 SEC 13F 公开披露后首个交易日收盘价调仓（零前视）',
-                        'Window $startDate to $endDate · Rebalanced at first US close after SEC 13F acceptance (zero look-ahead)',
                       ),
-                      style: const TextStyle(
-                        color: CinemaColors.muted,
-                        fontSize: 11.5,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
-                Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: CinemaColors.surface2,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: CinemaColors.border),
+                const SizedBox(height: 5),
+                Text(
+                  context.tr(
+                    '区间 $startDate 至 $endDate · 按 SEC 13F 公开披露后首个交易日收盘价调仓（零前视）',
+                    'Window $startDate to $endDate · Rebalanced at first US close after SEC 13F acceptance (zero look-ahead)',
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (final k in availableKeys)
-                        InkWell(
-                          key: ValueKey('dossier-bt-win-$k'),
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: () => setState(() {
-                            _dossierBtWindow = k;
-                            _dossierBtHoverIndex = null;
-                          }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: activeKey == k
-                                  ? CinemaColors.mintGlow.withValues(alpha: 0.18)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: activeKey == k
-                                    ? CinemaColors.mintGlow.withValues(
-                                        alpha: 0.55,
-                                      )
-                                    : Colors.transparent,
-                              ),
-                            ),
-                            child: Text(
-                              k,
-                              style: TextStyle(
-                                color: activeKey == k
-                                    ? CinemaColors.mintGlow
-                                    : CinemaColors.muted,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                  style: const TextStyle(
+                    color: CinemaColors.muted,
+                    fontSize: 11.5,
                   ),
                 ),
+                if (compact) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _pillTag(
+                        isProxy
+                            ? context.tr(
+                                'Top-60 公开多头代理口径',
+                                'Top-60 Public-Sleeve Proxy',
+                              )
+                            : context.tr(
+                                '严格全持仓复权口径',
+                                'Strict Full-Book Total Return',
+                              ),
+                        isProxy ? CinemaColors.sky : CinemaColors.mintGlow,
+                      ),
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: CinemaColors.surface2,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: CinemaColors.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final k in availableKeys)
+                              InkWell(
+                                key: ValueKey('dossier-bt-win-$k'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(() {
+                                  _dossierBtWindow = k;
+                                  _dossierBtHoverIndex = null;
+                                }),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: activeKey == k
+                                        ? CinemaColors.mintGlow.withValues(
+                                            alpha: 0.18,
+                                          )
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: activeKey == k
+                                          ? CinemaColors.mintGlow.withValues(
+                                              alpha: 0.55,
+                                            )
+                                          : Colors.transparent,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    k,
+                                    style: TextStyle(
+                                      color: activeKey == k
+                                          ? CinemaColors.mintGlow
+                                          : CinemaColors.muted,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 14),
@@ -2157,7 +2228,7 @@ class _InvestmentSmartMoneyCinemaPageState
                     label: context.tr('模拟年化 (CAGR)', 'Simulated CAGR'),
                     value: pctText(cagr, signed: true),
                     subtext:
-                        'SPY ${pctText(benchCagr, signed: true)} · ${context.tr('超额', 'Alpha')} ${pctText(exCagr, signed: true)}',
+                        'SPY ${pctText(benchCagr, signed: true)} · ${pctText(exCagr, signed: true)}',
                     accent: (exCagr ?? 0) >= 0
                         ? CinemaColors.mintGlow
                         : CinemaColors.sky,
