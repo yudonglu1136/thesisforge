@@ -405,23 +405,23 @@ export function mountGeoDiscoverabilityRoutes(app, { getInvestmentService = () =
       const svc = getInvestmentService();
       if (svc?.source) {
         const asOf = new Date().toISOString().slice(0, 10);
-        const insights = institutional13fInsights(svc.source, asOf, {
-          scope: "all",
-          rank: "institutions",
-          limit: 320
-        });
-        const candidates = [
-          ...(Array.isArray(insights?.rows) ? insights.rows : []),
-          ...(Array.isArray(insights?.items) ? insights.items : []),
-          ...(Array.isArray(insights?.topStocks) ? insights.topStocks : [])
+        const queries = [
+          { scope: "all", action: "increased", rank: "institutions", limit: 200 },
+          { scope: "all", action: "reduced", rank: "institutions", limit: 200 },
+          { scope: "active", action: "increased", rank: "amount", limit: 200 }
         ];
-        for (const r of candidates) {
-          const sym = String(r?.ticker || r?.symbol || "")
-            .trim()
-            .toUpperCase()
-            .replace(/[^A-Z0-9.-]/g, "");
-          if (sym && sym.length <= 8) merged.add(sym);
-          if (merged.size >= 310) break;
+        for (const q of queries) {
+          const insights = institutional13fInsights(svc.source, asOf, null, q);
+          const candidates = Array.isArray(insights?.rows) ? insights.rows : [];
+          for (const r of candidates) {
+            const sym = String(r?.ticker || r?.symbol || "")
+              .trim()
+              .toUpperCase()
+              .replace(/[^A-Z0-9.-]/g, "");
+            if (sym && sym.length <= 8) merged.add(sym);
+            if (merged.size >= 340) break;
+          }
+          if (merged.size >= 340) break;
         }
       }
     } catch {}
