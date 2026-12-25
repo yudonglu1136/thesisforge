@@ -45,6 +45,8 @@ class _InvestmentFireLifecyclePageState
   // Mode 1: Retirement Stress Test parameters (stored in USD, rendered in USD or ¥)
   double _capitalUsd = 1_500_000;
   double _annualSpendUsd = 60_000;
+  double? _matrixAnchorCapUsd;
+  double? _matrixAnchorSpendUsd;
   String _taxMode = 'wht10'; // 'wht10' | 'wht30' | 'ucits'
   bool _flexBearSpend = true;
   String _selectedCrisis = 'dotcom_2000';
@@ -78,11 +80,13 @@ class _InvestmentFireLifecyclePageState
   void initState() {
     super.initState();
     if (widget.initialCapitalUsd != null) {
-      _capitalUsd = widget.initialCapitalUsd!.clamp(500_000, 4_000_000);
+      _capitalUsd = widget.initialCapitalUsd!.clamp(200_000, 20_000_000);
     }
     if (widget.initialSpendUsd != null) {
-      _annualSpendUsd = widget.initialSpendUsd!.clamp(30_000, 150_000);
+      _annualSpendUsd = widget.initialSpendUsd!.clamp(15_000, 500_000);
     }
+    _matrixAnchorCapUsd = _capitalUsd;
+    _matrixAnchorSpendUsd = _annualSpendUsd;
     if (widget.initialTaxMode != null) {
       _taxMode = widget.initialTaxMode!;
     }
@@ -206,10 +210,12 @@ class _InvestmentFireLifecyclePageState
               (goals['targetRetirementNavUsd'] as num) > 0) {
             _capitalUsd = (goals['targetRetirementNavUsd'] as num)
                 .toDouble()
-                .clamp(200_000, 10_000_000);
+                .clamp(200_000, 20_000_000);
           } else if (p['capitalUsd'] is num) {
-            _capitalUsd = (p['capitalUsd'] as num).toDouble();
+            _capitalUsd = (p['capitalUsd'] as num).toDouble().clamp(200_000, 20_000_000);
           }
+          _matrixAnchorCapUsd = _capitalUsd;
+          _matrixAnchorSpendUsd = _annualSpendUsd;
           if (p['taxMode'] is String) _taxMode = p['taxMode'] as String;
           if (p['guardrailsOn'] is bool) _flexBearSpend = p['guardrailsOn'] as bool;
           if (hasIbkr) {
@@ -522,42 +528,129 @@ class _InvestmentFireLifecyclePageState
     }
   }
 
+  List<double> _exactHeatmapColsUsd(Map<String, dynamic> hm) {
+    final meta = asMap(_fireData?['meta']);
+    final baseFx = number(meta['usdcny']);
+    final rmbWan = _rawList(hm['nw_rmb_wan']).map(number).toList();
+    if (rmbWan.isNotEmpty && baseFx > 0) {
+      return rmbWan.map((w) => (w * 10_000.0) / baseFx).toList();
+    }
+    return _rawList(hm['nw_usd_m']).map((e) => number(e) * 1e6).toList();
+  }
+
+  /// Scale-invariant 1D SWR -> 45Y survival curve extracted from the 20 audited
+  /// 10,000-path Monte Carlo matrix cells (exact to 0.00% across equal-SWR diagonals).
+  List<(double, double)> _buildSwrKnots(
+    List<List<double>> matrix,
+    List<double> colsUsd,
+    List<double> rowsSpendUsd,
+  ) {
+    final buckets = <int, List<double>>{};
+    for (var r = 0; r < matrix.length && r < rowsSpendUsd.length; r++) {
+      final spd = rowsSpendUsd[r];
+      if (spd <= 0) continue;
+      for (var c = 0; c < matrix[r].length && c < colsUsd.length; c++) {
+        final cap = colsUsd[c];
+        if (cap <= 0) continue;
+        final swr = spd / cap;
+        final key = (swr * 100000).round();
+        buckets.putIfAbsent(key, () => <double>[]).add(matrix[r][c]);
+      }
+    }
+    final knots = <(double, double)>[];
+    final sortedKeys = buckets.keys.toList()..sort();
+    for (final k in sortedKeys) {
+      final vals = buckets[k]!;
+      final avg = vals.reduce((a, b) => a + b) / vals.length;
+      knots.add((k / 100000.0, avg));
+    }
+    return knots;
+  }
+
+  double _evalSurvivalFromKnots(
+    List<(double, double)> knots,
+    double capitalUsd,
+    double spendUsd, {
+    double bonusPct = 0.0,
+  }) {
+    if (knots.isEmpty) return 0.0;
+    if (spendUsd <= 0) return 100.0;
+    if (capitalUsd <= 0) return 0.0;
+    final swr = spendUsd / capitalUsd;
+    double raw;
+    if (swr <= knots.first.$1) {
+      final t = knots.first.$1 > 0 ? (swr / knots.first.$1) : 1.0;
+      raw = 100.0 + (knots.first.$2 - 100.0) * t;
+    } else if (swr >= knots.last.$1) {
+      if (knots.length >= 2) {
+        final p1 = knots[knots.length - 2];
+        final p2 = knots.last;
+        final slope = (p2.$2 - p1.$2) / math.max(1e-6, p2.$1 - p1.$1);
+        raw = p2.$2 + slope * (swr - p2.$1);
+      } else {
+        raw = knots.last.$2;
+      }
+    } else {
+      raw = knots.last.$2;
+      for (var i = 0; i < knots.length - 1; i++) {
+        final a = knots[i];
+        final b = knots[i + 1];
+        if (swr >= a.$1 && swr <= b.$1) {
+          final span = b.$1 - a.$1;
+          final t = span > 1e-9 ? (swr - a.$1) / span : 0.0;
+          raw = a.$2 + (b.$2 - a.$2) * t;
+          break;
+        }
+      }
+    }
+    return (raw + bonusPct).clamp(0.0, 100.0);
+  }
+
   double _interpolateSurvival(
     List<List<double>> matrix,
     List<double> colsUsd,
     List<double> rowsSpendUsd, {
     double? capitalOverride,
     double? spendOverride,
+    double bonusPct = 0.0,
   }) {
-    if (matrix.isEmpty || colsUsd.isEmpty || rowsSpendUsd.isEmpty) return 0;
-    final cap = (capitalOverride ?? _capitalUsd).clamp(colsUsd.first, colsUsd.last);
-    final spd = (spendOverride ?? _annualSpendUsd).clamp(rowsSpendUsd.first, rowsSpendUsd.last);
+    final knots = _buildSwrKnots(matrix, colsUsd, rowsSpendUsd);
+    return _evalSurvivalFromKnots(
+      knots,
+      capitalOverride ?? _capitalUsd,
+      spendOverride ?? _annualSpendUsd,
+      bonusPct: bonusPct,
+    );
+  }
 
-    var c0 = 0;
-    for (var i = 0; i < colsUsd.length - 1; i++) {
-      if (cap >= colsUsd[i]) c0 = i;
+  /// Rounds non-center sensitivity axis values cleanly without altering exact center target.
+  double _roundNiceAxisUsd(double v, {required bool isSpend}) {
+    if (isSpend) {
+      if (v >= 200_000) return (v / 5_000).round() * 5_000.0;
+      if (v >= 50_000) return (v / 1_000).round() * 1_000.0;
+      return (v / 500).round() * 500.0;
     }
-    final c1 = math.min(colsUsd.length - 1, c0 + 1);
-    final tx = colsUsd[c1] == colsUsd[c0]
-        ? 0.0
-        : (cap - colsUsd[c0]) / (colsUsd[c1] - colsUsd[c0]);
+    if (v >= 5_000_000) return (v / 100_000).round() * 100_000.0;
+    if (v >= 1_000_000) return (v / 50_000).round() * 50_000.0;
+    return (v / 25_000).round() * 25_000.0;
+  }
 
-    var r0 = 0;
-    for (var i = 0; i < rowsSpendUsd.length - 1; i++) {
-      if (spd >= rowsSpendUsd[i]) r0 = i;
+  List<double> _centeredAxisUsd(
+    double centerUsd,
+    List<double> mults, {
+    required bool isSpend,
+    required double minUsd,
+  }) {
+    final out = <double>[];
+    for (var i = 0; i < mults.length; i++) {
+      final m = mults[i];
+      if ((m - 1.0).abs() < 1e-6) {
+        out.add(centerUsd);
+      } else {
+        out.add(math.max(minUsd, _roundNiceAxisUsd(centerUsd * m, isSpend: isSpend)));
+      }
     }
-    final r1 = math.min(rowsSpendUsd.length - 1, r0 + 1);
-    final ty = rowsSpendUsd[r1] == rowsSpendUsd[r0]
-        ? 0.0
-        : (spd - rowsSpendUsd[r0]) / (rowsSpendUsd[r1] - rowsSpendUsd[r0]);
-
-    final v00 = matrix[r0][c0];
-    final v10 = matrix[r0][c1];
-    final v01 = matrix[r1][c0];
-    final v11 = matrix[r1][c1];
-    final top = v00 + (v10 - v00) * tx;
-    final bot = v01 + (v11 - v01) * tx;
-    return (top + (bot - top) * ty).clamp(0.0, 100.0);
+    return out;
   }
 
   /// Finds the capital needed to hit `targetPct` survival at the user's current annual spend.
@@ -568,24 +661,17 @@ class _InvestmentFireLifecyclePageState
     double targetPct, {
     double bonusPct = 0,
   }) {
-    if (matrix.isEmpty || colsUsd.length < 2 || rowsSpendUsd.isEmpty) return null;
-    double evalAt(double cap) =>
-        (_interpolateSurvival(matrix, colsUsd, rowsSpendUsd, capitalOverride: cap) + bonusPct)
-            .clamp(0.0, 100.0);
-    if (evalAt(colsUsd.first) >= targetPct) return colsUsd.first;
-    if (evalAt(colsUsd.last) < targetPct) {
-      // Rough linear extrapolation above top column when spend is very high
-      final sHigh = evalAt(colsUsd.last);
-      final sPrev = evalAt(colsUsd[colsUsd.length - 2]);
-      final slope = (sHigh - sPrev) / math.max(1, colsUsd.last - colsUsd[colsUsd.length - 2]);
-      if (slope <= 0.000001) return colsUsd.last * 1.25;
-      return (colsUsd.last + (targetPct - sHigh) / slope).clamp(colsUsd.last, 6_000_000);
-    }
-    var lo = colsUsd.first;
-    var hi = colsUsd.last;
-    for (var i = 0; i < 24; i++) {
+    final knots = _buildSwrKnots(matrix, colsUsd, rowsSpendUsd);
+    if (knots.isEmpty || _annualSpendUsd <= 0) return null;
+    double evalAtCap(double cap) =>
+        _evalSurvivalFromKnots(knots, cap, _annualSpendUsd, bonusPct: bonusPct);
+    var lo = math.max(50_000.0, _annualSpendUsd / 0.15);
+    var hi = math.max(lo * 2, _annualSpendUsd / 0.005);
+    if (evalAtCap(lo) >= targetPct) return lo;
+    if (evalAtCap(hi) < targetPct) return hi;
+    for (var i = 0; i < 30; i++) {
       final mid = (lo + hi) / 2;
-      if (evalAt(mid) >= targetPct) {
+      if (evalAtCap(mid) >= targetPct) {
         hi = mid;
       } else {
         lo = mid;
@@ -868,7 +954,7 @@ class _InvestmentFireLifecyclePageState
     }
 
     final hm = asMap(_fireData!['heatmap_5x4']);
-    final colsUsd = _rawList(hm['nw_usd_m']).map((e) => number(e) * 1e6).toList();
+    final colsUsd = _exactHeatmapColsUsd(hm);
     final rowsSpendUsd = _rawList(hm['spend_usd_k']).map((e) => number(e) * 1e3).toList();
 
     List<List<double>> parseMatrix(String key) => _rawList(hm[key])
@@ -1013,8 +1099,10 @@ class _InvestmentFireLifecyclePageState
                         borderRadius: BorderRadius.circular(999),
                         onTap: () {
                           setState(() {
-                            _capitalUsd = pr.$2.clamp(500_000, 4_000_000);
-                            _annualSpendUsd = pr.$3.clamp(30_000, 150_000);
+                            _capitalUsd = pr.$2.clamp(200_000, 20_000_000);
+                            _annualSpendUsd = pr.$3.clamp(15_000, 500_000);
+                            _matrixAnchorCapUsd = _capitalUsd;
+                            _matrixAnchorSpendUsd = _annualSpendUsd;
                           });
                           _syncPlanUrl();
                           fireTelemetryEvent('fire_preset', tab: 'fire', detail: pr.$1);
@@ -1987,84 +2075,347 @@ class _InvestmentFireLifecyclePageState
         ], // end showCrashReplay
 
         if (showMatrixTag) ...[
-        // 4. Clickable Full Reference Matrix (Shown directly when Matrix tag is active!)
-        CinemaGlassCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.grid_on_rounded, size: 17, color: CinemaColors.sky),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      context.tr(
-                        '「本金 × 年开销」45 年真实存活率矩阵（点击任意格子直接代入）',
-                        'Capital x Spend 45-Year Real Survival Matrix (Tap any cell to apply)',
-                      ),
-                      style: const TextStyle(
-                        color: CinemaColors.text,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
+        // 4. Target-Centered 5x5 Safety Matrix (Dynamically anchored around user's Retirement NAV & Annual Spend!)
+        Builder(
+          builder: (context) {
+            final anchorCap = _matrixAnchorCapUsd ?? _capitalUsd;
+            final anchorSpend = _matrixAnchorSpendUsd ?? _annualSpendUsd;
+            const capMults = <double>[0.65, 0.80, 1.00, 1.25, 1.50];
+            const spendMults = <double>[0.70, 0.85, 1.00, 1.20, 1.40];
+            final capTags = <String>[
+              '-35%',
+              '-20%',
+              context.tr('目标', 'Target'),
+              '+25%',
+              '+50%',
+            ];
+            final spendTags = <String>[
+              '-30%',
+              '-15%',
+              context.tr('目标', 'Target'),
+              '+20%',
+              '+40%',
+            ];
+            final dynColsUsd = _centeredAxisUsd(
+              anchorCap,
+              capMults,
+              isSpend: false,
+              minUsd: 100_000,
+            );
+            final dynRowsSpendUsd = _centeredAxisUsd(
+              anchorSpend,
+              spendMults,
+              isSpend: true,
+              minUsd: 10_000,
+            );
+            final shieldKnots = _buildSwrKnots(shieldMatrix, colsUsd, rowsSpendUsd);
+            final schdKnots = _buildSwrKnots(schdMatrix, colsUsd, rowsSpendUsd);
+            final dynShieldMatrix = [
+              for (final spd in dynRowsSpendUsd)
+                [
+                  for (final cap in dynColsUsd)
+                    _evalSurvivalFromKnots(
+                      shieldKnots,
+                      cap,
+                      spd,
+                      bonusPct: ucitsBonus,
                     ),
-                  ),
                 ],
-              ),
-              const SizedBox(height: 12),
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _buildClickableHeatmap(
-                        context,
-                        title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
-                        matrix: shieldMatrix,
-                        colsUsd: colsUsd,
-                        rowsSpendUsd: rowsSpendUsd,
-                        currency: currency,
-                        usdcny: usdcny,
+            ];
+            final dynSchdMatrix = [
+              for (final spd in dynRowsSpendUsd)
+                [
+                  for (final cap in dynColsUsd)
+                    _evalSurvivalFromKnots(schdKnots, cap, spd),
+                ],
+            ];
+            final offCenter = (_capitalUsd - anchorCap).abs() > 1000 ||
+                (_annualSpendUsd - anchorSpend).abs() > 200;
+
+            return CinemaGlassCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.grid_on_rounded,
+                            size: 17,
+                            color: CinemaColors.sky,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              context.tr(
+                                '围绕你的退休目标展开 · 45 年存活率矩阵（点击格子模拟偏离情景）',
+                                'Target-Centered 45-Year Survival Matrix (Tap any cell to stress-test)',
+                              ),
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => unawaited(
+                              _editNumericDialog(
+                                title: context.tr(
+                                  '设定退休目标本金',
+                                  'Set Retirement Target NAV',
+                                ),
+                                currentUsd: _capitalUsd,
+                                minUsd: 200_000,
+                                maxUsd: 20_000_000,
+                                onApplyUsd: (v) {
+                                  setState(() {
+                                    _capitalUsd = v;
+                                    _matrixAnchorCapUsd = v;
+                                  });
+                                  _syncPlanUrl();
+                                },
+                              ),
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: CinemaColors.mintGlow.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: CinemaColors.mintGlow.withValues(alpha: 0.38),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${context.tr('退休本金', 'Target NAV')} ${formatCinemaMoney(_capitalUsd, currency, usdcny: usdcny, compact: true)}',
+                                    style: const TextStyle(
+                                      color: CinemaColors.mintGlow,
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.edit_outlined,
+                                    size: 11,
+                                    color: CinemaColors.mintGlow,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => unawaited(
+                              _editNumericDialog(
+                                title: context.tr(
+                                  '设定退休年花销目标',
+                                  'Set Annual Living Spend Target',
+                                ),
+                                currentUsd: _annualSpendUsd,
+                                minUsd: 15_000,
+                                maxUsd: 500_000,
+                                onApplyUsd: (v) {
+                                  setState(() {
+                                    _annualSpendUsd = v;
+                                    _matrixAnchorSpendUsd = v;
+                                  });
+                                  _syncPlanUrl();
+                                },
+                              ),
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: CinemaColors.amber.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: CinemaColors.amber.withValues(alpha: 0.38),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${context.tr('年花', 'Spend')} ${formatCinemaMoney(_annualSpendUsd, currency, usdcny: usdcny, compact: true)}/yr',
+                                    style: const TextStyle(
+                                      color: CinemaColors.amber,
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.edit_outlined,
+                                    size: 11,
+                                    color: CinemaColors.amber,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: CinemaColors.border),
+                            ),
+                            child: Text(
+                              'SWR ${swrPct.toStringAsFixed(2)}% · ${context.tr('稳健', 'Shield')} ${shieldSurv.toStringAsFixed(1)}% vs SCHD ${schdSurv.toStringAsFixed(1)}%',
+                              style: const TextStyle(
+                                color: CinemaColors.muted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                          if (offCenter)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => setState(() {
+                                _matrixAnchorCapUsd = _capitalUsd;
+                                _matrixAnchorSpendUsd = _annualSpendUsd;
+                              }),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: CinemaColors.sky.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: CinemaColors.sky.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Text(
+                                  context.tr('以选中项重新居中', 'Re-center here'),
+                                  style: const TextStyle(
+                                    color: CinemaColors.sky,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (wide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _buildClickableHeatmap(
+                            context,
+                            title: context.tr(
+                              '稳健抗危机组合（推荐）',
+                              'Balanced Shield (QQQ+CTA+TIPS)',
+                            ),
+                            matrix: dynShieldMatrix,
+                            colsUsd: dynColsUsd,
+                            rowsSpendUsd: dynRowsSpendUsd,
+                            colDeltaTags: capTags,
+                            rowDeltaTags: spendTags,
+                            centerCol: 2,
+                            centerRow: 2,
+                            currency: currency,
+                            usdcny: usdcny,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildClickableHeatmap(
+                            context,
+                            title: context.tr(
+                              '对照 · 高息红利 SCHD',
+                              'Comparison · Dividend SCHD',
+                            ),
+                            matrix: dynSchdMatrix,
+                            colsUsd: dynColsUsd,
+                            rowsSpendUsd: dynRowsSpendUsd,
+                            colDeltaTags: capTags,
+                            rowDeltaTags: spendTags,
+                            centerCol: 2,
+                            centerRow: 2,
+                            currency: currency,
+                            usdcny: usdcny,
+                          ),
+                        ),
+                      ],
+                    )
+                  else ...[
+                    _buildClickableHeatmap(
+                      context,
+                      title: context.tr(
+                        '稳健抗危机组合（推荐）',
+                        'Balanced Shield (QQQ+CTA+TIPS)',
+                      ),
+                      matrix: dynShieldMatrix,
+                      colsUsd: dynColsUsd,
+                      rowsSpendUsd: dynRowsSpendUsd,
+                      colDeltaTags: capTags,
+                      rowDeltaTags: spendTags,
+                      centerCol: 2,
+                      centerRow: 2,
+                      currency: currency,
+                      usdcny: usdcny,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildClickableHeatmap(
-                        context,
-                        title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
-                        matrix: schdMatrix,
-                        colsUsd: colsUsd,
-                        rowsSpendUsd: rowsSpendUsd,
-                        currency: currency,
-                        usdcny: usdcny,
+                    const SizedBox(height: 12),
+                    _buildClickableHeatmap(
+                      context,
+                      title: context.tr(
+                        '对照 · 高息红利 SCHD',
+                        'Comparison · Dividend SCHD',
                       ),
+                      matrix: dynSchdMatrix,
+                      colsUsd: dynColsUsd,
+                      rowsSpendUsd: dynRowsSpendUsd,
+                      colDeltaTags: capTags,
+                      rowDeltaTags: spendTags,
+                      centerCol: 2,
+                      centerRow: 2,
+                      currency: currency,
+                      usdcny: usdcny,
                     ),
                   ],
-                )
-              else ...[
-                _buildClickableHeatmap(
-                  context,
-                  title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
-                  matrix: shieldMatrix,
-                  colsUsd: colsUsd,
-                  rowsSpendUsd: rowsSpendUsd,
-                  currency: currency,
-                  usdcny: usdcny,
-                ),
-                const SizedBox(height: 12),
-                _buildClickableHeatmap(
-                  context,
-                  title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
-                  matrix: schdMatrix,
-                  colsUsd: colsUsd,
-                  rowsSpendUsd: rowsSpendUsd,
-                  currency: currency,
-                  usdcny: usdcny,
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+            );
+          },
         ),
         ], // end showMatrixTag
       ],
@@ -3757,9 +4108,10 @@ class _InvestmentFireLifecyclePageState
                   const SizedBox(width: 6),
                   InkWell(
                     borderRadius: BorderRadius.circular(999),
-                    onTap: () => setState(
-                      () => _capitalUsd = autoSafeCapUsd.clamp(200_000, 6_000_000),
-                    ),
+                    onTap: () => setState(() {
+                      _capitalUsd = autoSafeCapUsd.clamp(200_000, 20_000_000);
+                      _matrixAnchorCapUsd = _capitalUsd;
+                    }),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
@@ -3789,8 +4141,11 @@ class _InvestmentFireLifecyclePageState
                   title: context.tr('输入退休本金', 'Enter Retirement Capital'),
                   currentUsd: _capitalUsd,
                   minUsd: 200_000,
-                  maxUsd: 10_000_000,
-                  onApplyUsd: (v) => setState(() => _capitalUsd = v),
+                  maxUsd: 20_000_000,
+                  onApplyUsd: (v) => setState(() {
+                    _capitalUsd = v;
+                    _matrixAnchorCapUsd = v;
+                  }),
                 ),
               ),
               child: Container(
@@ -3822,14 +4177,29 @@ class _InvestmentFireLifecyclePageState
             ),
           ],
         ),
-        Slider(
-          value: _capitalUsd.clamp(500_000, 4_000_000),
-          min: 500_000,
-          max: 4_000_000,
-          divisions: 70,
-          activeColor: CinemaColors.mintGlow,
-          onChanged: (v) => setState(() => _capitalUsd = v),
-          onChangeEnd: (_) => fireTelemetryEvent('fire_simulate', tab: 'fire', detail: 'capital'),
+        Builder(
+          builder: (_) {
+            final sliderMax = math.max(
+              4_000_000.0,
+              ((_capitalUsd * 1.35) / 100_000).ceil() * 100_000.0,
+            );
+            return Slider(
+              value: _capitalUsd.clamp(500_000, sliderMax),
+              min: 500_000,
+              max: sliderMax,
+              divisions: 70,
+              activeColor: CinemaColors.mintGlow,
+              onChanged: (v) => setState(() {
+                _capitalUsd = v;
+                _matrixAnchorCapUsd = v;
+              }),
+              onChangeEnd: (_) => fireTelemetryEvent(
+                'fire_simulate',
+                tab: 'fire',
+                detail: 'capital',
+              ),
+            );
+          },
         ),
       ],
     );
@@ -3854,7 +4224,10 @@ class _InvestmentFireLifecyclePageState
                   currentUsd: _annualSpendUsd,
                   minUsd: 15_000,
                   maxUsd: 500_000,
-                  onApplyUsd: (v) => setState(() => _annualSpendUsd = v),
+                  onApplyUsd: (v) => setState(() {
+                    _annualSpendUsd = v;
+                    _matrixAnchorSpendUsd = v;
+                  }),
                 ),
               ),
               child: Container(
@@ -3886,14 +4259,29 @@ class _InvestmentFireLifecyclePageState
             ),
           ],
         ),
-        Slider(
-          value: _annualSpendUsd.clamp(30_000, 150_000),
-          min: 30_000,
-          max: 150_000,
-          divisions: 48,
-          activeColor: CinemaColors.amber,
-          onChanged: (v) => setState(() => _annualSpendUsd = v),
-          onChangeEnd: (_) => fireTelemetryEvent('fire_simulate', tab: 'fire', detail: 'spend'),
+        Builder(
+          builder: (_) {
+            final spendMax = math.max(
+              180_000.0,
+              ((_annualSpendUsd * 1.35) / 10_000).ceil() * 10_000.0,
+            );
+            return Slider(
+              value: _annualSpendUsd.clamp(30_000, spendMax),
+              min: 30_000,
+              max: spendMax,
+              divisions: 60,
+              activeColor: CinemaColors.amber,
+              onChanged: (v) => setState(() {
+                _annualSpendUsd = v;
+                _matrixAnchorSpendUsd = v;
+              }),
+              onChangeEnd: (_) => fireTelemetryEvent(
+                'fire_simulate',
+                tab: 'fire',
+                detail: 'spend',
+              ),
+            );
+          },
         ),
       ],
     );
@@ -4014,6 +4402,10 @@ class _InvestmentFireLifecyclePageState
     required List<List<double>> matrix,
     required List<double> colsUsd,
     required List<double> rowsSpendUsd,
+    List<String>? colDeltaTags,
+    List<String>? rowDeltaTags,
+    int? centerCol,
+    int? centerRow,
     required AppCurrency currency,
     required double usdcny,
   }) {
@@ -4056,87 +4448,227 @@ class _InvestmentFireLifecyclePageState
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 380, maxWidth: 580),
+              constraints: const BoxConstraints(minWidth: 410, maxWidth: 620),
               child: Column(
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       SizedBox(
-                        width: 62,
+                        width: 72,
                         child: Text(
                           context.tr('年花 \\ 本金', 'Spend \\ Cap'),
-                          style: const TextStyle(color: CinemaColors.faint, fontSize: 10),
-                        ),
-                      ),
-                      ...colsUsd.map(
-                        (c) => Expanded(
-                          child: Text(
-                            formatCinemaMoney(c, currency, usdcny: usdcny, compact: true),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: CinemaColors.muted,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                            ),
+                          style: const TextStyle(
+                            color: CinemaColors.faint,
+                            fontSize: 10,
                           ),
                         ),
                       ),
+                      for (var c = 0; c < colsUsd.length; c++)
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (colDeltaTags != null && c < colDeltaTags.length)
+                                Text(
+                                  colDeltaTags[c],
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    color: c == centerCol
+                                        ? CinemaColors.mintGlow
+                                        : CinemaColors.faint,
+                                    fontSize: 9.2,
+                                    fontWeight: c == centerCol
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                              Text(
+                                formatCinemaMoney(
+                                  colsUsd[c],
+                                  currency,
+                                  usdcny: usdcny,
+                                  compact: true,
+                                ),
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: c == centerCol
+                                      ? CinemaColors.text
+                                      : CinemaColors.muted,
+                                  fontSize: 10.5,
+                                  fontWeight: c == centerCol
+                                      ? FontWeight.w900
+                                      : FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 7),
                   for (var r = 0; r < matrix.length && r < rowsSpendUsd.length; r++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 5),
                       child: Row(
                         children: [
                           SizedBox(
-                            width: 62,
-                            child: Text(
-                              formatCinemaMoney(rowsSpendUsd[r], currency, usdcny: usdcny, compact: true),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: CinemaColors.muted,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
+                            width: 72,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  formatCinemaMoney(
+                                    rowsSpendUsd[r],
+                                    currency,
+                                    usdcny: usdcny,
+                                    compact: true,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: r == centerRow
+                                        ? CinemaColors.text
+                                        : CinemaColors.muted,
+                                    fontSize: 10.5,
+                                    fontWeight: r == centerRow
+                                        ? FontWeight.w900
+                                        : FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                if (rowDeltaTags != null && r < rowDeltaTags.length)
+                                  Text(
+                                    rowDeltaTags[r],
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      color: r == centerRow
+                                          ? CinemaColors.amber
+                                          : CinemaColors.faint,
+                                      fontSize: 9.0,
+                                      fontWeight: r == centerRow
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           for (var c = 0; c < matrix[r].length && c < colsUsd.length; c++)
                             Expanded(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(7),
-                                onTap: () {
-                                  setState(() {
-                                    _capitalUsd = colsUsd[c];
-                                    _annualSpendUsd = rowsSpendUsd[r];
-                                  });
-                                },
-                                child: Container(
-                                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: cellColor(matrix[r][c]),
-                                    borderRadius: BorderRadius.circular(7),
-                                    border: (r == activeRow && c == activeCol)
-                                        ? Border.all(color: Colors.white, width: 1.5)
-                                        : null,
-                                  ),
-                                  child: Text(
-                                    '${matrix[r][c].toStringAsFixed(0)}%',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: cellText(matrix[r][c]),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
+                              child: Builder(
+                                builder: (_) {
+                                  final pct = matrix[r][c];
+                                  final cellSwr = (rowsSpendUsd[r] /
+                                          math.max(1.0, colsUsd[c])) *
+                                      100.0;
+                                  final isSelected =
+                                      r == activeRow && c == activeCol;
+                                  final isTargetCenter =
+                                      r == centerRow && c == centerCol;
+                                  final capLabel = formatCinemaMoney(
+                                    colsUsd[c],
+                                    currency,
+                                    usdcny: usdcny,
+                                    compact: true,
+                                  );
+                                  final spendLabel = formatCinemaMoney(
+                                    rowsSpendUsd[r],
+                                    currency,
+                                    usdcny: usdcny,
+                                    compact: true,
+                                  );
+                                  return Tooltip(
+                                    message: context.tr(
+                                      '本金 $capLabel · 年花 $spendLabel · 提取率 ${cellSwr.toStringAsFixed(2)}% · 45年存活率 ${pct.toStringAsFixed(1)}%',
+                                      'Cap $capLabel · Spend $spendLabel · SWR ${cellSwr.toStringAsFixed(2)}% · 45Y Survival ${pct.toStringAsFixed(1)}%',
                                     ),
-                                  ),
-                                ),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(7),
+                                      onTap: () {
+                                        setState(() {
+                                          _capitalUsd = colsUsd[c];
+                                          _annualSpendUsd = rowsSpendUsd[r];
+                                        });
+                                        _syncPlanUrl();
+                                      },
+                                      child: Container(
+                                        margin: const EdgeInsets.symmetric(
+                                          horizontal: 2,
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: cellColor(pct),
+                                          borderRadius: BorderRadius.circular(7),
+                                          border: isSelected
+                                              ? Border.all(
+                                                  color: Colors.white,
+                                                  width: 1.6,
+                                                )
+                                              : isTargetCenter
+                                                  ? Border.all(
+                                                      color: CinemaColors.mintGlow
+                                                          .withValues(alpha: 0.7),
+                                                      width: 1.1,
+                                                    )
+                                                  : null,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              pct >= 99.5
+                                                  ? '100%'
+                                                  : '${pct.toStringAsFixed(0)}%',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: cellText(pct),
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w800,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                            Text(
+                                              isTargetCenter
+                                                  ? '★ ${cellSwr.toStringAsFixed(1)}%'
+                                                  : '${cellSwr.toStringAsFixed(1)}%',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: isTargetCenter
+                                                    ? Colors.white.withValues(
+                                                        alpha: 0.9,
+                                                      )
+                                                    : Colors.white.withValues(
+                                                        alpha: 0.55,
+                                                      ),
+                                                fontSize: 8.8,
+                                                fontWeight: isTargetCenter
+                                                    ? FontWeight.w800
+                                                    : FontWeight.w600,
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                         ],

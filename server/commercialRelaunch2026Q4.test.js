@@ -403,3 +403,36 @@ test("buildWealthCockpitPayload computes live passiveIncome (dividends, options 
   assert.equal(cockpit.passiveIncome.options.amount, 850);
   assert.ok(cockpit.passiveIncome.monthly.length >= 2);
 });
+
+test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targets beyond $2.98M / $90k", async () => {
+  const { buildWealthCockpitPayload, writeUserWealthGoals } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-fire-swr-1", email: "fireswr@example.com", name: "SWR User" };
+  recordPortfolioUser(user);
+
+  // $5M target / $250k spend => 5.0% SWR (~91.4% survival, NOT clamped to $2.98M/$90k = 98.4%!)
+  writeUserWealthGoals(user, {
+    targetRetirementNavUsd: 5_000_000,
+    annualExpenseUsd: 250_000,
+    quickStartInitialNavUsd: 1_000_000
+  });
+  const ckHighSwr = await buildWealthCockpitPayload({ user });
+  assert.ok(
+    ckHighSwr.completion.fireSurvivalAtTargetPct >= 89.5 &&
+      ckHighSwr.completion.fireSurvivalAtTargetPct <= 93.0,
+    `expected ~91.4% survival at 5.0% SWR, got ${ckHighSwr.completion.fireSurvivalAtTargetPct}`
+  );
+
+  // $3.55M target / $103k spend => 2.90% SWR (~98.6% survival)
+  writeUserWealthGoals(user, {
+    targetRetirementNavUsd: 3_550_000,
+    annualExpenseUsd: 103_000
+  });
+  const ckUserTarget = await buildWealthCockpitPayload({ user });
+  assert.ok(
+    ckUserTarget.completion.fireSurvivalAtTargetPct >= 98.0 &&
+      ckUserTarget.completion.fireSurvivalAtTargetPct <= 99.2,
+    `expected ~98.6% survival at 2.90% SWR, got ${ckUserTarget.completion.fireSurvivalAtTargetPct}`
+  );
+});

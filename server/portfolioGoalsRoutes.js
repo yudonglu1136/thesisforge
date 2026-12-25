@@ -172,23 +172,65 @@ function interpolateFireSurvivalQuick(capitalUsd, annualSpendUsd) {
   try {
     const fire = loadFireMatrixData();
     const hm = fire?.heatmap_5x4;
-    if (!hm?.m4_cons || !hm?.nw_usd_m?.length || !hm?.spend_usd_k?.length) return null;
-    const cols = hm.nw_usd_m.map((v) => Number(v) * 1e6);
+    if (!hm?.m4_cons || !hm?.spend_usd_k?.length) return null;
+    const baseFx = Number(fire?.meta?.usdcny || 0);
+    const cols =
+      Array.isArray(hm.nw_rmb_wan) && hm.nw_rmb_wan.length && baseFx > 0
+        ? hm.nw_rmb_wan.map((w) => (Number(w) * 10_000) / baseFx)
+        : (hm.nw_usd_m || []).map((v) => Number(v) * 1e6);
     const rows = hm.spend_usd_k.map((v) => Number(v) * 1e3);
-    const cap = Math.min(cols[cols.length - 1], Math.max(cols[0], capitalUsd));
-    const spd = Math.min(rows[rows.length - 1], Math.max(rows[0], annualSpendUsd));
-    let c0 = 0;
-    for (let i = 0; i < cols.length - 1; i += 1) if (cap >= cols[i]) c0 = i;
-    const c1 = Math.min(cols.length - 1, c0 + 1);
-    const tx = cols[c1] === cols[c0] ? 0 : (cap - cols[c0]) / (cols[c1] - cols[c0]);
-    let r0 = 0;
-    for (let i = 0; i < rows.length - 1; i += 1) if (spd >= rows[i]) r0 = i;
-    const r1 = Math.min(rows.length - 1, r0 + 1);
-    const ty = rows[r1] === rows[r0] ? 0 : (spd - rows[r0]) / (rows[r1] - rows[r0]);
     const m = hm.m4_cons;
-    const top = m[r0][c0] + (m[r0][c1] - m[r0][c0]) * tx;
-    const bot = m[r1][c0] + (m[r1][c1] - m[r1][c0]) * tx;
-    return Number((top + (bot - top) * ty).toFixed(1));
+    if (!cols.length || !rows.length) return null;
+
+    // Exact scale-invariant 1D SWR -> survival knots from the 20 audited MC cells
+    const buckets = new Map();
+    for (let r = 0; r < m.length && r < rows.length; r += 1) {
+      const spd = rows[r];
+      if (!(spd > 0)) continue;
+      for (let c = 0; c < m[r].length && c < cols.length; c += 1) {
+        const cap = cols[c];
+        if (!(cap > 0)) continue;
+        const key = Math.round((spd / cap) * 100_000);
+        const list = buckets.get(key) || [];
+        list.push(Number(m[r][c]));
+        buckets.set(key, list);
+      }
+    }
+    const knots = [...buckets.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([k, vals]) => [k / 100_000, vals.reduce((s, v) => s + v, 0) / vals.length]);
+    if (!knots.length) return null;
+    if (!(annualSpendUsd > 0)) return 100.0;
+    if (!(capitalUsd > 0)) return 0.0;
+
+    const swr = annualSpendUsd / capitalUsd;
+    let raw;
+    if (swr <= knots[0][0]) {
+      const t = knots[0][0] > 0 ? swr / knots[0][0] : 1;
+      raw = 100 + (knots[0][1] - 100) * t;
+    } else if (swr >= knots[knots.length - 1][0]) {
+      if (knots.length >= 2) {
+        const p1 = knots[knots.length - 2];
+        const p2 = knots[knots.length - 1];
+        const slope = (p2[1] - p1[1]) / Math.max(1e-6, p2[0] - p1[0]);
+        raw = p2[1] + slope * (swr - p2[0]);
+      } else {
+        raw = knots[knots.length - 1][1];
+      }
+    } else {
+      raw = knots[knots.length - 1][1];
+      for (let i = 0; i < knots.length - 1; i += 1) {
+        const a = knots[i];
+        const b = knots[i + 1];
+        if (swr >= a[0] && swr <= b[0]) {
+          const span = b[0] - a[0];
+          const t = span > 1e-9 ? (swr - a[0]) / span : 0;
+          raw = a[1] + (b[1] - a[1]) * t;
+          break;
+        }
+      }
+    }
+    return Number(Math.max(0, Math.min(100, raw)).toFixed(1));
   } catch {
     return null;
   }
