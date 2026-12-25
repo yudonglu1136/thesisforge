@@ -360,10 +360,10 @@ export function renderWeeklyDigestHtml({
           <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom:4px;">
             <tr>
               <td style="font-size:12px;color:#cbd5e1;font-weight:600;">
-                ${isEn ? `Annual NAV Target (${expRetTxt} exp.)` : `今年 NAV 达标线（按预期 ${expRetTxt}）`}
+                ${isEn ? `Annual NAV Target (${expRetTxt} PV Glidepath)` : `今年按时退休 NAV 达标线（按预期 ${expRetTxt} 反推）`}
               </td>
-              <td style="text-align:right;font-size:12.5px;font-weight:800;color:#F2BC60;font-variant-numeric:tabular-nums;">
-                ${fmtUsd(navUsd, { compact: true })} / ${fmtUsd(yrTargetUsd, { compact: true })} (${yrPct.toFixed(1)}%)
+              <td style="text-align:right;font-size:12.5px;font-weight:800;color:${yrTargetUsd <= 0 || navUsd >= yrTargetUsd ? "#5CE0B5" : "#F2BC60"};font-variant-numeric:tabular-nums;">
+                ${yrTargetUsd <= 0 ? (isEn ? "Ahead of Schedule ✓" : "已提前达标 ✓") : `${fmtUsd(navUsd, { compact: true })} / ${fmtUsd(yrTargetUsd, { compact: true })} (${yrPct.toFixed(1)}%)`}
               </td>
             </tr>
           </table>

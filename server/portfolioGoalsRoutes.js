@@ -368,11 +368,29 @@ export function computeForwardLifecyclePlan({
     if (y > 0 && Math.abs(d - thisYearDep) > 1) hasCustomSchedule = true;
   }
 
-  // Exact schedule-aware required CAGR from TODAY's live NAV using variable yearly deposits
+  // Exact backward time-weighted present-value glidepath from target retirement NAV:
+  // W_{N-1}^* = T;  W_y^* = (W_{y+1}^* - D_{y+1} * sqrt(1 + r)) / (1 + r)
+  // Using mid-year time-weighted factor sqrt(1 + r) for periodic investing within each year.
+  const twExp = Math.sqrt(1 + expR);
+  const requiredEndNavByRow = new Array(yrs).fill(0);
+  requiredEndNavByRow[yrs - 1] = targetNav;
+  for (let y = yrs - 2; y >= 0; y -= 1) {
+    requiredEndNavByRow[y] = (requiredEndNavByRow[y + 1] - deposits[y + 1] * twExp) / (1 + expR);
+  }
+  const rawThisYearNavTargetUsd = requiredEndNavByRow[0];
+  const thisYearNavTargetUsd = Math.max(0, Math.round(rawThisYearNavTargetUsd));
+  const futureDepositsCoverTarget = rawThisYearNavTargetUsd <= 0;
+  const nextYearNavTargetUsd = yrs >= 2 ? Math.max(0, Math.round(requiredEndNavByRow[1])) : Math.round(targetNav);
+  const futureDepositsTotalUsd = deposits.slice(1).reduce((s, v) => s + v, 0);
+
+  // Exact schedule-aware required CAGR from TODAY's live NAV across remaining future years (1:1 mathematical dual of W_0^*!)
+  // Theorem: curr >= W_0^*(r_exp)  <=>  requiredCagr <= r_exp
   const fvAt = (r) => {
+    const twR = Math.sqrt(1 + r);
     let w = startNav;
-    for (let y = 0; y < yrs; y += 1) {
-      w = w * (1 + r) + deposits[y];
+    if (yrs <= 1) return w * (1 + r) + deposits[0] * twR;
+    for (let y = 1; y < yrs; y += 1) {
+      w = w * (1 + r) + deposits[y] * twR;
     }
     return w;
   };
@@ -406,7 +424,9 @@ export function computeForwardLifecyclePlan({
     const dep = deposits[y];
     const nextDep = y + 1 < yrs ? deposits[y + 1] : 0;
     const yrStartNav = runningNav;
-    const yrEndNav = Math.max(0, yrStartNav * (1 + expR) + dep);
+    // Row 0 represents current year-end snapshot from live NAV; future rows compound with time-weighted deposits
+    const yrEndNav = y === 0 ? startNav : Math.max(0, yrStartNav * (1 + expR) + dep * twExp);
+    const reqEndNav = Math.max(0, Math.round(requiredEndNavByRow[y]));
     const iwThisYrPct = yrStartNav > 0 ? (dep / yrStartNav) * 100 : dep > 0 ? 100 : 0;
     const forwardIwPct = yrEndNav > 0 ? (nextDep / yrEndNav) * 100 : 0;
     const yrsRemainingAfter = Math.max(0, yrs - (y + 1));
@@ -452,6 +472,7 @@ export function computeForwardLifecyclePlan({
       plannedDepositUsd: Number(dep.toFixed(0)),
       projectedStartNavUsd: Number(yrStartNav.toFixed(0)),
       projectedEndNavUsd: Number(yrEndNav.toFixed(0)),
+      requiredEndNavUsd: reqEndNav,
       iwPct: Number(iwThisYrPct.toFixed(1)),
       forwardIwPct: Number(forwardIwPct.toFixed(1)),
       phase,
@@ -526,6 +547,11 @@ export function computeForwardLifecyclePlan({
     activeDepositYears,
     totalDepositYears: yrs,
     totalPlannedDepositsUsd: Number(totalPlannedDepositsUsd.toFixed(0)),
+    futureDepositsTotalUsd: Number(futureDepositsTotalUsd.toFixed(0)),
+    rawThisYearNavTargetUsd: Number(rawThisYearNavTargetUsd.toFixed(0)),
+    thisYearNavTargetUsd,
+    nextYearNavTargetUsd,
+    futureDepositsCoverTarget,
     projectedRetireNavUsd: Number(runningNav.toFixed(0)),
     scheduleRequiredCagrPct: Number((reqR * 100).toFixed(1)),
     firstStopYear,
@@ -643,7 +669,8 @@ function computeAnnualNavGlidepath({
   targetRetirementNavUsd,
   yearsToRetire,
   asOfIso,
-  expectedAnnualReturnPct = 10.0
+  expectedAnnualReturnPct = 10.0,
+  forwardLifecycle = null
 }) {
   const start = Math.max(0, Number(startNavUsd) || 0);
   const curr = Math.max(0, Number(currentNavUsd) || 0);
@@ -657,62 +684,54 @@ function computeAnnualNavGlidepath({
   const dayOfYear = Math.max(1, Math.min(365, Math.floor((refDate - yearStart) / 86400000) + 1));
   const yearElapsedPct = Number(((dayOfYear / 365) * 100).toFixed(1));
 
-  // Required CAGR to hit retirement target from TODAY's live NAV over remaining years (1:1 parity with Retirement Plan tab)
-  const cagrStart = curr > 0 ? curr : start;
-  const fvAt = (r) => {
-    if (r <= 1e-6) return cagrStart + dep * yrs;
-    const g = Math.pow(1 + r, yrs);
-    return cagrStart * g + dep * ((g - 1) / r);
-  };
-
-  let requiredCagr = 0;
-  if (cagrStart >= target || fvAt(0) >= target) {
-    requiredCagr = 0;
-  } else if (fvAt(0.25) <= target) {
-    requiredCagr = 0.25;
-  } else {
-    let lo = 0;
-    let hi = 0.25;
-    for (let i = 0; i < 32; i += 1) {
-      const mid = (lo + hi) / 2;
-      if (fvAt(mid) >= target) hi = mid;
-      else lo = mid;
-    }
-    requiredCagr = hi;
-  }
-
-  // Annual NAV target line strictly uses the user's expected annual return rate (default 10.0%)
   const expectedPct = Number.isFinite(Number(expectedAnnualReturnPct))
     ? Math.max(0, Math.min(50, Number(expectedAnnualReturnPct)))
     : 10.0;
   const expectedR = expectedPct / 100;
-  const thisYearNavTargetUsd = Math.max(
-    Math.round(start + dep),
-    Math.round(start * (1 + expectedR) + dep)
-  );
-  const next12mNavTargetUsd = Math.max(
-    Math.round(curr + dep),
-    Math.round(curr * (1 + expectedR) + dep)
-  );
 
-  const thisYearNavProgressPct =
-    thisYearNavTargetUsd > 0 ? Number(((curr / thisYearNavTargetUsd) * 100).toFixed(1)) : 0;
-  const thisYearNavDeltaUsd = Number((curr - thisYearNavTargetUsd).toFixed(2));
+  const fwd =
+    forwardLifecycle ||
+    computeForwardLifecyclePlan({
+      currentYear: refDate.getUTCFullYear(),
+      age: 36,
+      targetRetireAge: 36 + yrs,
+      currentNavUsd: curr > 0 ? curr : start,
+      annualDepositPlanUsd: dep,
+      expectedAnnualReturnPct: expectedPct,
+      targetRetirementNavUsd: target
+    });
+
+  // Backward present-value retirement glidepath: required year-end NAV so future time-weighted deposits + expected return hit T on time
+  const rawThisYearNavTargetUsd = Number(fwd.rawThisYearNavTargetUsd ?? 0);
+  const thisYearNavTargetUsd = Math.max(0, Math.round(Number(fwd.thisYearNavTargetUsd ?? 0)));
+  const futureDepositsCoverTarget = Boolean(fwd.futureDepositsCoverTarget);
+  const next12mNavTargetUsd = Math.max(0, Math.round(Number(fwd.nextYearNavTargetUsd ?? target)));
+
+  const thisYearNavProgressPct = futureDepositsCoverTarget
+    ? 100.0
+    : thisYearNavTargetUsd > 0
+      ? Number(((curr / thisYearNavTargetUsd) * 100).toFixed(1))
+      : 100.0;
+  const thisYearNavDeltaUsd = Number((curr - rawThisYearNavTargetUsd).toFixed(2));
+  const tw = Math.sqrt(1 + expectedR);
+  const thisYearStartReqUsd = Math.max(0, (rawThisYearNavTargetUsd - dep * tw) / (1 + expectedR));
   const paceNavTodayUsd = Number(
-    (start + (thisYearNavTargetUsd - start) * (yearElapsedPct / 100)).toFixed(2)
+    Math.max(0, thisYearStartReqUsd + (thisYearNavTargetUsd - thisYearStartReqUsd) * (yearElapsedPct / 100)).toFixed(2)
   );
-  const thisYearNavOnTrack = curr >= paceNavTodayUsd * 0.985;
+  const thisYearNavOnTrack = futureDepositsCoverTarget || curr >= paceNavTodayUsd * 0.985;
 
   return {
     ytdStartNavUsd: Number(start.toFixed(2)),
+    rawThisYearNavTargetUsd: Number(rawThisYearNavTargetUsd.toFixed(2)),
     thisYearNavTargetUsd,
+    futureDepositsCoverTarget,
     next12mNavTargetUsd,
     thisYearNavProgressPct,
     thisYearNavDeltaUsd,
     paceNavTodayUsd,
     thisYearNavOnTrack,
     yearElapsedPct,
-    requiredCagrPct: Number((requiredCagr * 100).toFixed(1)),
+    requiredCagrPct: Number(fwd.scheduleRequiredCagrPct ?? 0),
     expectedAnnualReturnPct: Number(expectedPct.toFixed(1)),
     glidepathCagrPct: Number(expectedPct.toFixed(1))
   };
@@ -973,16 +992,6 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     ytdStartNavUsd = inferred > 1000 ? inferred : Math.max(0, Number(goals.quickStartInitialNavUsd || navConsUsd));
   }
 
-  const annualGlide = computeAnnualNavGlidepath({
-    startNavUsd: ytdStartNavUsd,
-    currentNavUsd: navConsUsd,
-    annualDepositUsd: annualDepositPlanUsd,
-    targetRetirementNavUsd,
-    yearsToRetire: v5.profile.yearsToRetire,
-    asOfIso: asOf,
-    expectedAnnualReturnPct: goals.expectedAnnualReturnPct
-  });
-
   const currentYearNum = Number.parseInt(currentYear, 10) || new Date().getUTCFullYear();
   const forwardLifecycle = computeForwardLifecyclePlan({
     currentYear: currentYearNum,
@@ -998,10 +1007,17 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     ctaWeightPct: v5.balanceSheet.ctaWeightPct,
     tipsWeightPct: v5.balanceSheet.tipsWeightPct
   });
-  // Use schedule-aware required CAGR when user has customized future yearly deposits / cutoff
-  const effectiveRequiredCagrPct = forwardLifecycle.hasCustomSchedule
-    ? forwardLifecycle.scheduleRequiredCagrPct
-    : annualGlide.requiredCagrPct;
+  const annualGlide = computeAnnualNavGlidepath({
+    startNavUsd: ytdStartNavUsd,
+    currentNavUsd: navConsUsd,
+    annualDepositUsd: annualDepositPlanUsd,
+    targetRetirementNavUsd,
+    yearsToRetire: v5.profile.yearsToRetire,
+    asOfIso: asOf,
+    expectedAnnualReturnPct: goals.expectedAnnualReturnPct,
+    forwardLifecycle
+  });
+  const effectiveRequiredCagrPct = annualGlide.requiredCagrPct;
 
   const retirementProgressPct = targetRetirementNavUsd > 0 ? Number(((navConsUsd / targetRetirementNavUsd) * 100).toFixed(1)) : 0;
   const annualDepositProgressPct = annualDepositPlanUsd > 0 ? Number(((ytdDepositsUsd / annualDepositPlanUsd) * 100).toFixed(1)) : 0;
@@ -1296,7 +1312,9 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
       annualDepositDeltaUsd,
       annualDepositOnTrack,
       ytdStartNavUsd: annualGlide.ytdStartNavUsd,
+      rawThisYearNavTargetUsd: annualGlide.rawThisYearNavTargetUsd,
       thisYearNavTargetUsd: annualGlide.thisYearNavTargetUsd,
+      futureDepositsCoverTarget: annualGlide.futureDepositsCoverTarget,
       next12mNavTargetUsd: annualGlide.next12mNavTargetUsd,
       thisYearNavProgressPct: annualGlide.thisYearNavProgressPct,
       thisYearNavDeltaUsd: annualGlide.thisYearNavDeltaUsd,

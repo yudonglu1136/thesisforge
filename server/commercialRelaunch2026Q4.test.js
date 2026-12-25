@@ -483,34 +483,43 @@ test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targe
     `expected ~98.6% survival at 2.90% SWR, got ${ckUserTarget.completion.fireSurvivalAtTargetPct}`
   );
 
-  // Default expectedAnnualReturnPct is 10.0%, driving thisYearNavTargetUsd = start * 1.10 + dep
+  // Backward present-value retirement glidepath:
+  // Target $3,585,714 in 14 yrs (M=13 future yrs) with $105k/yr time-weighted at 10% -> ~$256k required by year-end;
+  // stopping deposits after 5 yrs (2026..2030, $0 from 2031) raises required year-end NAV immediately to ~$689k!
   writeUserWealthGoals(user, {
-    quickStartInitialNavUsd: 400_000,
-    annualDepositTargetUsd: 100_000,
-    targetRetirementNavUsd: 2_650_000,
+    quickStartInitialNavUsd: 538_000,
+    annualDepositTargetUsd: 105_000,
+    depositScheduleByYear: {},
+    depositStopYear: null,
+    targetRetirementNavUsd: 3_585_714,
+    annualExpenseUsd: 107_500,
     age: 31,
-    targetRetireAge: 45
+    targetRetireAge: 45,
+    expectedAnnualReturnPct: 10
   });
   const ckDef = await buildWealthCockpitPayload({ user });
   assert.equal(ckDef.completion.expectedAnnualReturnPct, 10);
-  assert.equal(ckDef.completion.thisYearNavTargetUsd, 540_000);
+  // Exact backward PV formula check: (T - sum_{k=1..13} 105k * sqrt(1.1) * 1.1^(13-k)) / 1.1^13
+  const tw10 = Math.sqrt(1.1);
+  let req10 = 3_585_714;
+  for (let i = 0; i < 13; i += 1) req10 = (req10 - 105_000 * tw10) / 1.1;
+  assert.equal(ckDef.completion.thisYearNavTargetUsd, Math.round(req10));
+  assert.ok(ckDef.completion.thisYearNavTargetUsd >= 250_000 && ckDef.completion.thisYearNavTargetUsd <= 265_000);
+  // Since current NAV ($538k) > required ($256k), requiredCagr must be strictly < expectedReturn (10%)!
+  assert.ok(ckDef.completion.requiredCagrPct < 10.0);
 
-  // Custom expectedAnnualReturnPct = 15.0% immediately updates thisYearNavTargetUsd = start * 1.15 + dep
-  writeUserWealthGoals(user, { expectedAnnualReturnPct: 15 });
-  const ck15 = await buildWealthCockpitPayload({ user });
-  assert.equal(ck15.completion.expectedAnnualReturnPct, 15);
-  assert.equal(ck15.completion.thisYearNavTargetUsd, 560_000);
+  // Lower expected return (8%) raises required year-end NAV immediately (same retirement target needs more principal today)
+  writeUserWealthGoals(user, { expectedAnnualReturnPct: 8 });
+  const ck8 = await buildWealthCockpitPayload({ user });
+  assert.equal(ck8.completion.expectedAnnualReturnPct, 8);
+  assert.ok(ck8.completion.thisYearNavTargetUsd > ckDef.completion.thisYearNavTargetUsd + 150_000);
 
-  // Verify requiredCagrPct uses live current NAV ($538k), matching Retirement Plan tab 1:1 (~6.5% for $3.59M in 14y with $105k/yr)
+  // Stopping deposits after 5 yrs (2031 stop) at 10% raises required year-end NAV sharply (~$689k > $538k), and requiredCagr > 10%!
   writeUserWealthGoals(user, {
-    age: 31,
-    targetRetireAge: 45,
-    annualDepositTargetUsd: 105_000,
-    targetRetirementNavUsd: 3_585_714,
-    annualExpenseUsd: 107_500,
-    expectedAnnualReturnPct: 10
+    expectedAnnualReturnPct: 10,
+    depositStopYear: new Date().getUTCFullYear() + 5
   });
-  const ckParity = await buildWealthCockpitPayload({
+  const ckStop5 = await buildWealthCockpitPayload({
     user,
     loadPortfolioDashboard: async () => ({
       connection: { status: "linked" },
@@ -531,10 +540,13 @@ test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targe
       ]
     })
   });
-  assert.equal(ckParity.completion.thisYearNavTargetUsd, Math.round(370_322 * 1.1 + 105_000));
   assert.ok(
-    ckParity.completion.requiredCagrPct >= 6.3 && ckParity.completion.requiredCagrPct <= 6.7,
-    `requiredCagrPct should be ~6.5% from live NAV $538k, got ${ckParity.completion.requiredCagrPct}`
+    ckStop5.completion.thisYearNavTargetUsd >= 680_000 && ckStop5.completion.thisYearNavTargetUsd <= 700_000,
+    `expected ~$689k required year-end NAV for 5y Coast-FIRE, got ${ckStop5.completion.thisYearNavTargetUsd}`
+  );
+  assert.ok(
+    ckStop5.completion.requiredCagrPct > 10.0,
+    `when NAV ($538k) < required ($689k), requiredCagr must exceed 10%, got ${ckStop5.completion.requiredCagrPct}`
   );
 });
 

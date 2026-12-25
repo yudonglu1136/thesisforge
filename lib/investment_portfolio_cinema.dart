@@ -204,6 +204,8 @@ class _InvestmentPortfolioCinemaPageState
     final annualSpend = nullableNumber(plan['annualSpendUsd']);
     final expRet = nullableNumber(plan['expectedAnnualReturnPct']);
     final thisYearTarget = nullableNumber(plan['thisYearNavTargetUsd']);
+    final futureDepCover = plan['futureDepositsCoverTarget'] == true;
+    final rawThisYearTarget = nullableNumber(plan['rawThisYearNavTargetUsd']);
     final reqCagr = nullableNumber(plan['requiredCagrPct']);
     final ageVal = nullableNumber(plan['age'])?.round();
     final retireAgeVal = nullableNumber(plan['retireAge'])?.round();
@@ -233,13 +235,18 @@ class _InvestmentPortfolioCinemaPageState
       nextComp['expectedAnnualReturnPct'] = expRet;
       nextComp['glidepathCagrPct'] = expRet;
     }
-    if (thisYearTarget != null && thisYearTarget > 0) {
+    if (thisYearTarget != null && thisYearTarget >= 0) {
       nextComp['thisYearNavTargetUsd'] = thisYearTarget;
-      nextComp['thisYearNavProgressPct'] = double.parse(
-        (navCons / thisYearTarget * 100).toStringAsFixed(1),
+      nextComp['futureDepositsCoverTarget'] = futureDepCover || thisYearTarget <= 0;
+      if (rawThisYearTarget != null) {
+        nextComp['rawThisYearNavTargetUsd'] = rawThisYearTarget;
+      }
+      nextComp['thisYearNavProgressPct'] = (futureDepCover || thisYearTarget <= 0)
+          ? 100.0
+          : double.parse((navCons / thisYearTarget * 100).toStringAsFixed(1));
+      nextComp['thisYearNavDeltaUsd'] = double.parse(
+        (navCons - (rawThisYearTarget ?? thisYearTarget)).toStringAsFixed(2),
       );
-      nextComp['thisYearNavDeltaUsd'] =
-          double.parse((navCons - thisYearTarget).toStringAsFixed(2));
     }
     if (reqCagr != null) {
       nextComp['requiredCagrPct'] = double.parse(reqCagr.toStringAsFixed(1));
@@ -753,10 +760,12 @@ class _InvestmentPortfolioCinemaPageState
     final expRetLabel = expRetPct == expRetPct.roundToDouble()
         ? '${expRetPct.toStringAsFixed(0)}%'
         : '${expRetPct.toStringAsFixed(1)}%';
-    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
-        (navCons * (1.0 + expRetPct / 100.0) + planDep);
-    final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
-        (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
+    final futureDepCover = comp['futureDepositsCoverTarget'] == true;
+    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ?? 0.0;
+    final thisYearNavPct = futureDepCover || thisYearTargetUsd <= 0
+        ? 100.0
+        : (nullableNumber(comp['thisYearNavProgressPct']) ??
+            (navCons / thisYearTargetUsd * 100));
     final depPct = number(comp['annualDepositProgressPct']);
     final iwPct = nullableNumber(iw['iwConsPct']) ??
         (planDep > 0 && navCons > 0 ? (planDep / navCons * 100.0) : 0.0);
@@ -919,13 +928,23 @@ class _InvestmentPortfolioCinemaPageState
           ),
         CinemaFlatMetricRow(
           label: context.tr(
-            '今年 NAV 达标线（预期 $expRetLabel）',
-            'Annual NAV Target ($expRetLabel exp.)',
+            '今年按时退休达标线（预期 $expRetLabel 反推）',
+            'On-Track Year-End NAV ($expRetLabel PV)',
           ),
-          value: _fmtMoney(thisYearTargetUsd, currency, usdcny),
-          valueColor: CinemaColors.amber,
-          badge: '${thisYearNavPct.toStringAsFixed(1)}%',
-          badgeColor: thisYearNavPct >= 100
+          value: futureDepCover || thisYearTargetUsd <= 0
+              ? context.tr('已提前达标', 'Ahead (\$0)')
+              : _fmtMoney(thisYearTargetUsd, currency, usdcny),
+          valueColor: futureDepCover ||
+                  thisYearTargetUsd <= 0 ||
+                  navCons >= thisYearTargetUsd
+              ? CinemaColors.mintGlow
+              : CinemaColors.amber,
+          badge: futureDepCover || thisYearTargetUsd <= 0
+              ? context.tr('提前锁定 ✓', 'Ahead ✓')
+              : '${thisYearNavPct.toStringAsFixed(1)}%',
+          badgeColor: futureDepCover ||
+                  thisYearTargetUsd <= 0 ||
+                  thisYearNavPct >= 100
               ? CinemaColors.mintGlow
               : CinemaColors.amber,
           onTap: widget.onJumpToFireTab,
@@ -1205,15 +1224,28 @@ class _InvestmentPortfolioCinemaPageState
     final targetRetireUsd = _demoRetireTargetOverrideUsd ??
         nullableNumber(sp?['targetCapitalUsd']) ??
         widget.prefillTargetNavUsd ??
-        1_500_000.0;
+        2_500_000.0;
     final annualDepPlanUsd = _demoAnnualDepOverrideUsd ??
         nullableNumber(sp?['annualDepositUsd']) ??
         60_000.0;
     final demoExpRetPct =
         nullableNumber(sp?['expectedAnnualReturnPct']) ?? 10.0;
-    final computedYearTargetUsd =
-        (demoNavUsd * (1.0 + demoExpRetPct / 100.0) + annualDepPlanUsd)
-            .roundToDouble();
+    final demoRetireYrs = (() {
+      final a = nullableNumber(sp?['age'])?.round();
+      final ra = nullableNumber(sp?['retireAge'])?.round();
+      if (a != null && ra != null && ra > a) return (ra - a).clamp(1, 50);
+      return 12;
+    })();
+    // Backward time-weighted present-value glidepath from Target Retirement NAV
+    final computedYearTargetUsd = (() {
+      final r = demoExpRetPct.clamp(0.0, 50.0) / 100.0;
+      final tw = math.sqrt(1.0 + r);
+      var req = targetRetireUsd;
+      for (var i = 0; i < demoRetireYrs - 1; i++) {
+        req = (req - annualDepPlanUsd * tw) / (1.0 + r);
+      }
+      return math.max(0.0, req.roundToDouble());
+    })();
     final thisYearTargetUsd = (_demoNavOverrideUsd == null &&
             _demoAnnualDepOverrideUsd == null &&
             _demoRetireTargetOverrideUsd == null)
@@ -1605,7 +1637,8 @@ class _InvestmentPortfolioCinemaPageState
           // 3. BREATHING EDGE-TO-EDGE INTERACTIVE NAV CURVE (Tight Y-axis + Full Hover Scrubber!)
           _InteractiveWealthLedgerChart(
             points: pts,
-            targetNavUsd: thisYearTargetUsd <= latest.nav * 1.28
+            targetNavUsd: (thisYearTargetUsd > 0 &&
+                    thisYearTargetUsd <= latest.nav * 2.2)
                 ? thisYearTargetUsd
                 : null,
             targetLabelZh: '今年达标线',
@@ -2349,14 +2382,16 @@ class _InvestmentPortfolioCinemaPageState
     final annualExp = number(sum['annualExpenseUsd']);
     final retPct = number(comp['retirementProgressPct']);
     final depPct = number(comp['annualDepositProgressPct']);
-    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
-        (navCons * 1.10 + planDep);
-    final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
-        (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
+    final futureDepCover = comp['futureDepositsCoverTarget'] == true;
+    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ?? 0.0;
+    final thisYearNavPct = futureDepCover || thisYearTargetUsd <= 0
+        ? 100.0
+        : (nullableNumber(comp['thisYearNavProgressPct']) ??
+            (navCons / thisYearTargetUsd * 100));
     final thisYearNavDelta = nullableNumber(comp['thisYearNavDeltaUsd']) ??
         (navCons - thisYearTargetUsd);
-    final thisYearNavOnTrack = comp['thisYearNavOnTrack'] == true || thisYearNavDelta >= 0;
-    final ytdStartNav = nullableNumber(comp['ytdStartNavUsd']) ?? navCons;
+    final thisYearNavOnTrack =
+        futureDepCover || comp['thisYearNavOnTrack'] == true || thisYearNavDelta >= 0;
     final yearElapsedPct = nullableNumber(comp['yearElapsedPct']) ?? 50.0;
     final reqCagrPct = nullableNumber(comp['requiredCagrPct']) ?? 7.0;
     final expRetPct = nullableNumber(
@@ -2523,9 +2558,11 @@ class _InvestmentPortfolioCinemaPageState
                         ),
                         const SizedBox(height: 10),
                         _goalProgressRow(
-                          '${context.tr('今年 NAV 达标线', 'Annual NAV Line')} (${_fmtMoney(navCons, currency, usdcny)} / ${_fmtMoney(thisYearTargetUsd, currency, usdcny)})',
+                          futureDepCover || thisYearTargetUsd <= 0
+                              ? '${context.tr('今年按时退休达标线', 'Annual PV Line')} (${context.tr('已提前锁定 · 未来入金即够', 'Ahead · Future deposits suffice')})'
+                              : '${context.tr('今年按时退休达标线', 'Annual PV Line')} (${_fmtMoney(navCons, currency, usdcny)} / ${_fmtMoney(thisYearTargetUsd, currency, usdcny)})',
                           thisYearNavPct,
-                          thisYearNavDelta >= 0
+                          thisYearNavDelta >= 0 || futureDepCover
                               ? CinemaColors.mintGlow
                               : CinemaColors.amber,
                         ),
@@ -2544,8 +2581,8 @@ class _InvestmentPortfolioCinemaPageState
                         const SizedBox(height: 8),
                         Text(
                           context.tr(
-                            '今年达标线 = 年初 ${_fmtMoney(ytdStartNav, currency, usdcny)} × (1 + 预期 $expRetLabel) + 年入金 ${_fmtMoney(planDep, currency, usdcny)}；距退休目标需年化 ${reqCagrPct.toStringAsFixed(1)}%/年，当前提取率 ${curSwr.toStringAsFixed(2)}%。',
-                            'Year Line = Start ${_fmtMoney(ytdStartNav, currency, usdcny)} × (1 + $expRetLabel exp.) + ${_fmtMoney(planDep, currency, usdcny)} dep; needs ${reqCagrPct.toStringAsFixed(1)}%/yr to retire, current SWR ${curSwr.toStringAsFixed(2)}%.',
+                            '今年达标线由最终退休目标 ${_fmtMoney(targetRetire, currency, usdcny)}、未来分年时间加权入金与预期年化 $expRetLabel 折现反推；当前净资产对应所需年化 ${reqCagrPct.toStringAsFixed(1)}%/年，提取率 ${curSwr.toStringAsFixed(2)}%。',
+                            'Discounted backward from ${_fmtMoney(targetRetire, currency, usdcny)} retirement goal & future time-weighted deposits at $expRetLabel exp. return; current NAV requires ${reqCagrPct.toStringAsFixed(1)}%/yr (SWR ${curSwr.toStringAsFixed(2)}%).',
                           ),
                           style: const TextStyle(
                             color: CinemaColors.muted,
@@ -5043,7 +5080,7 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
         !hideAmounts &&
         targetNavUsd != null &&
         targetNavUsd! > 0 &&
-        targetNavUsd! <= dataMax * 1.65;
+        targetNavUsd! <= dataMax * 2.2;
     if (showTargetOnAxis) vals.add(targetNavUsd!);
 
     // Tight Snowball-style Y-axis domain so the curve always fills ~86% of vertical

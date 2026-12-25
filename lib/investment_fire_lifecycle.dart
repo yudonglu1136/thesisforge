@@ -386,6 +386,11 @@ class _InvestmentFireLifecyclePageState
     int deleverageStartYear,
     int shieldBuildStartYear,
     double totalPlannedDepositsUsd,
+    double futureDepositsTotalUsd,
+    double rawThisYearNavTargetUsd,
+    double thisYearNavTargetUsd,
+    double nextYearNavTargetUsd,
+    bool futureDepositsCoverTarget,
     double projectedRetireNavUsd,
     double requiredCagrPct,
     String urgency,
@@ -395,6 +400,7 @@ class _InvestmentFireLifecyclePageState
       int age,
       double depositUsd,
       double endNavUsd,
+      double requiredEndNavUsd,
       double forwardIwPct,
       String phase,
     })> rows,
@@ -409,6 +415,7 @@ class _InvestmentFireLifecyclePageState
     final curr = math.max(0.0, _currentWealthUsd);
     final thisYearDep = math.max(0.0, _annualSavingsUsd);
     final expR = _expectedReturnPct.clamp(0.0, 50.0) / 100.0;
+    final twExp = math.sqrt(1.0 + expR);
     final target = math.max(10_000.0, _capitalUsd);
     final sched = overrideSchedule ?? _depositScheduleByYear;
     final stopYr = useOverrideStop ? overrideStopYear : _depositStopYear;
@@ -431,10 +438,31 @@ class _InvestmentFireLifecyclePageState
       if (y > 0 && (d - thisYearDep).abs() > 1.0) hasCustom = true;
     }
 
+    // Exact backward time-weighted present-value glidepath from Target Retirement NAV T:
+    // W_{N-1}^* = T;  W_y^* = (W_{y+1}^* - D_{y+1} * sqrt(1 + r)) / (1 + r)
+    final reqEndByRow = List<double>.filled(yrs, 0.0);
+    reqEndByRow[yrs - 1] = target;
+    for (var y = yrs - 2; y >= 0; y--) {
+      reqEndByRow[y] = (reqEndByRow[y + 1] - deposits[y + 1] * twExp) / (1.0 + expR);
+    }
+    final rawThisYearTarget = reqEndByRow[0];
+    final thisYearTarget = math.max(0.0, rawThisYearTarget.roundToDouble());
+    final nextYearTarget = yrs >= 2
+        ? math.max(0.0, reqEndByRow[1].roundToDouble())
+        : target.roundToDouble();
+    final futureDepCover = rawThisYearTarget <= 0;
+    final futureDepTotal = deposits.length > 1
+        ? deposits.sublist(1).fold<double>(0.0, (a, b) => a + b)
+        : 0.0;
+
+    // Exact dual required CAGR from TODAY's live NAV across remaining future time-weighted deposits:
+    // Theorem: curr >= W_0^*(r_exp) <=> requiredCagr <= r_exp
     double fvAt(double r) {
+      final twR = math.sqrt(1.0 + r);
       var w = curr;
-      for (var y = 0; y < yrs; y++) {
-        w = w * (1.0 + r) + deposits[y];
+      if (yrs <= 1) return w * (1.0 + r) + deposits[0] * twR;
+      for (var y = 1; y < yrs; y++) {
+        w = w * (1.0 + r) + deposits[y] * twR;
       }
       return w;
     }
@@ -463,6 +491,7 @@ class _InvestmentFireLifecyclePageState
       int age,
       double depositUsd,
       double endNavUsd,
+      double requiredEndNavUsd,
       double forwardIwPct,
       String phase,
     })>[];
@@ -476,7 +505,10 @@ class _InvestmentFireLifecyclePageState
       final yrAge = curAge + y;
       final dep = deposits[y];
       final nextDep = (y + 1 < yrs) ? deposits[y + 1] : 0.0;
-      final endNav = math.max(0.0, runningNav * (1.0 + expR) + dep);
+      final endNav = y == 0
+          ? curr
+          : math.max(0.0, runningNav * (1.0 + expR) + dep * twExp);
+      final reqEndNav = math.max(0.0, reqEndByRow[y].roundToDouble());
       final iwThis = runningNav > 0 ? (dep / runningNav) * 100.0 : (dep > 0 ? 100.0 : 0.0);
       final fwdIw = endNav > 0 ? (nextDep / endNav) * 100.0 : 0.0;
       final yrsRemAfter = math.max(0, yrs - (y + 1));
@@ -506,6 +538,7 @@ class _InvestmentFireLifecyclePageState
         age: yrAge,
         depositUsd: dep,
         endNavUsd: endNav,
+        requiredEndNavUsd: reqEndNav,
         forwardIwPct: fwdIw,
         phase: isP2Next ? 'phase2' : (isTransNext ? 'transition' : 'phase1'),
       ));
@@ -530,6 +563,11 @@ class _InvestmentFireLifecyclePageState
       deleverageStartYear: math.max(curYr, effP2 - 2),
       shieldBuildStartYear: math.max(curYr, effP2 - 1),
       totalPlannedDepositsUsd: deposits.fold<double>(0.0, (a, b) => a + b),
+      futureDepositsTotalUsd: futureDepTotal,
+      rawThisYearNavTargetUsd: rawThisYearTarget,
+      thisYearNavTargetUsd: thisYearTarget,
+      nextYearNavTargetUsd: nextYearTarget,
+      futureDepositsCoverTarget: futureDepCover,
       projectedRetireNavUsd: runningNav,
       requiredCagrPct: reqR * 100.0,
       urgency: urgency,
@@ -544,36 +582,31 @@ class _InvestmentFireLifecyclePageState
     double expectedReturnPct,
     double baseStartNavUsd,
     bool usingYtdStart,
+    double rawThisYearNavTargetUsd,
     double thisYearNavTargetUsd,
+    bool futureDepositsCoverTarget,
     double next12mNavTargetUsd,
+    double futureDepositsTotalUsd,
   }) _computeAnnualGlidepath() {
     final fwd = _computeForwardDepositPlan();
     final curr = math.max(0.0, _currentWealthUsd);
-    final dep = math.max(0.0, _annualSavingsUsd);
-
     final expPct = _expectedReturnPct.clamp(0.0, 50.0);
-    final expR = expPct / 100.0;
     final useYtd = _ytdStartNavUsd != null &&
         _ytdStartNavUsd! > 1000 &&
         _liveIbkrNavUsd != null &&
         (curr - _liveIbkrNavUsd!).abs() < 2000;
     final baseStart = useYtd ? _ytdStartNavUsd! : curr;
-    final thisYearTarget = math.max(
-      (baseStart + dep).roundToDouble(),
-      (baseStart * (1.0 + expR) + dep).roundToDouble(),
-    );
-    final next12mTarget = math.max(
-      (curr + dep).roundToDouble(),
-      (curr * (1.0 + expR) + dep).roundToDouble(),
-    );
     return (
       yearsToRetire: fwd.totalYears,
       requiredCagrPct: fwd.requiredCagrPct,
       expectedReturnPct: expPct,
       baseStartNavUsd: baseStart,
       usingYtdStart: useYtd,
-      thisYearNavTargetUsd: thisYearTarget,
-      next12mNavTargetUsd: next12mTarget,
+      rawThisYearNavTargetUsd: fwd.rawThisYearNavTargetUsd,
+      thisYearNavTargetUsd: fwd.thisYearNavTargetUsd,
+      futureDepositsCoverTarget: fwd.futureDepositsCoverTarget,
+      next12mNavTargetUsd: fwd.nextYearNavTargetUsd,
+      futureDepositsTotalUsd: fwd.futureDepositsTotalUsd,
     );
   }
 
@@ -605,8 +638,8 @@ class _InvestmentFireLifecyclePageState
           children: [
             Text(
               dCtx.tr(
-                '用于计算「我的财富」中的今年 NAV 达标线（年初/初始净值 × (1 + 预期回报) + 年度计划入金）。',
-                'Drives your Annual NAV Target line on Wealth Home: Start NAV × (1 + Expected Return) + Annual Deposit.',
+                '用于结合最终退休目标金额与未来分年时间加权入金，折现反推「今年年底必须达到的 NAV 达标线」。',
+                'Discounts your retirement target & future time-weighted deposits back to today to compute your required year-end NAV line.',
               ),
               style: const TextStyle(color: CinemaColors.muted, fontSize: 11.5, height: 1.4),
             ),
@@ -709,7 +742,9 @@ class _InvestmentFireLifecyclePageState
       'annualSpendUsd': _annualSpendUsd,
       'targetCapitalUsd': _capitalUsd,
       'expectedAnnualReturnPct': glide.expectedReturnPct,
+      'rawThisYearNavTargetUsd': glide.rawThisYearNavTargetUsd,
       'thisYearNavTargetUsd': glide.thisYearNavTargetUsd,
+      'futureDepositsCoverTarget': glide.futureDepositsCoverTarget,
       'requiredCagrPct': glide.requiredCagrPct,
       'glidepathCagrPct': glide.expectedReturnPct,
       'offBrokerDebtUsd': _offBrokerDebtUsd,
@@ -1632,12 +1667,18 @@ class _InvestmentFireLifecyclePageState
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  thisYearTargetStr,
-                                  style: const TextStyle(
-                                    color: CinemaColors.amber,
+                                  glide.futureDepositsCoverTarget
+                                      ? context.tr('已提前达标 ✓', 'Ahead ✓')
+                                      : thisYearTargetStr,
+                                  style: TextStyle(
+                                    color: glide.futureDepositsCoverTarget ||
+                                            _currentWealthUsd >=
+                                                glide.thisYearNavTargetUsd
+                                        ? CinemaColors.mintGlow
+                                        : CinemaColors.amber,
                                     fontSize: 19,
                                     fontWeight: FontWeight.w900,
-                                    fontFeatures: [FontFeature.tabularFigures()],
+                                    fontFeatures: const [FontFeature.tabularFigures()],
                                   ),
                                 ),
                               ],
@@ -1841,14 +1882,14 @@ class _InvestmentFireLifecyclePageState
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      glide.usingYtdStart
+                      glide.futureDepositsCoverTarget
                           ? context.tr(
-                              '达标线推算：按你设定的预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}%，从年初净值 ${formatCinemaMoney(glide.baseStartNavUsd, currency, usdcny: usdcny, compact: true)} 复利 + 今年入金 $annualDepStr → 今年 NAV 达标线 $thisYearTargetStr（从当前 $curWealthStr 展望未来 1 年为 ${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)}）；退休路径最低仅需 ${glide.requiredCagrPct.toStringAsFixed(1)}%/年即可在 ${glide.yearsToRetire} 年后达标 $capStr。',
-                              'Target NAV line: at your ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr expected return from Jan-1 NAV ${formatCinemaMoney(glide.baseStartNavUsd, currency, usdcny: usdcny, compact: true)} + $annualDepStr/yr deposit -> $thisYearTargetStr this year (${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)} next 12M); retirement path requires ${glide.requiredCagrPct.toStringAsFixed(1)}%/yr to reach $capStr in ${glide.yearsToRetire} yrs.',
+                              '按时退休反推：按最终目标 $capStr、预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}% 与未来余下 ${math.max(0, glide.yearsToRetire - 1)} 年时间加权入金（共 ${formatCinemaMoney(glide.futureDepositsTotalUsd, currency, usdcny: usdcny, compact: true)}）折现反推 → 未来入金本身已足够达标，今年底底线净值为 \$0（当前 $curWealthStr 已大幅超前进度；明年目标线 ${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)}）。',
+                              'Backward PV Glidepath: at ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr, your remaining ${math.max(0, glide.yearsToRetire - 1)} yrs of time-weighted deposits (${formatCinemaMoney(glide.futureDepositsTotalUsd, currency, usdcny: usdcny, compact: true)}) alone cover $capStr — required year-end NAV is \$0 (current $curWealthStr is well ahead; next year line ${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)}).',
                             )
                           : context.tr(
-                              '达标线推算：按你设定的预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}%，从当前净值 $curWealthStr 复利 + 每年入金 $annualDepStr → 1 年目标 NAV $thisYearTargetStr；退休路径最低仅需 ${glide.requiredCagrPct.toStringAsFixed(1)}%/年即可在 ${glide.yearsToRetire} 年后达标 $capStr（每年花 $spendStr）。',
-                              'Target NAV line: at your ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr expected return from $curWealthStr + $annualDepStr/yr deposit -> $thisYearTargetStr 1-yr target; retirement path requires ${glide.requiredCagrPct.toStringAsFixed(1)}%/yr to reach $capStr in ${glide.yearsToRetire} yrs.',
+                              '按时退休反推：从最终退休目标 $capStr 出发，扣除未来 ${math.max(0, glide.yearsToRetire - 1)} 年时间加权入金（共 ${formatCinemaMoney(glide.futureDepositsTotalUsd, currency, usdcny: usdcny, compact: true)}），按目标预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}% 折现反推 → 今年底需达 $thisYearTargetStr（明年底 ${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)}）方可按时退休；当前 $curWealthStr 对应所需年化 ${glide.requiredCagrPct.toStringAsFixed(1)}%/年。',
+                              'Backward PV Glidepath: discounting $capStr less ${math.max(0, glide.yearsToRetire - 1)} yrs of future time-weighted deposits (${formatCinemaMoney(glide.futureDepositsTotalUsd, currency, usdcny: usdcny, compact: true)}) at ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr -> you need $thisYearTargetStr by year-end (${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)} next yr) to retire on time; current $curWealthStr needs ${glide.requiredCagrPct.toStringAsFixed(1)}%/yr.',
                             ),
                       style: const TextStyle(
                         color: CinemaColors.muted,
@@ -5361,6 +5402,19 @@ class _InvestmentFireLifecyclePageState
                             runSpacing: 4,
                             children: [
                               Text(
+                                '${ctx.tr('今年底需达标', 'Year-End Req')}: ${sim.futureDepositsCoverTarget ? ctx.tr('已超前(\$0)', 'Ahead(\$0)') : formatCinemaMoney(sim.thisYearNavTargetUsd, currency, usdcny: usdcny, compact: true)}',
+                                style: TextStyle(
+                                  color: sim.futureDepositsCoverTarget ||
+                                          _currentWealthUsd >=
+                                              sim.thisYearNavTargetUsd
+                                      ? CinemaColors.mintGlow
+                                      : CinemaColors.amber,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              Text(
                                 '${ctx.tr('活跃入金', 'Active')}: ${sim.activeDepositYears}/${sim.totalYears}${ctx.tr('年', 'y')} (${formatCinemaMoney(sim.totalPlannedDepositsUsd, currency, usdcny: usdcny, compact: true)})',
                                 style: const TextStyle(
                                   color: CinemaColors.text,
@@ -5547,11 +5601,14 @@ class _InvestmentFireLifecyclePageState
                                               ),
                                             );
                                       final navText = Text(
-                                        'NAV ${formatCinemaMoney(r.endNavUsd, currency, usdcny: usdcny, compact: true)}',
-                                        style: const TextStyle(
-                                          color: CinemaColors.muted,
+                                        '${ctx.tr('达标线', 'Req')} ${formatCinemaMoney(r.requiredEndNavUsd, currency, usdcny: usdcny, compact: true)}',
+                                        style: TextStyle(
+                                          color: r.endNavUsd >= r.requiredEndNavUsd
+                                              ? CinemaColors.mintGlow
+                                              : CinemaColors.amber,
                                           fontSize: 11,
-                                          fontFeatures: [
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const [
                                             FontFeature.tabularFigures(),
                                           ],
                                         ),
