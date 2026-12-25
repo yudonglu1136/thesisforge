@@ -335,24 +335,40 @@ function firstNonEmptyEnv(...keys) {
   return null;
 }
 
+const DEFAULT_CREEM_CHECKOUT_URLS = Object.freeze({
+  earlyBirdAnnual: "https://www.creem.io/product/prod_qN0WSz4W6nUKJhc1b46zY",
+  proMonthly: "https://www.creem.io/product/prod_3dcwH5KpZkpyEiIX9G6i2T",
+  proAnnual: "https://www.creem.io/product/prod_5cjMXHWvt5VQBQaJH1JW4t",
+  apiMonthly: "https://www.creem.io/product/prod_5MlnMGOYdATxkN0bJcf43I",
+  starterKitOneTime: "https://www.creem.io/product/prod_1K0WoUzfcUh8HgI8ItuOy3"
+});
+
 export function getPublicBillingPlans() {
   const mode = getBillingEnforcementMode();
   const claimed = countFoundingMembers();
+  const creemConfigured = Boolean(
+    firstNonEmptyEnv(
+      "CREEM_WEBHOOK_SECRET",
+      "CREEM_EARLYBIRD_URL",
+      "CREEM_PRO_MONTHLY_URL",
+      "CREEM_PRO_ANNUAL_URL",
+      "CREEM_API_URL",
+      "CREEM_STARTER_KIT_URL"
+    )
+  );
   const checkoutUrls = {
-    earlyBirdAnnual: firstNonEmptyEnv("CREEM_EARLYBIRD_URL", "LEMONSQUEEZY_EARLYBIRD_URL"),
-    proMonthly: firstNonEmptyEnv("CREEM_PRO_MONTHLY_URL", "LEMONSQUEEZY_PRO_MONTHLY_URL"),
-    proAnnual: firstNonEmptyEnv("CREEM_PRO_ANNUAL_URL", "LEMONSQUEEZY_PRO_ANNUAL_URL"),
-    apiMonthly: firstNonEmptyEnv("CREEM_API_URL", "LEMONSQUEEZY_API_URL"),
+    earlyBirdAnnual: firstNonEmptyEnv("CREEM_EARLYBIRD_URL", "LEMONSQUEEZY_EARLYBIRD_URL")
+      || (creemConfigured ? DEFAULT_CREEM_CHECKOUT_URLS.earlyBirdAnnual : null),
+    proMonthly: firstNonEmptyEnv("CREEM_PRO_MONTHLY_URL", "LEMONSQUEEZY_PRO_MONTHLY_URL")
+      || (creemConfigured ? DEFAULT_CREEM_CHECKOUT_URLS.proMonthly : null),
+    proAnnual: firstNonEmptyEnv("CREEM_PRO_ANNUAL_URL", "LEMONSQUEEZY_PRO_ANNUAL_URL")
+      || (creemConfigured ? DEFAULT_CREEM_CHECKOUT_URLS.proAnnual : null),
+    apiMonthly: firstNonEmptyEnv("CREEM_API_URL", "LEMONSQUEEZY_API_URL")
+      || (creemConfigured ? DEFAULT_CREEM_CHECKOUT_URLS.apiMonthly : null),
     starterKitOneTime: firstNonEmptyEnv("CREEM_STARTER_KIT_URL", "LEMONSQUEEZY_STARTER_KIT_URL")
+      || (creemConfigured ? DEFAULT_CREEM_CHECKOUT_URLS.starterKitOneTime : null)
   };
-  const activeProvider = firstNonEmptyEnv(
-    "CREEM_WEBHOOK_SECRET",
-    "CREEM_EARLYBIRD_URL",
-    "CREEM_PRO_MONTHLY_URL",
-    "CREEM_PRO_ANNUAL_URL",
-    "CREEM_API_URL",
-    "CREEM_STARTER_KIT_URL"
-  )
+  const activeProvider = creemConfigured
     ? "creem"
     : firstNonEmptyEnv(
         "LEMONSQUEEZY_WEBHOOK_SECRET",
