@@ -2539,12 +2539,10 @@ class _InvestmentFireLifecyclePageState
                     const SizedBox(height: 10),
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final cols = constraints.maxWidth >= 820
-                            ? 4
-                            : (constraints.maxWidth >= 520 ? 2 : 1);
-                        final itemW = (constraints.maxWidth - (cols - 1) * 14) / cols;
+                        final cols = constraints.maxWidth >= 560 ? 2 : 1;
+                        final itemW = (constraints.maxWidth - (cols - 1) * 16) / cols;
                         return Wrap(
-                          spacing: 14,
+                          spacing: 16,
                           runSpacing: 10,
                           children: [
                             SizedBox(
@@ -2709,34 +2707,29 @@ class _InvestmentFireLifecyclePageState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.account_balance_wallet_outlined,
-                              size: 14,
-                              color: _ibkrSynced ? CinemaColors.mintGlow : CinemaColors.sky,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              context.tr(
-                                '② 券商实盘仓位与融资（可一键读 IBKR，点数值可手改）',
-                                '2. Broker Positions & Margin (IBKR 1-Click or Manual)',
-                              ),
-                              style: const TextStyle(
-                                color: CinemaColors.text,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
+                        Icon(
+                          Icons.account_balance_wallet_outlined,
+                          size: 14,
+                          color: _ibkrSynced ? CinemaColors.mintGlow : CinemaColors.sky,
                         ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            context.tr(
+                              '② 券商实盘仓位与融资（支持一键读 IBKR）',
+                              '2. Broker Positions & Margin (IBKR 1-Click)',
+                            ),
+                            style: const TextStyle(
+                              color: CinemaColors.text,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         InkWell(
                           borderRadius: BorderRadius.circular(999),
                           onTap: () => unawaited(
@@ -2759,7 +2752,7 @@ class _InvestmentFireLifecyclePageState
                               border: Border.all(color: CinemaColors.border),
                             ),
                             child: Text(
-                              '${context.tr('账户现金', 'Cash')}: ${formatCinemaMoney(_cashUsd, currency, usdcny: usdcny, compact: true)} ✎',
+                              '${context.tr('现金', 'Cash')}: ${formatCinemaMoney(_cashUsd, currency, usdcny: usdcny, compact: true)} ✎',
                               style: const TextStyle(
                                 color: CinemaColors.muted,
                                 fontSize: 10.5,
@@ -2918,30 +2911,25 @@ class _InvestmentFireLifecyclePageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.analytics_outlined, size: 15, color: CinemaColors.mintGlow),
-                      const SizedBox(width: 6),
-                      Text(
-                        context.tr(
-                          'V5 生命周期核心指标拆解（I/W · 时间周期 · 资产负债）',
-                          'V5 Lifecycle Breakdown (I/W · Time Horizon · Balance Sheet)',
-                        ),
-                        style: const TextStyle(
-                          color: CinemaColors.text,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                        ),
+                  const Icon(Icons.analytics_outlined, size: 15, color: CinemaColors.mintGlow),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        'V5 核心指标拆解（I/W · 周期 · 负债）',
+                        'V5 Breakdown (I/W · Horizon · Debt)',
                       ),
-                    ],
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   CinemaStatusBeacon(
                     label: gates.isNotEmpty
                         ? context.tr(text(gates['phaseLabelZh']), text(gates['phaseLabelEn']))
