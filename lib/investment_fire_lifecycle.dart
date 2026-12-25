@@ -48,7 +48,6 @@ class _InvestmentFireLifecyclePageState
   String _taxMode = 'wht10'; // 'wht10' | 'wht30' | 'ucits'
   bool _flexBearSpend = true;
   String _selectedCrisis = 'dotcom_2000';
-  bool _showFullGrid = false;
   bool _exportingPng = false;
 
   // Mode 2: Payday / New Deposit Allocator & Unified Life-Stage parameters
@@ -483,37 +482,32 @@ class _InvestmentFireLifecyclePageState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Top Guided 2-Question Switcher (One clear task on screen at a time)
-        CinemaGlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              CinemaSegmentedTabs(
+        // Snowball-style Top Horizontal Pill Tag Bar (Splits 4 Plan workflows cleanly — 1 screen = 1 focus!)
+        Row(
+          children: [
+            Expanded(
+              child: CinemaSegmentedTabs(
                 selected: _mode,
                 items: [
                   (
                     id: 'retire',
                     icon: Icons.shield_outlined,
-                    label: wide
-                        ? context.tr(
-                            '退休测算 · 钱够花 45 年吗',
-                            'Retirement Test · 45Y',
-                          )
-                        : context.tr('退休 45 年测算', '45Y Retire'),
+                    label: context.tr('退休与评级', 'Plan & Grade'),
+                  ),
+                  (
+                    id: 'crashes',
+                    icon: Icons.trending_down_rounded,
+                    label: context.tr('股灾回放', 'Crash Replay'),
+                  ),
+                  (
+                    id: 'matrix',
+                    icon: Icons.grid_on_rounded,
+                    label: context.tr('安全矩阵', '45Y Matrix'),
                   ),
                   (
                     id: 'deposit',
                     icon: Icons.savings_outlined,
-                    label: wide
-                        ? context.tr(
-                            '今日入金 · 这笔新钱怎么投',
-                            'New Deposit Split',
-                          )
-                        : context.tr('今日入金分配', 'Deposit Split'),
+                    label: context.tr('今日入金分流', 'Deposit Split'),
                   ),
                 ],
                 onSelected: (next) {
@@ -521,52 +515,50 @@ class _InvestmentFireLifecyclePageState
                   fireTelemetryEvent('planner_mode_switch', tab: 'plan', detail: next);
                 },
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_cloudNotice != null) ...[
-                    Text(
-                      _cloudNotice!,
-                      style: const TextStyle(
-                        color: CinemaColors.mintGlow,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  OutlinedButton.icon(
-                    onPressed: _savingCloud ? null : _saveCloudProfile,
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: CinemaColors.borderBright),
-                      foregroundColor: CinemaColors.text,
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                    ),
-                    icon: Icon(
-                      widget.isAuthenticated
-                          ? Icons.cloud_done_outlined
-                          : Icons.bookmark_border_rounded,
-                      size: 15,
-                      color: CinemaColors.mintGlow,
-                    ),
-                    label: Text(
-                      widget.isAuthenticated
-                          ? context.tr('保存我的参数', 'Save My Plan')
-                          : context.tr('登录记住参数', 'Sign In to Save'),
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                    ),
+            ),
+            if (wide) ...[
+              const SizedBox(width: 10),
+              if (_cloudNotice != null) ...[
+                Text(
+                  _cloudNotice!,
+                  style: const TextStyle(
+                    color: CinemaColors.mintGlow,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
+                ),
+                const SizedBox(width: 8),
+              ],
+              OutlinedButton.icon(
+                onPressed: _savingCloud ? null : _saveCloudProfile,
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: CinemaColors.borderBright),
+                  foregroundColor: CinemaColors.text,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                ),
+                icon: Icon(
+                  widget.isAuthenticated
+                      ? Icons.cloud_done_outlined
+                      : Icons.bookmark_border_rounded,
+                  size: 15,
+                  color: CinemaColors.mintGlow,
+                ),
+                label: Text(
+                  widget.isAuthenticated
+                      ? context.tr('保存我的参数', 'Save My Plan')
+                      : context.tr('登录记住参数', 'Sign In to Save'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
               ),
             ],
-          ),
+          ],
         ),
         const SizedBox(height: 14),
 
-        if (_mode == 'retire')
-          _buildRetirementPlanner(context, currency, usdcny, wide)
+        if (_mode == 'deposit')
+          _buildPaydayDepositPlanner(context, currency, usdcny, wide)
         else
-          _buildPaydayDepositPlanner(context, currency, usdcny, wide),
+          _buildRetirementPlanner(context, currency, usdcny, wide),
 
         const SizedBox(height: 18),
         CinemaExecutionToolbox(
@@ -845,9 +837,14 @@ class _InvestmentFireLifecyclePageState
       compact: true,
     );
 
+    final showInputsAndGrade = _mode == 'retire';
+    final showCrashReplay = _mode == 'crashes';
+    final showMatrixTag = _mode == 'matrix';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showInputsAndGrade) ...[
         // 1. Unified Life-Stage Input Card (Age · Annual Deposit · Retire Age · Retire Spend -> Auto Annual NAV Line!)
         CinemaGlassCard(
           key: const ValueKey('fire-45y-module'),
@@ -1705,8 +1702,9 @@ class _InvestmentFireLifecyclePageState
             );
           },
         ),
-        const SizedBox(height: 14),
+        ], // end showInputsAndGrade
 
+        if (showCrashReplay) ...[
         // 3. HISTORICAL CRASH REPLAY (Normalized 100% Baseline + Log Scale + Real Scorecard!)
         CinemaGlassCard(
           child: Column(
@@ -1851,102 +1849,89 @@ class _InvestmentFireLifecyclePageState
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        ], // end showCrashReplay
 
-        // 4. Collapsible Clickable Full Reference Table (Collapsed by Default so UI stays clean!)
+        if (showMatrixTag) ...[
+        // 4. Clickable Full Reference Matrix (Shown directly when Matrix tag is active!)
         CinemaGlassCard(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => setState(() => _showFullGrid = !_showFullGrid),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.grid_on_rounded, size: 17, color: CinemaColors.sky),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          context.tr(
-                            '展开完整「本金 × 年开销」45 年存活率速查表（点击任意格子直接代入）',
-                            'Expand Full Capital x Spend 45Y Lookup Grid (Click any cell to apply)',
-                          ),
-                          style: const TextStyle(
-                            color: CinemaColors.text,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+              Row(
+                children: [
+                  const Icon(Icons.grid_on_rounded, size: 17, color: CinemaColors.sky),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        '「本金 × 年开销」45 年真实存活率矩阵（点击任意格子直接代入）',
+                        'Capital x Spend 45-Year Real Survival Matrix (Tap any cell to apply)',
                       ),
-                      Icon(
-                        _showFullGrid
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        color: CinemaColors.muted,
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_showFullGrid) ...[
-                const SizedBox(height: 12),
-                if (wide)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _buildClickableHeatmap(
-                          context,
-                          title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
-                          matrix: shieldMatrix,
-                          colsUsd: colsUsd,
-                          rowsSpendUsd: rowsSpendUsd,
-                          currency: currency,
-                          usdcny: usdcny,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildClickableHeatmap(
-                          context,
-                          title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
-                          matrix: schdMatrix,
-                          colsUsd: colsUsd,
-                          rowsSpendUsd: rowsSpendUsd,
-                          currency: currency,
-                          usdcny: usdcny,
-                        ),
-                      ),
-                    ],
-                  )
-                else ...[
-                  _buildClickableHeatmap(
-                    context,
-                    title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
-                    matrix: shieldMatrix,
-                    colsUsd: colsUsd,
-                    rowsSpendUsd: rowsSpendUsd,
-                    currency: currency,
-                    usdcny: usdcny,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildClickableHeatmap(
-                    context,
-                    title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
-                    matrix: schdMatrix,
-                    colsUsd: colsUsd,
-                    rowsSpendUsd: rowsSpendUsd,
-                    currency: currency,
-                    usdcny: usdcny,
+                    ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _buildClickableHeatmap(
+                        context,
+                        title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
+                        matrix: shieldMatrix,
+                        colsUsd: colsUsd,
+                        rowsSpendUsd: rowsSpendUsd,
+                        currency: currency,
+                        usdcny: usdcny,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildClickableHeatmap(
+                        context,
+                        title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
+                        matrix: schdMatrix,
+                        colsUsd: colsUsd,
+                        rowsSpendUsd: rowsSpendUsd,
+                        currency: currency,
+                        usdcny: usdcny,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                _buildClickableHeatmap(
+                  context,
+                  title: context.tr('稳健抗危机组合（推荐）', 'Balanced Shield (QQQ+CTA+TIPS)'),
+                  matrix: shieldMatrix,
+                  colsUsd: colsUsd,
+                  rowsSpendUsd: rowsSpendUsd,
+                  currency: currency,
+                  usdcny: usdcny,
+                ),
+                const SizedBox(height: 12),
+                _buildClickableHeatmap(
+                  context,
+                  title: context.tr('对照 · 高息红利 SCHD', 'Comparison · Dividend SCHD'),
+                  matrix: schdMatrix,
+                  colsUsd: colsUsd,
+                  rowsSpendUsd: rowsSpendUsd,
+                  currency: currency,
+                  usdcny: usdcny,
+                ),
               ],
             ],
           ),
         ),
+        ], // end showMatrixTag
       ],
     );
   }

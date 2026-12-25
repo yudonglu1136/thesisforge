@@ -46,9 +46,8 @@ class InvestmentRadarHomePage extends StatefulWidget {
 class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
   late String _activeEngine = _normalizeEngine(widget.initialEngine);
   Map<String, dynamic>? _verdictPayload;
-  bool _showCarverAdvanced = false;
 
-  // 40px Zero-Login Friday Digest Bar state
+  // Zero-Login Friday Digest Bar state
   final TextEditingController _digestEmailCtrl = TextEditingController();
   bool _digestSubmitting = false;
   bool _digestSubscribed = false;
@@ -56,7 +55,8 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
 
   String _normalizeEngine(String raw) {
     final clean = raw.trim().toLowerCase();
-    if (clean == 'cta' || clean == 'cta_radar' || clean == 'dbmf' || clean == 'dbmf_kmlm') {
+    if (clean == 'cta_radar') return 'cta_radar';
+    if (clean == 'cta' || clean == 'dbmf' || clean == 'dbmf_kmlm') {
       return 'cta';
     }
     if (clean == 'crisis' || clean == 'hedge' || clean == 'pland') {
@@ -167,7 +167,39 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 0. Ultra-Clean 2-Layer Plain-Language Market Verdict + 3 Universal Temperature Lights
+        // 0. Snowball-style Top Pill Tag Bar (1 Screen = 1 Focused Market Engine!)
+        CinemaSegmentedTabs(
+          selected: _activeEngine,
+          items: [
+            (
+              id: 'macro',
+              icon: Icons.bar_chart_rounded,
+              label: context.tr('宏观与净回购', 'Macro & Buybacks'),
+            ),
+            (
+              id: 'cta',
+              icon: Icons.waves_rounded,
+              label: context.tr('DBMF×KMLM', 'DBMF × KMLM'),
+            ),
+            (
+              id: 'cta_radar',
+              icon: Icons.radar_rounded,
+              label: context.tr('CTA 资金雷达', 'CTA Flow Radar'),
+            ),
+            (
+              id: 'crisis',
+              icon: Icons.shield_outlined,
+              label: context.tr('期权尾盾', 'Options Shield'),
+            ),
+          ],
+          onSelected: (next) {
+            setState(() => _activeEngine = next);
+            fireTelemetryEvent('pulse_subtab_switch', tab: 'pulse', detail: next);
+          },
+        ),
+        const SizedBox(height: 12),
+
+        // 1. Clean 2-Layer Plain-Language Market Verdict + 3 Universal Temperature Lights
         CinemaGlassCard(
           key: const ValueKey('radar-verdict-bar'),
           accentBorder: toneColor.withValues(alpha: 0.35),
@@ -335,15 +367,44 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
           ),
         ),
 
-        // 1. 40px Zero-Login Friday 30s Market Digest Capture Bar (Guests Only)
+        // 2. Active Engine Content (Cleanly separated by Top Snowball Tags!)
+        const SizedBox(height: 12),
+        if (_activeEngine == 'macro')
+          UsMarketQualityGaugePanel(
+            api: widget.api,
+            onJumpToFireTab: widget.onJumpToFireTab,
+            onOpenTicker: widget.onOpenTickerSnapshot,
+          )
+        else if (_activeEngine == 'cta')
+          DbmfKmlmDailyPanel(api: widget.api)
+        else if (_activeEngine == 'cta_radar')
+          CtaFlowRadarPanel(
+            api: widget.api,
+            palette: widget.palette,
+            asOf: widget.asOf,
+            onCompany: widget.onOpenTickerSnapshot,
+            initialSelection: widget.ctaSelection,
+            onSelection: widget.onCtaSelection,
+          ) else
+          CrisisObservatoryPanel(
+            api: widget.api,
+            palette: widget.palette,
+            asOf: widget.asOf,
+            onCompany: widget.onOpenTickerSnapshot,
+            initialSelection: widget.crisisSelection,
+            onSelection: widget.onCrisisSelection,
+          ),
+
+        const SizedBox(height: 16),
+
+        // 3. Zero-Login Friday 30s Market Digest Capture Bar (Cleanly positioned below main visual!)
         if (!widget.isAuthenticated && !_digestSubscribed) ...[
-          const SizedBox(height: 10),
           Container(
             key: const ValueKey('pulse-digest-bar'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: CinemaColors.surface1,
-              borderRadius: BorderRadius.circular(11),
+              color: const Color(0xFF0E1520),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: CinemaColors.mintGlow.withValues(alpha: 0.25),
               ),
@@ -425,8 +486,8 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                     ],
                   ),
           ),
+          const SizedBox(height: 14),
         ] else if (_digestSubscribed) ...[
-          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -460,115 +521,8 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
         ],
-        const SizedBox(height: 12),
-
-        // 2. Crisp 38px Single-Row Segmented Tabs (Default = Universal Macro Quality & Buybacks!)
-        CinemaSegmentedTabs(
-          selected: _activeEngine,
-          items: [
-            (
-              id: 'macro',
-              icon: Icons.bar_chart_rounded,
-              label: context.tr('宏观质量与净回购', 'Macro & Net Buybacks'),
-            ),
-            (
-              id: 'cta',
-              icon: Icons.waves_rounded,
-              label: context.tr('机构 CTA 趋势 (DBMF×KMLM)', 'CTA Trends (DBMF×KMLM)'),
-            ),
-            (
-              id: 'crisis',
-              icon: Icons.shield_outlined,
-              label: context.tr('进阶对冲实验室 (Plan D)', 'Hedge Lab (Plan D)'),
-            ),
-          ],
-          onSelected: (next) {
-            setState(() => _activeEngine = next);
-            fireTelemetryEvent('pulse_subtab_switch', tab: 'pulse', detail: next);
-          },
-        ),
-        const SizedBox(height: 12),
-
-        // 3. Active Engine Content
-        if (_activeEngine == 'macro')
-          UsMarketQualityGaugePanel(
-            api: widget.api,
-            onJumpToFireTab: widget.onJumpToFireTab,
-            onOpenTicker: widget.onOpenTickerSnapshot,
-          )
-        else if (_activeEngine == 'cta') ...[
-          DbmfKmlmDailyPanel(api: widget.api),
-          const SizedBox(height: 12),
-          // Collapsible Advanced Carver 6-Speed EWMAC Drawer (zero top-level clutter!)
-          CinemaGlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InkWell(
-                  key: const ValueKey('pulse-carver-toggle'),
-                  borderRadius: BorderRadius.circular(9),
-                  onTap: () =>
-                      setState(() => _showCarverAdvanced = !_showCarverAdvanced),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.tune_rounded,
-                          size: 16,
-                          color: CinemaColors.mintGlow,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            context.tr(
-                              '自建 CTA 资金流雷达：未来 1–2 周机构自动买/卖盘测算与逼空拐点（SPY / QQQ）',
-                              'Custom CTA Flow Radar: 1–2 Week Mechanical Buy/Sell Flows & Squeeze Levels (SPY / QQQ)',
-                            ),
-                            style: const TextStyle(
-                              color: CinemaColors.text,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          _showCarverAdvanced
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          color: CinemaColors.muted,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_showCarverAdvanced) ...[
-                  const SizedBox(height: 12),
-                  CtaFlowRadarPanel(
-                    api: widget.api,
-                    palette: widget.palette,
-                    asOf: widget.asOf,
-                    onCompany: widget.onOpenTickerSnapshot,
-                    initialSelection: widget.ctaSelection,
-                    onSelection: widget.onCtaSelection,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ] else
-          CrisisObservatoryPanel(
-            api: widget.api,
-            palette: widget.palette,
-            asOf: widget.asOf,
-            onCompany: widget.onOpenTickerSnapshot,
-            initialSelection: widget.crisisSelection,
-            onSelection: widget.onCrisisSelection,
-          ),
-
-        const SizedBox(height: 18),
 
         // 4. Clean Compliant Footer + NFA Disclosure (Zero empty-restaurant seat counters)
         CinemaExecutionToolbox(

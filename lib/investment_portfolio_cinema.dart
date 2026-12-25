@@ -26,6 +26,7 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
     required this.onJumpToFireTab,
     this.onJumpToPulseTab,
     this.onJumpToSmartMoneyTab,
+    this.onOpenMcpConnector,
     required this.onLanguage,
     this.onSwitchAccount,
     this.onUpdatePassword,
@@ -47,6 +48,7 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
   final VoidCallback onJumpToFireTab;
   final VoidCallback? onJumpToPulseTab;
   final VoidCallback? onJumpToSmartMoneyTab;
+  final VoidCallback? onOpenMcpConnector;
   final ValueChanged<AppLanguage> onLanguage;
   final VoidCallback? onSwitchAccount;
   final Future<String?> Function(String newPassword)? onUpdatePassword;
@@ -77,11 +79,16 @@ class _InvestmentPortfolioCinemaPageState
   String _passiveCurrency = 'USD';
 
   String _chartRange = 'ALL'; // 'ALL' | 'YTD' | '1Y'
-  String _bottomTab = 'holdings'; // 'holdings' | 'income' | 'broker'
+  String _wealthTag = 'overview'; // 'overview' | 'holdings' | 'allocation' | 'income' | 'settings'
+  String _allocationGroup = 'holdings'; // 'holdings' | 'asset_class'
   String _holdingFilter = 'all'; // 'all' | 'equity' | 'cta' | 'tips' | 'options'
+  final TextEditingController _holdingSearchCtrl = TextEditingController();
+  String _holdingQuery = '';
   bool _hideAmounts = false;
   bool _exportingAnonPng = false;
   bool _syncedPrefillBannerDismissed = false;
+  bool _showGuestSliders = false;
+  bool _showFullV5Details = false;
 
   // Interactive Guest Home quick-tune overrides (lets cold visitors play on / in 1 second!)
   double? _demoNavOverrideUsd;
@@ -157,6 +164,7 @@ class _InvestmentPortfolioCinemaPageState
     _qsRetireTargetCtrl.dispose();
     _qsExpenseCtrl.dispose();
     _qsCurrentNavCtrl.dispose();
+    _holdingSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -432,13 +440,48 @@ class _InvestmentPortfolioCinemaPageState
         _goals['targetRetirementNavUsd'] != null ||
         _goals['annualDepositTargetUsd'] != null ||
         _goals['annualExpenseUsd'] != null;
+    final wide = MediaQuery.sizeOf(context).width >= 960;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildAccountHeaderStrip(context, hasIbkr: hasIbkr),
+        // Snowball-style Horizontal Pill Tag Bar — 1 Screen = 1 Clean Focus!
+        CinemaSegmentedTabs(
+          selected: _wealthTag,
+          items: [
+            (
+              id: 'overview',
+              icon: Icons.dashboard_outlined,
+              label: context.tr('总览', 'Overview'),
+            ),
+            (
+              id: 'holdings',
+              icon: Icons.view_list_rounded,
+              label: context.tr(
+                holdings.isNotEmpty ? '持仓 (${holdings.length})' : '持仓',
+                holdings.isNotEmpty ? 'Holdings (${holdings.length})' : 'Holdings',
+              ),
+            ),
+            (
+              id: 'allocation',
+              icon: Icons.donut_large_rounded,
+              label: context.tr('配置分布', 'Allocation'),
+            ),
+            (
+              id: 'income',
+              icon: Icons.payments_outlined,
+              label: context.tr('被动收入', 'Income'),
+            ),
+            (
+              id: 'settings',
+              icon: Icons.tune_rounded,
+              label: context.tr('目标与同步', 'Sync & Plan'),
+            ),
+          ],
+          onSelected: (next) => setState(() => _wealthTag = next),
+        ),
         if (_syncNotice != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -510,77 +553,503 @@ class _InvestmentPortfolioCinemaPageState
             ),
           ),
         ],
-        const SizedBox(height: 12),
-
-        // Compact 5-Input Setup Card when user hasn't configured their life plan yet
-        if (!hasPlanInputs) ...[
-          _buildFiveInputSetupCard(context, currency, usdcny, hasIbkr: hasIbkr),
-          const SizedBox(height: 14),
-        ],
-
-        // 1. AUTOMATED V5 LIFECYCLE COMMAND CENTER (Goal Completion · I/W · Leverage · Shield)
-        _buildAutomatedLifecycleCockpit(context, currency, usdcny),
         const SizedBox(height: 14),
 
-        // 2. CLEAN NET WORTH CURVE (NAV vs Cumulative Net Deposits + Deposit Bars + Goal Line)
-        if (_buildSeries(isDemo: false).length >= 2) ...[
-          _buildAuthenticatedWealthHeroChart(
+        if (_wealthTag == 'overview') ...[
+          if (!hasPlanInputs) ...[
+            _buildFiveInputSetupCard(context, currency, usdcny, hasIbkr: hasIbkr),
+            const SizedBox(height: 14),
+          ],
+          _buildSnowballSignedInOverview(
+            context,
+            currency,
+            usdcny,
+            hasIbkr: hasIbkr,
+            wide: wide,
+          ),
+        ] else if (_wealthTag == 'holdings')
+          _buildCleanHoldingsSection(context, holdings, currency, usdcny)
+        else if (_wealthTag == 'allocation')
+          _buildSnowballAllocationSection(
+            context,
+            holdings,
+            currency,
+            usdcny,
+            isDemo: false,
+          )
+        else if (_wealthTag == 'income')
+          _buildPassiveIncomeSection(context)
+        else ...[
+          _buildAccountHeaderStrip(context, hasIbkr: hasIbkr),
+          const SizedBox(height: 12),
+          _buildBrokerAndSettingsSection(
             context,
             currency,
             usdcny,
             hasIbkr: hasIbkr,
           ),
-          const SizedBox(height: 14),
         ],
-
-        // 3. CLEAN 3 SUB-TABS (Holdings Zero-Model | Passive Income | IBKR Sync & Plan Settings)
-        CinemaSegmentedTabs(
-          selected: _bottomTab,
-          items: [
-            (
-              id: 'holdings',
-              icon: Icons.pie_chart_outline_rounded,
-              label: context.tr(
-                holdings.isNotEmpty
-                    ? '持仓明细 (${holdings.length})'
-                    : '持仓明细',
-                holdings.isNotEmpty
-                    ? 'Holdings (${holdings.length})'
-                    : 'Holdings',
-              ),
-            ),
-            (
-              id: 'income',
-              icon: Icons.payments_outlined,
-              label: context.tr('被动收入与票息', 'Passive Income'),
-            ),
-            (
-              id: 'broker',
-              icon: Icons.sync_rounded,
-              label: context.tr('IBKR 同步与设置', 'IBKR & Settings'),
-            ),
-          ],
-          onSelected: (t) => setState(() => _bottomTab = t),
-        ),
-        const SizedBox(height: 12),
-
-        if (_bottomTab == 'holdings')
-          _buildCleanHoldingsSection(context, holdings, currency, usdcny)
-        else if (_bottomTab == 'income')
-          _buildPassiveIncomeSection(context)
-        else
-          _buildBrokerAndSettingsSection(context, currency, usdcny, hasIbkr: hasIbkr),
       ],
     );
   }
 
-  // ── GUEST DEMO PREVIEW (Pre-Login Showcase of Automated 4-Signal Cockpit) ──
+  /// Snowball-inspired ultra-clean Signed-In Wealth Overview:
+  /// Flat Hero Net Worth -> 4 borderless hairline rows -> Breathing NAV Curve -> Ask Claude AI Bar.
+  Widget _buildSnowballSignedInOverview(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny, {
+    required bool hasIbkr,
+    required bool wide,
+  }) {
+    final sum = asMap(_cockpit?['summary']);
+    final comp = asMap(_cockpit?['completion']);
+    final iw = asMap(_cockpit?['iw']);
+    final lev = asMap(_cockpit?['leverage']);
+    final shd = asMap(_cockpit?['shield']);
+
+    final pts = _buildSeries(isDemo: false);
+    final latest = pts.isNotEmpty
+        ? pts.last
+        : const _WealthPoint('Now', 0, 0, 0);
+    final navCons = number(sum['totalNavUsd']) > 0
+        ? number(sum['totalNavUsd'])
+        : latest.nav;
+    final profit = latest.nav - latest.cumDeposit;
+    final returnPct =
+        latest.cumDeposit > 0 ? (profit / latest.cumDeposit * 100) : 0.0;
+    final targetRetire = number(sum['targetRetirementNavUsd']);
+    final ytdDep = number(sum['ytdDepositsUsd']);
+    final planDep = number(sum['annualDepositPlanUsd']);
+    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
+        math.min(targetRetire > 0 ? targetRetire : navCons * 1.12, navCons * 1.08 + planDep);
+    final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
+        (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
+    final depPct = number(comp['annualDepositProgressPct']);
+    final iwPct = number(iw['iwConsPct']);
+    final curLev = nullableNumber(lev['currentLev']) ?? 1.0;
+    final levTone = text(lev['tone'], 'amber');
+    final levColor = levTone == 'coral'
+        ? CinemaColors.coral
+        : (levTone == 'mint' ? CinemaColors.mintGlow : CinemaColors.amber);
+    final shdTone = text(shd['tone'], 'mint');
+    final shdColor = shdTone == 'coral'
+        ? CinemaColors.coral
+        : (shdTone == 'amber'
+            ? CinemaColors.amber
+            : (shdTone == 'sky' ? CinemaColors.sky : CinemaColors.mintGlow));
+    final ctaW = number(shd['ctaWeightPct']);
+    final tipsW = number(shd['tipsWeightPct']);
+    final passiveAnnual = nullableNumber(asMap(_passiveIncome?['summary'])['annualTotal']);
+    final passiveYield = nullableNumber(asMap(_passiveIncome?['summary'])['yieldPct']);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. PURE FLAT SNOWBALL HERO NET WORTH (Zero heavy outer box!)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr('当前净资产', 'Current value'),
+                    style: const TextStyle(
+                      color: CinemaColors.muted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _fmtMoney(navCons, currency, usdcny),
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontSize: 33,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.9,
+                      height: 1.08,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasIbkr)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _syncingIbkr ? null : _syncIbkrNow,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_syncingIbkr)
+                                const SizedBox(
+                                  width: 11,
+                                  height: 11,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                    color: CinemaColors.sky,
+                                  ),
+                                )
+                              else
+                                const Icon(
+                                  Icons.sync_rounded,
+                                  size: 13.5,
+                                  color: CinemaColors.sky,
+                                ),
+                              const SizedBox(width: 4),
+                              Text(
+                                context.tr('立即同步', 'Sync now'),
+                                style: const TextStyle(
+                                  color: CinemaColors.sky,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        setState(() => _hideAmounts = !_hideAmounts);
+                        portfolioPrivacyMode.value = _hideAmounts;
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Icon(
+                          _hideAmounts
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 17,
+                          color: _hideAmounts
+                              ? CinemaColors.lilac
+                              : CinemaColors.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  hasIbkr
+                      ? context.tr('IBKR 实盘账本', 'IBKR Live Ledger')
+                      : context.tr('云端财富账本', 'Cloud Ledger'),
+                  style: const TextStyle(
+                    color: CinemaColors.faint,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // 2. RAZOR-CLEAN SNOWBALL HAIRLINE METRIC ROWS (Zero box-in-box clutter!)
+        if (pts.length >= 2)
+          CinemaFlatMetricRow(
+            label: context.tr('累计净赚', 'Total profit'),
+            value: _fmtMoney(profit, currency, usdcny, signed: true),
+            valueColor: profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
+            badge:
+                '${profit >= 0 ? '▲' : '▼'} ${returnPct.abs().toStringAsFixed(2)}%',
+            badgeColor: profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
+          ),
+        CinemaFlatMetricRow(
+          label: context.tr('今年 NAV 达标线', 'Annual NAV Target'),
+          value: _fmtMoney(thisYearTargetUsd, currency, usdcny),
+          valueColor: CinemaColors.amber,
+          badge: '${thisYearNavPct.toStringAsFixed(1)}%',
+          badgeColor: thisYearNavPct >= 100
+              ? CinemaColors.mintGlow
+              : CinemaColors.amber,
+          onTap: widget.onJumpToFireTab,
+        ),
+        CinemaFlatMetricRow(
+          label: context.tr('今年入金完成度', 'YTD Deposit Pace'),
+          value:
+              '${_fmtMoney(ytdDep, currency, usdcny)} / ${_fmtMoney(planDep, currency, usdcny)}',
+          valueColor: CinemaColors.text,
+          badge: '${depPct.toStringAsFixed(0)}%',
+          badgeColor: CinemaColors.mintGlow,
+          onTap: () => _showAddDepositDialog(context),
+        ),
+        CinemaFlatMetricRow(
+          label: context.tr(
+            '杠杆与上盾（I/W ${iwPct.toStringAsFixed(1)}%）',
+            'Leverage · Shield (I/W ${iwPct.toStringAsFixed(1)}%)',
+          ),
+          value:
+              '${curLev.toStringAsFixed(2)}x · CTA ${ctaW.toStringAsFixed(0)}%',
+          valueColor: levColor,
+          badge: context.tr(
+            text(shd['headlineZh'], '护盾'),
+            text(shd['headlineEn'], 'Shield'),
+          ),
+          badgeColor: shdColor,
+          onTap: () => setState(() => _wealthTag = 'allocation'),
+        ),
+        CinemaFlatMetricRow(
+          label: context.tr('被动收入（股息 + TIPS）', 'Passive income'),
+          value: passiveAnnual != null
+              ? _fmtMoney(passiveAnnual, currency, usdcny)
+              : 'TIPS ${tipsW.toStringAsFixed(0)}%',
+          valueColor: CinemaColors.text,
+          badge: passiveYield != null
+              ? '${passiveYield.toStringAsFixed(2)}%'
+              : context.tr('查看日历', 'Calendar'),
+          badgeColor: CinemaColors.sky,
+          showDivider: false,
+          onTap: () => setState(() => _wealthTag = 'income'),
+        ),
+        const SizedBox(height: 14),
+
+        // 3. BREATHING EDGE-TO-EDGE NET WORTH CURVE (Snowball Screen 1/2 style!)
+        if (pts.length >= 2) ...[
+          RepaintBoundary(
+            key: _anonShareCardKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: wide ? 245 : 205,
+                  child: CustomPaint(
+                    painter: _CinemaWealthLedgerPainter(
+                      points: pts,
+                      targetNavUsd: (!_hideAmounts &&
+                              thisYearTargetUsd > 0 &&
+                              thisYearTargetUsd <= latest.nav * 2.5)
+                          ? thisYearTargetUsd
+                          : null,
+                      targetLabelZh: '今年达标线',
+                      targetLabelEn: 'Year Line',
+                      currency: currency,
+                      usdcny: usdcny,
+                      isZh: context.isChinese,
+                    ),
+                    size: Size(double.infinity, wide ? 245 : 205),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (final r in const [
+                ('YTD', 'YTD'),
+                ('1Y', '1Y'),
+                ('ALL', 'ALL'),
+              ]) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => setState(() => _chartRange = r.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _chartRange == r.$1
+                          ? const Color(0xFFEDF2F7)
+                          : const Color(0xFF131B26),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      r.$2,
+                      style: TextStyle(
+                        color: _chartRange == r.$1
+                            ? const Color(0xFF070C12)
+                            : CinemaColors.muted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
+              const Spacer(),
+              InkWell(
+                key: const ValueKey('portfolio-anon-share-btn'),
+                borderRadius: BorderRadius.circular(8),
+                onTap: _exportingAnonPng
+                    ? null
+                    : () async {
+                        final okMsg = context.tr(
+                          '已导出脱敏净值曲线图（金额自动隐藏）',
+                          'Exported anonymized wealth chart',
+                        );
+                        final failMsg = context.tr(
+                          '当前环境不支持直接下载图片',
+                          'PNG export requires browser',
+                        );
+                        final messenger = ScaffoldMessenger.maybeOf(context);
+                        setState(() => _exportingAnonPng = true);
+                        final prevHide = _hideAmounts;
+                        setState(() => _hideAmounts = true);
+                        await Future<void>.delayed(
+                          const Duration(milliseconds: 60),
+                        );
+                        final ok = await exportCinemaWidgetToPng(
+                          _anonShareCardKey,
+                          'thesisforge-wealth-anon.png',
+                        );
+                        fireTelemetryEvent(
+                          'share_card_export',
+                          tab: 'wealth',
+                          detail: 'anonymized',
+                        );
+                        if (!mounted) return;
+                        setState(() {
+                          _hideAmounts = prevHide;
+                          _exportingAnonPng = false;
+                        });
+                        messenger?.showSnackBar(
+                          SnackBar(content: Text(ok ? okMsg : failMsg)),
+                        );
+                      },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Text(
+                    context.tr('脱敏晒图', 'Anon PNG'),
+                    style: const TextStyle(
+                      color: CinemaColors.lilac,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _showFivePlanSettingsDialog(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Text(
+                    context.tr('调 5 项参数', 'Edit Plan'),
+                    style: const TextStyle(
+                      color: CinemaColors.muted,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+        ],
+
+        // 4. SNOWBALL SIGNATURE "ASK AI ABOUT YOUR PORTFOLIO >" BAR
+        if (widget.onOpenMcpConnector != null) ...[
+          CinemaAskAiBanner(
+            label: context.tr(
+              '用 Claude / MCP 审计我的组合与 13F 机构流向',
+              'Ask Claude about your portfolio & 13F flows',
+            ),
+            subtitle: context.tr(
+              '生成专属私有 Key，直连真实持仓体检（零券商凭证外泄）',
+              'Personal MCP Key · Private portfolio 13F audit (zero broker tokens)',
+            ),
+            onTap: widget.onOpenMcpConnector!,
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        // 5. FULL V5 LIFECYCLE COMMAND CENTER (Always open on wide Desktop; 1-tap expandable on Mobile!)
+        if (!wide)
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () =>
+                setState(() => _showFullV5Details = !_showFullV5Details),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Text(
+                    context.tr(
+                      '展开 V5 杠杆 / 上盾 / 下次入金详细指令',
+                      'Detailed V5 Leverage, Shield & Deposit Signals',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.muted,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _showFullV5Details
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: CinemaColors.muted,
+                    size: 19,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (wide || _showFullV5Details) ...[
+          const SizedBox(height: 6),
+          _buildAutomatedLifecycleCockpit(context, currency, usdcny),
+        ],
+      ],
+    );
+  }
+
+  // ── GUEST DEMO PREVIEW (Snowball-Style 5-Tag Clean Showcase!) ────────────
+
+  List<Map<String, dynamic>> _demoHoldingsForNav(double navUsd) {
+    final specs = <({String t, String n, String c, double w, double pnlPct, double sh})>[
+      (t: 'QQQ', n: 'Invesco QQQ Trust', c: 'equity', w: 46.0, pnlPct: 18.4, sh: 390),
+      (t: 'NVDA', n: 'NVIDIA Corporation', c: 'equity', w: 16.5, pnlPct: 31.2, sh: 520),
+      (t: 'MSFT', n: 'Microsoft Corporation', c: 'equity', w: 14.5, pnlPct: 14.8, sh: 150),
+      (t: 'DBMF', n: 'iMGP DBi Managed Futures', c: 'cta', w: 11.0, pnlPct: 6.4, sh: 1820),
+      (t: 'TIP', n: 'US Treasury TIPS 2034 (2.1%)', c: 'tips', w: 8.5, pnlPct: 3.1, sh: 350),
+      (t: 'XNAS', n: 'Xtrackers Nasdaq 100 UCITS', c: 'equity', w: 3.5, pnlPct: 12.6, sh: 260),
+    ];
+    return specs.map((s) {
+      final val = navUsd * (s.w / 100.0);
+      final cost = val / (1.0 + s.pnlPct / 100.0);
+      return <String, dynamic>{
+        'ticker': s.t,
+        'name': s.n,
+        'assetClass': s.c,
+        'marketValueUsd': val,
+        'weightPct': s.w,
+        'unrealizedPnlUsd': val - cost,
+        'unrealizedPct': s.pnlPct,
+        'quantity': s.sh,
+        'couponRate': s.c == 'tips' ? 0.02125 : null,
+        'maturity': s.c == 'tips' ? '2034-07-15' : '',
+      };
+    }).toList();
+  }
 
   Widget _buildDemoPreview(
     BuildContext context,
     AppCurrency currency,
     double usdcny,
   ) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
     final basePts = _buildSeries(isDemo: true);
     final sp = widget.syncedPlan;
     final baseLatest = basePts.last;
@@ -594,8 +1063,6 @@ class _InvestmentPortfolioCinemaPageState
     final annualDepPlanUsd = _demoAnnualDepOverrideUsd ??
         nullableNumber(sp?['annualDepositUsd']) ??
         60_000.0;
-    final annualSpendUsd = nullableNumber(sp?['annualSpendUsd']) ??
-        (targetRetireUsd * 0.04).clamp(24_000.0, 240_000.0);
     final demoAge = nullableNumber(sp?['age'])?.round() ?? 37;
     final demoRetireAge =
         nullableNumber(sp?['retireAge'])?.round() ??
@@ -629,6 +1096,9 @@ class _InvestmentPortfolioCinemaPageState
             )
             .toList();
     final latest = pts.last;
+    final demoProfit = latest.nav - latest.cumDeposit;
+    final demoRetPct =
+        latest.cumDeposit > 0 ? (demoProfit / latest.cumDeposit * 100.0) : 0.0;
     final demoYtdDepUsd = (annualDepPlanUsd * 0.867).roundToDouble();
     final annualNavPct = thisYearTargetUsd > 0
         ? (demoNavUsd / thisYearTargetUsd) * 100.0
@@ -636,95 +1106,163 @@ class _InvestmentPortfolioCinemaPageState
     final annualDepPct = annualDepPlanUsd > 0
         ? (demoYtdDepUsd / annualDepPlanUsd) * 100.0
         : 0.0;
-    final retirePct = targetRetireUsd > 0
-        ? (demoNavUsd / targetRetireUsd) * 100.0
-        : 0.0;
+    final demoHoldings = _demoHoldingsForNav(demoNavUsd);
+    final demoPassiveUsd = demoNavUsd * 0.0074;
     final isSyncedFromPlan = sp != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CinemaGlassCard(
+        // Snowball-style Horizontal Pill Tag Bar for instant clean browsing!
+        CinemaSegmentedTabs(
+          selected: _wealthTag,
+          items: [
+            (
+              id: 'overview',
+              icon: Icons.dashboard_outlined,
+              label: context.tr('总览', 'Overview'),
+            ),
+            (
+              id: 'holdings',
+              icon: Icons.view_list_rounded,
+              label: context.tr('持仓 (6)', 'Holdings'),
+            ),
+            (
+              id: 'allocation',
+              icon: Icons.donut_large_rounded,
+              label: context.tr('配置分布', 'Allocation'),
+            ),
+            (
+              id: 'income',
+              icon: Icons.payments_outlined,
+              label: context.tr('被动收入', 'Income'),
+            ),
+          ],
+          onSelected: (next) => setState(() => _wealthTag = next),
+        ),
+        const SizedBox(height: 12),
+
+        // Compact Snowball Recap-style Top Banner (Preserves exact test keys!)
+        Container(
           key: const ValueKey('portfolio-demo-banner'),
-          accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.42),
+          padding: EdgeInsets.symmetric(
+            horizontal: wide ? 16 : 13,
+            vertical: wide ? 12 : 11,
+          ),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E1520),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: CinemaColors.sky.withValues(alpha: 0.36),
+              width: 1,
+            ),
+          ),
           child: Wrap(
-            spacing: 12,
-            runSpacing: 12,
+            spacing: 10,
+            runSpacing: 8,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CinemaStatusBeacon(
-                      label: isSyncedFromPlan
-                          ? context.tr(
-                              '已同步你的退休规划 · 登录后接入真实持仓自动追踪',
-                              'PLAN SYNCED · SIGN IN TO TRACK REAL PORTFOLIO',
-                            )
-                          : context.tr(
-                              '我的财富主页 · 每天一眼看清今年 NAV 达标线与入金进度',
-                              'WEALTH HOME · TRACK ANNUAL NAV LINE & DEPOSIT PACE DAILY',
-                            ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: CinemaColors.mintGlow.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.auto_graph_rounded,
+                      size: 16,
                       color: CinemaColors.mintGlow,
-                      compact: true,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      context.tr(
-                        '先去第 2 页「退休规划」设好年龄、年入金与退休花销，组合会自动算好你的今年 NAV 达标线、入金完成度、I/W 状态与加/去杠杆及上盾指令。',
-                        'Set your age, annual savings & retirement spend in Tab 2 (Plan) — Wealth Home auto-tracks your annual NAV target line, deposit pace, I/W, leverage & shield signals.',
-                      ),
-                      style: const TextStyle(
-                        color: CinemaColors.text,
-                        fontSize: 13.2,
-                        fontWeight: FontWeight.w700,
-                        height: 1.4,
-                      ),
+                  ),
+                  const SizedBox(width: 10),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 560 : 260),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isSyncedFromPlan
+                              ? context.tr(
+                                  '已同步你的退休达标线 · 登录追踪真实持仓',
+                                  'Retirement Plan Synced · Sign In for Real NAV',
+                                )
+                              : context.tr(
+                                  '我的财富驾驶舱（样例演示）',
+                                  'Wealth Home · Live Interactive Demo',
+                                ),
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          context.tr(
+                            '每天 3 秒看清今年 NAV 达标线、入金进度、杠杆与上盾指令',
+                            'Track annual NAV line, deposit pace, leverage & shield in 3s',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               Wrap(
                 spacing: 8,
-                runSpacing: 8,
+                runSpacing: 6,
                 children: [
-                  FilledButton.icon(
+                  FilledButton(
                     key: const ValueKey('portfolio-demo-login-btn'),
                     style: FilledButton.styleFrom(
                       backgroundColor: CinemaColors.mintGlow,
                       foregroundColor: const Color(0xFF04120D),
-                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                      minimumSize: const Size(0, 34),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(9),
                       ),
                     ),
                     onPressed: widget.onRequestLogin,
-                    icon: const Icon(Icons.login_rounded, size: 17),
-                    label: Text(
+                    child: Text(
                       context.tr('登录追踪我的组合', 'Sign In Free'),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                  OutlinedButton.icon(
+                  OutlinedButton(
                     key: const ValueKey('portfolio-demo-plan-btn'),
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(
-                        color: CinemaColors.sky.withValues(alpha: 0.55),
+                        color: CinemaColors.sky.withValues(alpha: 0.5),
                       ),
                       foregroundColor: CinemaColors.sky,
-                      minimumSize: const Size(156, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      minimumSize: const Size(0, 34),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(9),
                       ),
                     ),
                     onPressed: widget.onJumpToFireTab,
-                    icon: const Icon(Icons.explore_outlined, size: 16),
-                    label: Text(
-                      context.tr('去算我的达标线 →', 'Simulate My Plan →'),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    child: Text(
+                      context.tr('算我的达标线 →', 'Simulate Plan →'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ],
@@ -732,45 +1270,103 @@ class _InvestmentPortfolioCinemaPageState
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        // Interactive 1-Second Guest Quick-Tune Strip (lets visitors drag their own numbers right on Home!)
-        CinemaGlassCard(
-          key: const ValueKey('portfolio-guest-quick-tune'),
-          padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        const SizedBox(height: 16),
+
+        if (_wealthTag == 'overview') ...[
+          // 1. PURE FLAT SNOWBALL HERO NET WORTH (Zero heavy box borders!)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.tune_rounded,
-                    size: 15,
-                    color: CinemaColors.mintGlow,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      context.tr(
-                        '免登录试算你的家庭资产（拖动滑块，下方今年 NAV 达标金线实时联动）',
-                        'Try Your Own Numbers Instantly (Drag Sliders to Update Annual NAV Target Live)',
-                      ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('当前净资产（样例）', 'Current value (demo)'),
                       style: const TextStyle(
-                        color: CinemaColors.text,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                        color: CinemaColors.muted,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 3),
+                    Text(
+                      _fmtMoney(demoNavUsd, currency, usdcny),
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 33,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.9,
+                        height: 1.08,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              LayoutBuilder(
+              InkWell(
+                key: const ValueKey('portfolio-guest-sliders-toggle'),
+                borderRadius: BorderRadius.circular(999),
+                onTap: () =>
+                    setState(() => _showGuestSliders = !_showGuestSliders),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (wide || _showGuestSliders)
+                        ? CinemaColors.mintGlow.withValues(alpha: 0.14)
+                        : const Color(0xFF131B26),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: (wide || _showGuestSliders)
+                          ? CinemaColors.mintGlow.withValues(alpha: 0.45)
+                          : Colors.white.withValues(alpha: 0.08),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.tune_rounded,
+                        size: 13.5,
+                        color: CinemaColors.mintGlow,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        context.tr('试算我的数字', 'Try My Numbers'),
+                        style: const TextStyle(
+                          color: CinemaColors.mintGlow,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Expandable Interactive 3-Slider Strip (Auto-open on Desktop, 1-tap clean on Mobile!)
+          if (wide || _showGuestSliders) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const ValueKey('portfolio-guest-quick-tune'),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0C121B),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+              ),
+              child: LayoutBuilder(
                 builder: (_, c) {
-                  final cols = c.maxWidth >= 780 ? 3 : 1;
+                  final cols = c.maxWidth >= 740 ? 3 : 1;
                   final w = (c.maxWidth - (cols - 1) * 14) / cols;
                   return Wrap(
                     spacing: 14,
-                    runSpacing: 6,
+                    runSpacing: 4,
                     children: [
                       SizedBox(
                         width: w,
@@ -795,7 +1391,8 @@ class _InvestmentPortfolioCinemaPageState
                           max: 250_000.0,
                           divisions: 48,
                           accent: CinemaColors.sky,
-                          onChanged: (v) => setState(() => _demoAnnualDepOverrideUsd = v),
+                          onChanged: (v) =>
+                              setState(() => _demoAnnualDepOverrideUsd = v),
                         ),
                       ),
                       SizedBox(
@@ -808,217 +1405,425 @@ class _InvestmentPortfolioCinemaPageState
                           max: 5_000_000.0,
                           divisions: 45,
                           accent: CinemaColors.amber,
-                          onChanged: (v) => setState(() => _demoRetireTargetOverrideUsd = v),
+                          onChanged: (v) =>
+                              setState(() => _demoRetireTargetOverrideUsd = v),
                         ),
                       ),
                     ],
                   );
                 },
               ),
-            ],
+            ),
+          ],
+          const SizedBox(height: 10),
+
+          // 2. RAZOR-CLEAN SNOWBALL HAIRLINE METRIC ROWS (Zero heavy card grid!)
+          CinemaFlatMetricRow(
+            label: context.tr('累计净赚', 'Total profit'),
+            value: _fmtMoney(demoProfit, currency, usdcny, signed: true),
+            valueColor: CinemaColors.mintGlow,
+            badge: '▲ ${demoRetPct.toStringAsFixed(1)}%',
+            badgeColor: CinemaColors.mintGlow,
           ),
-        ),
-        const SizedBox(height: 12),
-        // Demo 4 Automated Signal Cards Preview (Leading with Annual NAV Target Line & Deposit Completion!)
-        LayoutBuilder(
-          builder: (_, c) {
-            final cols = c.maxWidth >= 820 ? 4 : (c.maxWidth >= 520 ? 2 : 1);
-            final w = (c.maxWidth - (cols - 1) * 10) / cols;
-            return Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: w,
-                  child: _signalPreviewCard(
-                    title: context.tr('今年 NAV 达标线', 'Annual NAV Target'),
-                    badge: '${annualNavPct.toStringAsFixed(1)}%',
-                    bigValue:
-                        '${_fmtMoney(demoNavUsd, currency, usdcny)} / ${_fmtMoney(thisYearTargetUsd, currency, usdcny)}',
-                    detail: context.tr(
-                      '退休规划 $demoAge→$demoRetireAge岁 · 目标 ${_fmtMoney(targetRetireUsd, currency, usdcny)}（${retirePct.toStringAsFixed(1)}%）· 退休年花 ${_fmtMoney(annualSpendUsd, currency, usdcny)}',
-                      'Plan $demoAge→$demoRetireAge · Retire ${_fmtMoney(targetRetireUsd, currency, usdcny)} (${retirePct.toStringAsFixed(1)}%) · Spend ${_fmtMoney(annualSpendUsd, currency, usdcny)}/yr',
-                    ),
-                    accent: CinemaColors.amber,
-                  ),
-                ),
-                SizedBox(
-                  width: w,
-                  child: _signalPreviewCard(
-                    title: context.tr('今年入金达标完成度', 'Annual Deposit Pace'),
-                    badge: '${annualDepPct.toStringAsFixed(1)}%',
-                    bigValue:
-                        '${_fmtMoney(demoYtdDepUsd, currency, usdcny)} / ${_fmtMoney(annualDepPlanUsd, currency, usdcny)}',
-                    detail: context.tr(
-                      '自动统计今年净入金 vs 年度计划 · 联动 I/W 储蓄引擎（${(annualDepPlanUsd / math.max(1, demoNavUsd) * 100).toStringAsFixed(1)}%）',
-                      'Tracks YTD net deposits vs annual plan · I/W engine ${(annualDepPlanUsd / math.max(1, demoNavUsd) * 100).toStringAsFixed(1)}%',
-                    ),
-                    accent: CinemaColors.mintGlow,
-                  ),
-                ),
-                SizedBox(
-                  width: w,
-                  child: _signalPreviewCard(
-                    title: context.tr('杠杆状态指令', 'Leverage Signal'),
-                    badge: context.tr('保持现状 · 禁新借', 'Hold · No New Debt'),
-                    bigValue: '1.08x',
-                    detail: context.tr(
-                      'V5 安全上限 1.48x · 结合实时 10Y TIPS 与 Cash ERP 双门控自动判断加/去杠杆',
-                      'V5 Cap 1.48x · Live 10Y TIPS & Cash ERP dual-gate',
-                    ),
-                    accent: CinemaColors.sky,
-                  ),
-                ),
-                SizedBox(
-                  width: w,
-                  child: _signalPreviewCard(
-                    title: context.tr('上盾与防线状态', 'Shield Status'),
-                    badge: context.tr('需要补盾 · 配齐 CTA', 'Build CTA Shield'),
-                    bigValue: 'CTA 11%',
-                    detail: context.tr(
-                      '自动监控 CTA / TIPS 权重与期权尾盾门控，提示何时上盾或优先抄底',
-                      'Monitors CTA / TIPS weights & options shield gates',
-                    ),
-                    accent: CinemaColors.coral,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 14),
-        CinemaGlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    context.tr(
-                      '样例净值轨迹 · 累积净投入 vs 家庭总 NAV + 今年达标金线',
-                      'Demo Trajectory · Cumulative Net Deposits vs NAV + Annual Target Line',
-                    ),
-                    style: const TextStyle(
-                      color: CinemaColors.text,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  _pillTag(
-                    '${context.tr('今年 NAV 达标线', 'Year Target')} ${_fmtMoney(thisYearTargetUsd, currency, usdcny)}',
-                    CinemaColors.amber,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 245,
-                child: CustomPaint(
-                  painter: _CinemaWealthLedgerPainter(
-                    points: pts,
-                    targetNavUsd: thisYearTargetUsd <= latest.nav * 2.2
-                        ? thisYearTargetUsd
-                        : latest.nav * 1.15,
-                    targetLabelZh: '今年达标线',
-                    targetLabelEn: 'Year Line',
-                    currency: currency,
-                    usdcny: usdcny,
-                    isZh: context.isChinese,
-                  ),
-                  size: const Size(double.infinity, 245),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr(
-                  '样例终值 ${_fmtMoney(latest.nav, currency, usdcny)}（净赚 ${_fmtMoney(latest.nav - latest.cumDeposit, currency, usdcny, signed: true)}）· 登录后自动接入你的真实 IBKR 持仓或手工账本。',
-                  'Demo NAV ${_fmtMoney(latest.nav, currency, usdcny)} · Sign in to connect IBKR Flex or your manual ledger.',
-                ),
-                style: const TextStyle(color: CinemaColors.muted, fontSize: 11.5),
-              ),
-            ],
+          CinemaFlatMetricRow(
+            label: context.tr('今年 NAV 达标线', 'Annual NAV Target'),
+            value: _fmtMoney(thisYearTargetUsd, currency, usdcny),
+            valueColor: CinemaColors.amber,
+            badge: '${annualNavPct.toStringAsFixed(1)}%',
+            badgeColor: CinemaColors.amber,
+            onTap: widget.onJumpToFireTab,
           ),
-        ),
-        if (widget.onJumpToPulseTab != null ||
-            widget.onJumpToSmartMoneyTab != null) ...[
-          const SizedBox(height: 12),
-          CinemaGlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  context.tr(
-                    '全站免登录开放工具：',
-                    'Free Zero-Login Terminal Tools:',
-                  ),
-                  style: const TextStyle(
-                    color: CinemaColors.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: widget.onJumpToFireTab,
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: CinemaColors.borderBright),
-                        foregroundColor: CinemaColors.mintGlow,
-                        minimumSize: const Size(0, 32),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                      ),
-                      icon: const Icon(Icons.explore_outlined, size: 14),
-                      label: Text(
-                        context.tr('退休规划', 'Retirement Plan'),
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    if (widget.onJumpToPulseTab != null)
-                      OutlinedButton.icon(
-                        onPressed: widget.onJumpToPulseTab,
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: CinemaColors.borderBright),
-                          foregroundColor: CinemaColors.sky,
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        icon: const Icon(Icons.show_chart_rounded, size: 14),
-                        label: Text(
-                          context.tr('市场脉搏 · CTA · 期权盾', 'Market Pulse · CTA · Hedge'),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    if (widget.onJumpToSmartMoneyTab != null)
-                      OutlinedButton.icon(
-                        onPressed: widget.onJumpToSmartMoneyTab,
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: CinemaColors.borderBright),
-                          foregroundColor: CinemaColors.amber,
-                          minimumSize: const Size(0, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                        ),
-                        icon: const Icon(Icons.groups_outlined, size: 14),
-                        label: Text(
-                          context.tr('聪明钱 · 30 位大师 13F', 'Smart Money · 13F'),
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
+          CinemaFlatMetricRow(
+            label: context.tr('今年入金完成度', 'YTD Deposit Pace'),
+            value:
+                '${_fmtMoney(demoYtdDepUsd, currency, usdcny)} / ${_fmtMoney(annualDepPlanUsd, currency, usdcny)}',
+            valueColor: CinemaColors.text,
+            badge: '${annualDepPct.toStringAsFixed(0)}%',
+            badgeColor: CinemaColors.mintGlow,
+          ),
+          CinemaFlatMetricRow(
+            label: context.tr('杠杆与上盾指令', 'Leverage · Shield'),
+            value: '1.08x · CTA 11%',
+            valueColor: CinemaColors.sky,
+            badge: context.tr('补齐 CTA', 'Build CTA'),
+            badgeColor: CinemaColors.coral,
+            onTap: () => setState(() => _wealthTag = 'allocation'),
+          ),
+          CinemaFlatMetricRow(
+            label: context.tr('被动收入（股息 + TIPS）', 'Passive income'),
+            value: _fmtMoney(demoPassiveUsd, currency, usdcny),
+            valueColor: CinemaColors.text,
+            badge: '0.74%',
+            badgeColor: CinemaColors.muted,
+            showDivider: false,
+            onTap: () => setState(() => _wealthTag = 'income'),
+          ),
+          const SizedBox(height: 14),
+
+          // 3. BREATHING EDGE-TO-EDGE NAV CURVE (Snowball Screen 1/2 style!)
+          SizedBox(
+            height: wide ? 245 : 205,
+            child: CustomPaint(
+              painter: _CinemaWealthLedgerPainter(
+                points: pts,
+                targetNavUsd: thisYearTargetUsd <= latest.nav * 2.2
+                    ? thisYearTargetUsd
+                    : latest.nav * 1.15,
+                targetLabelZh: '今年达标线',
+                targetLabelEn: 'Year Line',
+                currency: currency,
+                usdcny: usdcny,
+                isZh: context.isChinese,
+              ),
+              size: Size(double.infinity, wide ? 245 : 205),
             ),
           ),
-        ],
+          const SizedBox(height: 16),
+
+          // 4. SNOWBALL SIGNATURE "ASK ABOUT YOUR PORTFOLIO >" AI BAR
+          if (widget.onOpenMcpConnector != null) ...[
+            CinemaAskAiBanner(
+              label: context.tr(
+                '用 Claude / MCP 分析我的美股组合与 13F 机构',
+                'Ask Claude about your portfolio & 13F flows',
+              ),
+              subtitle: context.tr(
+                '8 大美股/13F/CTA 实时工具免登录直连 · 登录后支持私有持仓审计',
+                '8 free live tools + optional Personal Key for private portfolio audit',
+              ),
+              onTap: widget.onOpenMcpConnector!,
+            ),
+            const SizedBox(height: 14),
+          ],
+        ] else if (_wealthTag == 'holdings')
+          _buildCleanHoldingsSection(context, demoHoldings, currency, usdcny)
+        else if (_wealthTag == 'allocation')
+          _buildSnowballAllocationSection(
+            context,
+            demoHoldings,
+            currency,
+            usdcny,
+            isDemo: true,
+          )
+        else
+          _buildGuestPassiveIncomePreview(
+            context,
+            demoPassiveUsd,
+            currency,
+            usdcny,
+          ),
+      ],
+    );
+  }
+
+  /// Snowball Screen 3 (`Diversification`) Donut Ring + Thin Fill Progress Bars!
+  Widget _buildSnowballAllocationSection(
+    BuildContext context,
+    List<Map<String, dynamic>> holdings,
+    AppCurrency currency,
+    double usdcny, {
+    required bool isDemo,
+  }) {
+    const slicePalette = [
+      Color(0xFF7C4DFF), // Snowball royal violet
+      Color(0xFF5CE0B5), // Obsidian mint
+      Color(0xFF64B5F6), // Snowball sky
+      Color(0xFFA855F7), // Electric lilac
+      Color(0xFFF2BC60), // Amber gold
+      Color(0xFFEC7B8A), // Coral
+      Color(0xFF64748B), // Cool slate
+    ];
+
+    final totalUsd = holdings.fold<double>(
+      0,
+      (s, h) => s + math.max(0.0, number(h['marketValueUsd'])),
+    );
+    final List<CinemaDonutSlice> slices = [];
+
+    if (_allocationGroup == 'asset_class') {
+      final byClass = <String, double>{};
+      for (final h in holdings) {
+        final cls = text(h['assetClass'], 'equity');
+        byClass[cls] = (byClass[cls] ?? 0) + math.max(0.0, number(h['marketValueUsd']));
+      }
+      final defs = <({String k, String lbl, String sub, Color c})>[
+        (k: 'equity', lbl: context.tr('权益', 'EQ'), sub: context.tr('美股核心成长与宽基', 'Core Equities & ETFs'), c: const Color(0xFF7C4DFF)),
+        (k: 'cta', lbl: 'CTA', sub: context.tr('管理期货趋势对冲 (DBMF/KMLM)', 'Managed Futures Hedge'), c: CinemaColors.mintGlow),
+        (k: 'tips', lbl: 'TIPS', sub: context.tr('美国抗通胀国债与固收', 'US Treasury TIPS'), c: CinemaColors.sky),
+        (k: 'options', lbl: context.tr('期权', 'OPT'), sub: context.tr('尾部危机保护性 Put', 'Protective Tail Puts'), c: CinemaColors.amber),
+      ];
+      for (final d in defs) {
+        final v = byClass[d.k] ?? 0;
+        if (v <= 0) continue;
+        slices.add(
+          CinemaDonutSlice(
+            id: d.k,
+            label: d.lbl,
+            subtitle: d.sub,
+            valueUsd: v,
+            pct: totalUsd > 0 ? (v / totalUsd * 100.0) : 0,
+            color: d.c,
+          ),
+        );
+      }
+    } else {
+      final sorted = [...holdings]
+        ..sort((a, b) => number(b['marketValueUsd']).compareTo(number(a['marketValueUsd'])));
+      for (int i = 0; i < math.min(6, sorted.length); i++) {
+        final h = sorted[i];
+        final v = math.max(0.0, number(h['marketValueUsd']));
+        if (v <= 0) continue;
+        slices.add(
+          CinemaDonutSlice(
+            id: text(h['ticker']),
+            label: text(h['ticker']),
+            subtitle: text(h['name'], text(h['ticker'])),
+            valueUsd: v,
+            pct: totalUsd > 0 ? (v / totalUsd * 100.0) : 0,
+            color: slicePalette[i % slicePalette.length],
+          ),
+        );
+      }
+      if (sorted.length > 6) {
+        final rest = sorted.skip(6).fold<double>(
+          0,
+          (s, h) => s + math.max(0.0, number(h['marketValueUsd'])),
+        );
+        if (rest > 0) {
+          slices.add(
+            CinemaDonutSlice(
+              id: 'other',
+              label: context.tr('其余', 'OTHER'),
+              subtitle: context.tr(
+                '其余 ${sorted.length - 6} 项持仓',
+                '${sorted.length - 6} other positions',
+              ),
+              valueUsd: rest,
+              pct: totalUsd > 0 ? (rest / totalUsd * 100.0) : 0,
+              color: slicePalette[6],
+            ),
+          );
+        }
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Snowball Screen 3 2-Way Segmented Pill Toggle ("By holdings" | "By asset class")
+        Container(
+          height: 36,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: const Color(0xFF131B26),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            children: [
+              for (final opt in [
+                ('holdings', context.tr('按个股持仓', 'By holdings')),
+                ('asset_class', context.tr('按资产大类', 'By asset class')),
+              ])
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => setState(() => _allocationGroup = opt.$1),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _allocationGroup == opt.$1
+                            ? Colors.white.withValues(alpha: 0.16)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        opt.$2,
+                        style: TextStyle(
+                          color: _allocationGroup == opt.$1
+                              ? CinemaColors.text
+                              : CinemaColors.muted,
+                          fontSize: 12.5,
+                          fontWeight: _allocationGroup == opt.$1
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        if (slices.isEmpty)
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Text(
+                context.tr(
+                  '连接 IBKR 或录入持仓后自动展示环形分布',
+                  'Connect IBKR to display portfolio diversification ring',
+                ),
+                style: const TextStyle(color: CinemaColors.muted, fontSize: 13),
+              ),
+            ),
+          )
+        else
+          CinemaDonutAllocationView(
+            slices: slices,
+            centerTitle: context.tr(
+              isDemo ? '样例总资产' : '总资产',
+              isDemo ? 'Demo NAV' : 'Total NAV',
+            ),
+            centerValue: _fmtMoney(totalUsd, currency, usdcny),
+            formatMoney: (v) => _fmtMoney(v, currency, usdcny),
+            onSliceTap: (s) {
+              if (_allocationGroup == 'holdings' &&
+                  s.id != 'other' &&
+                  s.id.isNotEmpty) {
+                widget.onOpenTickerSnapshot(s.id);
+              }
+            },
+          ),
+      ],
+    );
+  }
+
+  /// Snowball Screen 5 (`Calendar`) Clean Guest Passive Income Preview!
+  Widget _buildGuestPassiveIncomePreview(
+    BuildContext context,
+    double annualUsd,
+    AppCurrency currency,
+    double usdcny,
+  ) {
+    final months = const [
+      ('Jan', 0.14),
+      ('Mar', 0.18),
+      ('May', 0.05),
+      ('Jun', 0.12),
+      ('Jul', 0.11),
+      ('Sep', 0.15),
+      ('Oct', 0.11),
+      ('Dec', 0.14),
+    ];
+    final maxFrac = months.map((m) => m.$2).reduce(math.max);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          context.tr('年化被动收入（样例）', 'Annual income (demo)'),
+          style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          _fmtMoney(annualUsd, currency, usdcny),
+          style: const TextStyle(
+            color: CinemaColors.text,
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.8,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(height: 10),
+        CinemaFlatMetricRow(
+          dotColor: CinemaColors.sky,
+          label: context.tr('月均被动现金流', 'Monthly'),
+          value: _fmtMoney(annualUsd / 12.0, currency, usdcny),
+        ),
+        CinemaFlatMetricRow(
+          dotColor: CinemaColors.mintGlow,
+          label: context.tr('日均被动现金流', 'Daily'),
+          value: _fmtMoney(annualUsd / 365.0, currency, usdcny),
+        ),
+        CinemaFlatMetricRow(
+          dotColor: CinemaColors.amber,
+          label: context.tr('美债 TIPS 半年票息贡献', 'US TIPS Coupons'),
+          value: _fmtMoney(annualUsd * 0.24, currency, usdcny),
+        ),
+        CinemaFlatMetricRow(
+          dotColor: CinemaColors.lilac,
+          label: context.tr('组合现金流收益率', 'Portfolio Yield'),
+          value: '0.74%',
+          showDivider: false,
+        ),
+        const SizedBox(height: 20),
+        SizedBox(
+          height: 150,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: months.map((m) {
+              final amt = annualUsd * m.$2;
+              final barH = (m.$2 / maxFrac * 105.0).clamp(16.0, 105.0);
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Text(
+                        _fmtMoney(amt, currency, usdcny),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: CinemaColors.faint,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Container(
+                        height: barH,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              CinemaColors.sky.withValues(alpha: 0.85),
+                              CinemaColors.sky.withValues(alpha: 0.35),
+                            ],
+                          ),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(6),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        m.$1,
+                        style: const TextStyle(
+                          color: CinemaColors.muted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.tonal(
+          style: FilledButton.styleFrom(
+            backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.14),
+            foregroundColor: CinemaColors.mintGlow,
+            minimumSize: const Size(double.infinity, 42),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          ),
+          onPressed: widget.onRequestLogin,
+          child: Text(
+            context.tr(
+              '登录后自动同步真实分红、美债 TIPS 票息与期权收入',
+              'Sign In to Sync Live Dividends, US TIPS Coupons & Option Income',
+            ),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+          ),
+        ),
       ],
     );
   }
@@ -1078,75 +1883,6 @@ class _InvestmentPortfolioCinemaPageState
           ),
         ),
       ],
-    );
-  }
-
-  Widget _signalPreviewCard({
-    required String title,
-    required String badge,
-    required String bigValue,
-    required String detail,
-    required Color accent,
-  }) {
-    return CinemaGlassCard(
-      padding: const EdgeInsets.all(13),
-      accentBorder: accent.withValues(alpha: 0.35),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 5,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  color: CinemaColors.muted,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: accent.withValues(alpha: 0.45)),
-                ),
-                child: Text(
-                  badge,
-                  style: TextStyle(
-                    color: accent,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            bigValue,
-            style: TextStyle(
-              color: accent,
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            detail,
-            style: const TextStyle(
-              color: CinemaColors.muted,
-              fontSize: 11.5,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -2032,196 +2768,6 @@ class _InvestmentPortfolioCinemaPageState
     );
   }
 
-  // ── HERO NET WORTH CURVE ───────────────────────────────────────────────────
-
-  Widget _buildAuthenticatedWealthHeroChart(
-    BuildContext context,
-    AppCurrency currency,
-    double usdcny, {
-    required bool hasIbkr,
-  }) {
-    final pts = _buildSeries(isDemo: false);
-    final latest = pts.isNotEmpty
-        ? pts.last
-        : const _WealthPoint('Now', 0, 0, 0);
-    final profit = latest.nav - latest.cumDeposit;
-    final returnPct =
-        latest.cumDeposit > 0 ? (profit / latest.cumDeposit * 100) : 0.0;
-    final compMap = asMap(_cockpit?['completion']);
-    final targetNav =
-        nullableNumber(compMap['thisYearNavTargetUsd']) ??
-        number(_goals['annualNavTargetUsd'] ?? _goals['targetRetirementNavUsd']);
-
-    return RepaintBoundary(
-      key: _anonShareCardKey,
-      child: CinemaGlassCard(
-        key: const ValueKey('portfolio-wealth-ledger-card'),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  context.tr(
-                    '净值曲线 vs 累计净投入本金 + 入金柱',
-                    'Total NAV vs Cumulative Net Deposits + Cashflow Bars',
-                  ),
-                  style: const TextStyle(
-                    color: CinemaColors.text,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final r in const ['ALL', 'YTD', '1Y'])
-                      InkWell(
-                        borderRadius: BorderRadius.circular(7),
-                        onTap: () => setState(() => _chartRange = r),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _chartRange == r
-                                ? CinemaColors.sky.withValues(alpha: 0.2)
-                                : Colors.white.withValues(alpha: 0.04),
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Text(
-                            r,
-                            style: TextStyle(
-                              color: _chartRange == r
-                                  ? CinemaColors.sky
-                                  : CinemaColors.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('portfolio-anon-share-btn'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: CinemaColors.lilac.withValues(
-                          alpha: 0.16,
-                        ),
-                        foregroundColor: CinemaColors.lilac,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        minimumSize: const Size(0, 28),
-                      ),
-                      onPressed: _exportingAnonPng
-                          ? null
-                          : () async {
-                              final okMsg = context.tr(
-                                '已导出脱敏净值曲线图（金额自动隐藏）',
-                                'Exported anonymized wealth chart',
-                              );
-                              final failMsg = context.tr(
-                                '当前环境不支持直接下载图片',
-                                'PNG export requires browser',
-                              );
-                              final messenger = ScaffoldMessenger.maybeOf(context);
-                              setState(() => _exportingAnonPng = true);
-                              final prevHide = _hideAmounts;
-                              setState(() => _hideAmounts = true);
-                              await Future<void>.delayed(
-                                const Duration(milliseconds: 60),
-                              );
-                              final ok = await exportCinemaWidgetToPng(
-                                _anonShareCardKey,
-                                'thesisforge-wealth-anon.png',
-                              );
-                              fireTelemetryEvent(
-                                'share_card_export',
-                                tab: 'wealth',
-                                detail: 'anonymized',
-                              );
-                              if (!mounted) return;
-                              setState(() {
-                                _hideAmounts = prevHide;
-                                _exportingAnonPng = false;
-                              });
-                              messenger?.showSnackBar(
-                                SnackBar(content: Text(ok ? okMsg : failMsg)),
-                              );
-                            },
-                      icon: const Icon(Icons.share_rounded, size: 13),
-                      label: Text(
-                        context.tr('脱敏晒图', 'Anon PNG'),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 14,
-              runSpacing: 6,
-              children: [
-                _miniParamBadge(
-                  context.tr('当前净值', 'NAV'),
-                  _fmtMoney(latest.nav, currency, usdcny),
-                  CinemaColors.mintGlow,
-                ),
-                _miniParamBadge(
-                  context.tr('累计净投入', 'Net Deposits'),
-                  _fmtMoney(latest.cumDeposit, currency, usdcny),
-                  CinemaColors.sky,
-                ),
-                _miniParamBadge(
-                  context.tr('累计净赚', 'Net Profit'),
-                  '${_fmtMoney(profit, currency, usdcny, signed: true)} (${returnPct >= 0 ? '+' : ''}${returnPct.toStringAsFixed(1)}%)',
-                  profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
-                ),
-                if (targetNav > 0)
-                  _miniParamBadge(
-                    context.tr('今年达标线', 'Annual Line'),
-                    _fmtMoney(targetNav, currency, usdcny),
-                    CinemaColors.amber,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 235,
-              child: CustomPaint(
-                painter: _CinemaWealthLedgerPainter(
-                  points: pts,
-                  targetNavUsd:
-                      (!_hideAmounts && targetNav > 0 && targetNav <= latest.nav * 2.5)
-                          ? targetNav
-                          : null,
-                  targetLabelZh: '今年达标线',
-                  targetLabelEn: 'Year Line',
-                  currency: currency,
-                  usdcny: usdcny,
-                  isZh: context.isChinese,
-                ),
-                size: const Size(double.infinity, 235),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   // ── SUB-TAB 1: ZERO-MODEL CLEAN HOLDINGS LIST ──────────────────────────────
 
   Widget _buildCleanHoldingsSection(
@@ -2255,7 +2801,7 @@ class _InvestmentPortfolioCinemaPageState
             ),
             const SizedBox(width: 10),
             FilledButton.tonal(
-              onPressed: () => setState(() => _bottomTab = 'broker'),
+              onPressed: () => setState(() => _wealthTag = 'settings'),
               child: Text(context.tr('配置 IBKR →', 'Setup IBKR →')),
             ),
           ],
@@ -2263,220 +2809,226 @@ class _InvestmentPortfolioCinemaPageState
       );
     }
 
-    final filtered = _holdingFilter == 'all'
-        ? holdings
-        : holdings
-            .where((h) => text(h['assetClass']) == _holdingFilter)
-            .toList();
+    final q = _holdingQuery.trim().toLowerCase();
+    final filtered = holdings.where((h) {
+      if (_holdingFilter != 'all' && text(h['assetClass']) != _holdingFilter) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final sym = text(h['ticker']).toLowerCase();
+        final nm = text(h['name']).toLowerCase();
+        if (!sym.contains(q) && !nm.contains(q)) return false;
+      }
+      return true;
+    }).toList();
 
-    String classLabel(String c) => switch (c) {
-      'cta' => context.tr('CTA 对冲', 'CTA Hedge'),
-      'tips' => context.tr('美债 / TIPS', 'US TIPS'),
-      'options' => context.tr('期权', 'Options'),
-      _ => context.tr('核心权益', 'Equity'),
-    };
-    Color classColor(String c) => switch (c) {
-      'cta' => CinemaColors.sky,
-      'tips' => CinemaColors.amber,
-      'options' => CinemaColors.lilac,
-      _ => CinemaColors.mintGlow,
-    };
-
-    return CinemaGlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: const BoxDecoration(
-              color: CinemaColors.surface2,
-              border: Border(bottom: BorderSide(color: CinemaColors.border)),
-            ),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final f in [
-                      ('all', context.tr('全部 (${holdings.length})', 'All (${holdings.length})')),
-                      ('equity', context.tr('核心权益', 'Equities')),
-                      ('cta', context.tr('CTA 对冲', 'CTA')),
-                      ('tips', context.tr('美债 TIPS', 'TIPS')),
-                      ('options', context.tr('期权', 'Options')),
-                    ])
-                      InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: () => setState(() => _holdingFilter = f.$1),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _holdingFilter == f.$1
-                                ? CinemaColors.mintGlow.withValues(alpha: 0.16)
-                                : CinemaColors.surface1,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: _holdingFilter == f.$1
-                                  ? CinemaColors.mintGlow
-                                  : CinemaColors.border,
-                            ),
-                          ),
-                          child: Text(
-                            f.$2,
-                            style: TextStyle(
-                              color: _holdingFilter == f.$1
-                                  ? CinemaColors.mintGlow
-                                  : CinemaColors.muted,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                Text(
-                  context.tr('点击股票查动态财报与 13F', 'Click stock for Financials & 13F'),
-                  style: const TextStyle(color: CinemaColors.faint, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          for (final pos in filtered.take(40))
-            Builder(
-              builder: (_) {
-                final sym = text(pos['ticker']);
-                final name = text(pos['name'], sym);
-                final cls = text(pos['assetClass'], 'equity');
-                final valUsd = number(pos['marketValueUsd']);
-                final wt = number(pos['weightPct']);
-                final pnl = nullableNumber(pos['unrealizedPnlUsd']);
-                final pnlPct = nullableNumber(pos['unrealizedPct']);
-                final qty = nullableNumber(pos['quantity']);
-                final coupon = nullableNumber(pos['couponRate']);
-                final mat = text(pos['maturity']);
-
-                return InkWell(
-                  onTap: (cls == 'equity' || cls == 'cta') && sym.isNotEmpty
-                      ? () => widget.onOpenTickerSnapshot(sym)
-                      : null,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 11,
+    // Snowball Screen 6: Pure borderless search + filter pills + hairline logo/name/value/gain rows!
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 38,
+                child: TextField(
+                  controller: _holdingSearchCtrl,
+                  onChanged: (v) => setState(() => _holdingQuery = v),
+                  style: const TextStyle(
+                    color: CinemaColors.text,
+                    fontSize: 13,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: const Color(0xFF131B26),
+                    hintText: context.tr('搜索代码或名称…', 'Search holdings…'),
+                    hintStyle: const TextStyle(
+                      color: CinemaColors.faint,
+                      fontSize: 13,
                     ),
-                    decoration: const BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(color: CinemaColors.border),
-                      ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      size: 17,
+                      color: CinemaColors.faint,
                     ),
-                    child: Row(
-                      children: [
-                        if (cls == 'tips')
-                          Container(
-                            width: 30,
-                            height: 30,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: CinemaColors.amber.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: CinemaColors.amber.withValues(alpha: 0.4),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.account_balance_rounded,
-                              size: 16,
-                              color: CinemaColors.amber,
-                            ),
-                          )
-                        else
-                          StockLogo(
-                            ticker: sym,
-                            palette: widget.palette,
-                            size: 30,
-                          ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 3,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    sym,
-                                    style: const TextStyle(
-                                      color: CinemaColors.text,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  _pillTag(classLabel(cls), classColor(cls)),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                cls == 'tips' && mat.isNotEmpty
-                                    ? '${coupon != null ? '${context.tr('票息', 'Coupon')} ${(coupon * 100).toStringAsFixed(2)}% · ' : ''}${context.tr('到期', 'Mat')} $mat · $name'
-                                    : '${qty != null && !_hideAmounts ? '${qty.toStringAsFixed(qty.truncateToDouble() == qty ? 0 : 1)} ${context.tr('股', 'sh')} · ' : ''}$name',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: CinemaColors.muted,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              '${_fmtMoney(valUsd, currency, usdcny)}  (${wt.toStringAsFixed(1)}%)',
-                              style: const TextStyle(
-                                color: CinemaColors.text,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                            if (pnl != null)
-                              Text(
-                                '${_fmtMoney(pnl, currency, usdcny, signed: true)}${pnlPct != null ? ' (${pnlPct >= 0 ? '+' : ''}${pnlPct.toStringAsFixed(1)}%)' : ''}',
-                                style: TextStyle(
-                                  color: pnl >= 0
-                                      ? CinemaColors.mintGlow
-                                      : CinemaColors.coral,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: BorderSide.none,
                     ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
-        ],
-      ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final f in [
+                ('all', context.tr('全部 (${holdings.length})', 'All (${holdings.length})')),
+                ('equity', context.tr('核心权益', 'Equities')),
+                ('cta', context.tr('CTA 对冲', 'CTA')),
+                ('tips', context.tr('美债 TIPS', 'TIPS')),
+                ('options', context.tr('期权', 'Options')),
+              ]) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => setState(() => _holdingFilter = f.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _holdingFilter == f.$1
+                          ? const Color(0xFFEDF2F7)
+                          : const Color(0xFF131B26),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      f.$2,
+                      style: TextStyle(
+                        color: _holdingFilter == f.$1
+                            ? const Color(0xFF070C12)
+                            : CinemaColors.muted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        for (final pos in filtered.take(40))
+          Builder(
+            builder: (_) {
+              final sym = text(pos['ticker']);
+              final name = text(pos['name'], sym);
+              final cls = text(pos['assetClass'], 'equity');
+              final valUsd = number(pos['marketValueUsd']);
+              final wt = number(pos['weightPct']);
+              final pnl = nullableNumber(pos['unrealizedPnlUsd']);
+              final pnlPct = nullableNumber(pos['unrealizedPct']);
+              final qty = nullableNumber(pos['quantity']);
+              final coupon = nullableNumber(pos['couponRate']);
+              final mat = text(pos['maturity']);
+
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: (cls == 'equity' || cls == 'cta') && sym.isNotEmpty
+                    ? () => widget.onOpenTickerSnapshot(sym)
+                    : null,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        width: 0.8,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      if (cls == 'tips')
+                        Container(
+                          width: 36,
+                          height: 36,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: CinemaColors.amber.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.account_balance_rounded,
+                            size: 18,
+                            color: CinemaColors.amber,
+                          ),
+                        )
+                      else
+                        StockLogo(
+                          ticker: sym,
+                          palette: widget.palette,
+                          size: 36,
+                        ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2.5),
+                            Text(
+                              cls == 'tips' && mat.isNotEmpty
+                                  ? '$sym · ${coupon != null ? '${(coupon * 100).toStringAsFixed(2)}% · ' : ''}$mat · ${wt.toStringAsFixed(1)}%'
+                                  : '$sym${qty != null && !_hideAmounts ? ' · ${qty.toStringAsFixed(qty.truncateToDouble() == qty ? 0 : 1)} ${context.tr('股', 'shares')}' : ''} · ${wt.toStringAsFixed(1)}%',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: CinemaColors.muted,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            _fmtMoney(valUsd, currency, usdcny),
+                            style: const TextStyle(
+                              color: CinemaColors.text,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          if (pnl != null)
+                            Text(
+                              '${_fmtMoney(pnl, currency, usdcny, signed: true)}${pnlPct != null ? ' ${pnlPct >= 0 ? '▲' : '▼'} ${pnlPct.abs().toStringAsFixed(1)}%' : ''}',
+                              style: TextStyle(
+                                color: pnl >= 0
+                                    ? CinemaColors.mintGlow
+                                    : CinemaColors.coral,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
     );
   }
 
@@ -2516,7 +3068,7 @@ class _InvestmentPortfolioCinemaPageState
           ),
           const SizedBox(width: 10),
           FilledButton.tonal(
-            onPressed: () => setState(() => _bottomTab = 'broker'),
+            onPressed: () => setState(() => _wealthTag = 'settings'),
             child: Text(context.tr('去同步 IBKR →', 'Sync IBKR →')),
           ),
         ],

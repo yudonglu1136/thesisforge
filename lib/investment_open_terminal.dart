@@ -333,7 +333,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           backgroundColor: CinemaColors.bgDeep,
           body: CinemaStageBackground(
             child: SafeArea(
-              bottom: !desktop,
+              bottom: false,
               child: desktop
                   ? Row(
                       children: [
@@ -348,15 +348,24 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                         ),
                       ],
                     )
-                  : Column(
+                  : Stack(
                       children: [
-                        _buildTopUtilityBar(context, desktop: false, compact: compact),
-                        Expanded(child: _buildScrollableBody(context, palette, compact: compact)),
+                        Column(
+                          children: [
+                            _buildTopUtilityBar(context, desktop: false, compact: compact),
+                            Expanded(child: _buildScrollableBody(context, palette, compact: compact)),
+                          ],
+                        ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: _buildMobileBottomNav(context, tabs),
+                        ),
                       ],
                     ),
             ),
           ),
-          bottomNavigationBar: desktop ? null : _buildMobileBottomNav(context, tabs),
         ),
       ),
     );
@@ -651,12 +660,14 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   }) {
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 18,
-        vertical: 9,
+        horizontal: compact ? 14 : 18,
+        vertical: compact ? 10 : 9,
       ),
-      decoration: const BoxDecoration(
-        color: Color(0xE8080D14),
-        border: Border(bottom: BorderSide(color: CinemaColors.border)),
+      decoration: BoxDecoration(
+        color: desktop ? const Color(0xE8080D14) : CinemaColors.bgDeep,
+        border: desktop
+            ? const Border(bottom: BorderSide(color: CinemaColors.border))
+            : null,
       ),
       child: Row(
         children: [
@@ -666,9 +677,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               height: 24,
               padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
-                color: CinemaColors.bgDeep,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: CinemaColors.borderBright),
+                color: CinemaColors.surface1,
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
               ),
               child: Image.asset(
                 thesisForgeMarkAsset,
@@ -676,22 +687,20 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 semanticLabel: context.tr('ThesisForge 品牌标识', 'ThesisForge logo'),
               ),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 'ThesisForge',
                 maxLines: 1,
-                overflow: TextOverflow.fade,
-                softWrap: false,
-                style: TextStyle(
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
                   color: CinemaColors.text,
-                  fontSize: compact ? 13 : 14.5,
+                  fontSize: 15.5,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.4,
                 ),
               ),
             ),
-            const SizedBox(width: 4),
           ] else ...[
             InkWell(
               key: const ValueKey('topbar-ticker-search'),
@@ -777,47 +786,29 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           if (!desktop)
             InkWell(
               key: const ValueKey('mobile-ticker-search'),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
               onTap: () => _openStockSheet(''),
-              child: Container(
-                width: 30,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: CinemaColors.surface1,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CinemaColors.border),
-                ),
-                child: const Icon(Icons.search_rounded, size: 15, color: CinemaColors.mintGlow),
+              child: const SizedBox(
+                width: 32,
+                height: 32,
+                child: Icon(Icons.search_rounded, size: 19, color: CinemaColors.text),
               ),
             ),
-          if (!desktop) const SizedBox(width: 4),
+          if (!desktop) const SizedBox(width: 2),
           if (!desktop)
             Tooltip(
               message: context.tr('接入 Claude / MCP', 'Connect AI / MCP'),
               child: InkWell(
                 key: const ValueKey('mobile-ai-mcp-btn'),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(999),
                 onTap: () => _openMcpConnector(),
-                child: Container(
-                  height: 30,
-                  padding: const EdgeInsets.symmetric(horizontal: 7),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: CinemaColors.mintGlow.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: CinemaColors.mintGlow.withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: const Text(
-                    'AI',
-                    style: TextStyle(
-                      color: CinemaColors.mintGlow,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.2,
-                    ),
+                child: const SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 18,
+                    color: CinemaColors.mintGlow,
                   ),
                 ),
               ),
@@ -836,18 +827,17 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 widget.language == AppLanguage.zh ? AppLanguage.en : AppLanguage.zh,
               ),
               child: Container(
-                height: 30,
+                height: 28,
                 alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(horizontal: 7),
                 decoration: BoxDecoration(
-                  color: CinemaColors.surface1,
+                  color: const Color(0xFF131B26),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CinemaColors.border),
                 ),
                 child: Text(
-                  widget.language == AppLanguage.zh ? 'EN' : '中文',
+                  widget.language == AppLanguage.zh ? 'EN' : '中',
                   style: const TextStyle(
-                    color: CinemaColors.mintGlow,
+                    color: CinemaColors.muted,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                   ),
@@ -864,30 +854,22 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           if (!desktop && _isAdmin) ...[
             InkWell(
               key: const ValueKey('mobile-admin-btn'),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
               onTap: () => _selectTab('admin'),
               child: Container(
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 7),
+                width: 28,
+                height: 28,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _tab == 'admin'
                       ? CinemaColors.amber.withValues(alpha: 0.22)
-                      : CinemaColors.surface1,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: _tab == 'admin'
-                        ? CinemaColors.amber.withValues(alpha: 0.55)
-                        : CinemaColors.border,
-                  ),
+                      : const Color(0xFF131B26),
+                  shape: BoxShape.circle,
                 ),
-                child: Text(
-                  context.tr('管理', 'Adm'),
-                  style: TextStyle(
-                    color: _tab == 'admin' ? CinemaColors.amber : CinemaColors.muted,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                  ),
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: 14.5,
+                  color: _tab == 'admin' ? CinemaColors.amber : CinemaColors.muted,
                 ),
               ),
             ),
@@ -899,9 +881,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               style: FilledButton.styleFrom(
                 backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.16),
                 foregroundColor: CinemaColors.mintGlow,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 13),
-                minimumSize: const Size(0, 30),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 13),
+                minimumSize: const Size(0, 28),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: widget.onRequestLogin,
@@ -913,15 +895,17 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           else
             InkWell(
               key: const ValueKey('topbar-account-pill'),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(999),
               onTap: () => _selectTab('wealth'),
               child: Container(
-                height: 30,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 9),
+                height: 28,
+                width: compact ? 28 : null,
+                padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 10),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: CinemaColors.mintGlow.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: CinemaColors.mintGlow.withValues(alpha: 0.38)),
+                  color: CinemaColors.mintGlow.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: CinemaColors.mintGlow.withValues(alpha: 0.4)),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -961,51 +945,78 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     );
   }
 
+  /// Snowball-style floating frosted-glass capsule bottom dock for Mobile.
   Widget _buildMobileBottomNav(BuildContext context, List<_NavTabSpec> tabs) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xF5080D14),
-        border: Border(top: BorderSide(color: CinemaColors.border)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: Row(
-            children: tabs.map((t) {
-              final active = _tab == t.id;
-              return Expanded(
-                child: InkWell(
-                  key: ValueKey('nav-mobile-${t.id}'),
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _selectTab(t.id),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          t.icon,
-                          size: 20,
-                          color: active ? CinemaColors.mintGlow : CinemaColors.muted,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          t.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: active ? CinemaColors.mintGlow : CinemaColors.muted,
-                            fontSize: 10.5,
-                            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xDC111722),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.13),
+                  width: 0.9,
                 ),
-              );
-            }).toList(),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: tabs.map((t) {
+                  final active = _tab == t.id;
+                  return Expanded(
+                    child: InkWell(
+                      key: ValueKey('nav-mobile-${t.id}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => _selectTab(t.id),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 170),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? Colors.white.withValues(alpha: 0.11)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              t.icon,
+                              size: 20,
+                              color: active ? CinemaColors.sky : CinemaColors.muted,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              t.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: active ? CinemaColors.sky : CinemaColors.muted,
+                                fontSize: 10.5,
+                                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
           ),
         ),
       ),
@@ -1082,6 +1093,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         onJumpToFireTab: () => _selectTab('plan'),
         onJumpToPulseTab: () => _selectTab('pulse'),
         onJumpToSmartMoneyTab: () => _selectTab('smart_money'),
+        onOpenMcpConnector: () => _openMcpConnector(
+          initialTab: widget.isAuthenticated ? 'private_key' : 'claude',
+        ),
         onLanguage: widget.onLanguage,
         onSwitchAccount: widget.onSwitchAccount,
         onUpdatePassword: widget.onUpdatePassword,
@@ -1121,9 +1135,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
 
     return SingleChildScrollView(
       controller: _scrollCtrl,
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 10 : 20,
-        vertical: compact ? 10 : 16,
+      padding: EdgeInsets.fromLTRB(
+        compact ? 14 : 20,
+        compact ? 6 : 16,
+        compact ? 14 : 20,
+        compact ? 94 : 24,
       ),
       child: Center(
         child: ConstrainedBox(

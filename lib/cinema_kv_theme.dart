@@ -144,7 +144,8 @@ void paintCinemaRefPill(
   tp.paint(canvas, Offset(anchorTopLeft.dx + 5, anchorTopLeft.dy + 2));
 }
 
-/// Sleek 38px single-row horizontal segmented pill switcher (Desktop & Mobile — zero 200px vertical bricks).
+/// Snowball-inspired sleek horizontal Pill Tag Bar (`Overview | Allocation | Holdings | Income`).
+/// High-contrast crisp off-white active pill on dark obsidian canvas; zero clunky nested boxes.
 class CinemaSegmentedTabs extends StatelessWidget {
   const CinemaSegmentedTabs({
     super.key,
@@ -159,64 +160,556 @@ class CinemaSegmentedTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 720;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Builder(
+              builder: (_) {
+                final item = items[i];
+                final active = item.id == selected;
+                return InkWell(
+                  key: ValueKey('seg-tab-${item.id}'),
+                  borderRadius: BorderRadius.circular(11),
+                  onTap: () => onSelected(item.id),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOutCubic,
+                    height: compact ? 35 : 36,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 13 : 14,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: active
+                          ? const Color(0xFFEDF2F7)
+                          : const Color(0xFF131B26),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: active
+                            ? const Color(0xFFEDF2F7)
+                            : Colors.white.withValues(alpha: 0.06),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!compact) ...[
+                          Icon(
+                            item.icon,
+                            size: 14,
+                            color: active
+                                ? const Color(0xFF070C12)
+                                : CinemaColors.muted,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: active
+                                ? const Color(0xFF070C12)
+                                : CinemaColors.muted,
+                            fontSize: compact ? 12.5 : 12.5,
+                            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Snowball-style clean flat hairline key-value row (zero nested card borders).
+class CinemaFlatMetricRow extends StatelessWidget {
+  const CinemaFlatMetricRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.valueColor = CinemaColors.text,
+    this.badge,
+    this.badgeColor,
+    this.dotColor,
+    this.showDivider = true,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+  final String? badge;
+  final Color? badgeColor;
+  final Color? dotColor;
+  final bool showDivider;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: showDivider
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: Colors.white.withValues(alpha: 0.06),
+                  width: 0.8,
+                ),
+              ),
+            )
+          : null,
+      child: Row(
+        children: [
+          if (dotColor != null) ...[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: dotColor!, width: 2),
+              ),
+            ),
+            const SizedBox(width: 9),
+          ],
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: CinemaColors.muted,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            flex: 0,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  value,
+                  style: TextStyle(
+                    color: valueColor,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (badge != null && badge!.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: (badgeColor ?? valueColor).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      badge!,
+                      style: TextStyle(
+                        color: badgeColor ?? valueColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+                if (onTap != null) ...[
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: CinemaColors.faint,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: row,
+    );
+  }
+}
+
+/// Snowball-style sleek full-width "Ask AI about your portfolio >" pill bar.
+class CinemaAskAiBanner extends StatelessWidget {
+  const CinemaAskAiBanner({
+    super.key,
+    required this.label,
+    this.subtitle,
+    required this.onTap,
+  });
+
+  final String label;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: const ValueKey('wealth-ask-ai-banner'),
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
       child: Container(
-        height: 38,
-        padding: const EdgeInsets.all(3),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
         decoration: BoxDecoration(
-          color: CinemaColors.glassSubtle,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: CinemaColors.border),
+          gradient: LinearGradient(
+            colors: [
+              CinemaColors.lilac.withValues(alpha: 0.09),
+              CinemaColors.mintGlow.withValues(alpha: 0.06),
+            ],
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+          ),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: CinemaColors.lilac.withValues(alpha: 0.42),
+            width: 1,
+          ),
         ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: items.map((item) {
-            final active = item.id == selected;
-            return InkWell(
-              key: ValueKey('seg-tab-${item.id}'),
-              borderRadius: BorderRadius.circular(7),
-              onTap: () => onSelected(item.id),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: active
-                      ? CinemaColors.mintGlow.withValues(alpha: 0.14)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(7),
-                  border: active
-                      ? Border.all(color: CinemaColors.mintGlow.withValues(alpha: 0.38))
-                      : null,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item.icon,
-                      size: 14.5,
-                      color: active ? CinemaColors.mintGlow : CinemaColors.muted,
+          children: [
+            const Icon(
+              Icons.auto_awesome_rounded,
+              size: 18,
+              color: CinemaColors.lilac,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(width: 6),
+                  ),
+                  if (subtitle != null && subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
                     Text(
-                      item.label,
+                      subtitle!,
                       maxLines: 1,
-                      style: TextStyle(
-                        color: active ? CinemaColors.text : CinemaColors.muted,
-                        fontSize: 12.5,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 11,
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-            );
-          }).toList(),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 19,
+              color: CinemaColors.lilac,
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class CinemaDonutSlice {
+  const CinemaDonutSlice({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.valueUsd,
+    required this.pct,
+    required this.color,
+  });
+
+  final String id;
+  final String label;
+  final String subtitle;
+  final double valueUsd;
+  final double pct;
+  final Color color;
+}
+
+/// Snowball-style clean Diversification Donut Ring + thin colored fill progress rows.
+class CinemaDonutAllocationView extends StatelessWidget {
+  const CinemaDonutAllocationView({
+    super.key,
+    required this.slices,
+    required this.centerTitle,
+    required this.centerValue,
+    required this.formatMoney,
+    this.onSliceTap,
+  });
+
+  final List<CinemaDonutSlice> slices;
+  final String centerTitle;
+  final String centerValue;
+  final String Function(double usd) formatMoney;
+  final ValueChanged<CinemaDonutSlice>? onSliceTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < 760;
+    final donut = SizedBox(
+      width: compact ? 236 : 256,
+      height: compact ? 236 : 256,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: Size(compact ? 236 : 256, compact ? 236 : 256),
+            painter: _CinemaDonutRingPainter(slices: slices),
+          ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                centerTitle,
+                style: const TextStyle(
+                  color: CinemaColors.faint,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                centerValue,
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    final listRows = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final s in slices)
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onSliceTap == null ? null : () => onSliceTap!(s),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: s.color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF161E2B),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          s.label,
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        formatMoney(s.valueUsd),
+                        style: const TextStyle(
+                          color: CinemaColors.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 52,
+                        child: Text(
+                          '${s.pct.toStringAsFixed(1)}%',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: SizedBox(
+                      height: 4.5,
+                      child: Stack(
+                        children: [
+                          Container(color: Colors.white.withValues(alpha: 0.06)),
+                          FractionallySizedBox(
+                            widthFactor: (s.pct / 100.0).clamp(0.01, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: s.color,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(child: donut),
+          const SizedBox(height: 16),
+          listRows,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        donut,
+        const SizedBox(width: 28),
+        Expanded(child: listRows),
+      ],
+    );
+  }
+}
+
+class _CinemaDonutRingPainter extends CustomPainter {
+  _CinemaDonutRingPainter({required this.slices});
+  final List<CinemaDonutSlice> slices;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final ringRadius = math.min(size.width, size.height) * 0.34;
+    const strokeW = 24.0;
+    final total = slices.fold<double>(0, (s, e) => s + math.max(0, e.pct));
+    if (total <= 0) {
+      canvas.drawCircle(
+        center,
+        ringRadius,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.08)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeW,
+      );
+      return;
+    }
+
+    var startAngle = -math.pi / 2;
+    const gap = 0.025;
+    for (final slice in slices) {
+      final frac = (math.max(0, slice.pct) / total).clamp(0.0, 1.0);
+      if (frac <= 0.002) continue;
+      final sweep = math.max(0.01, frac * math.pi * 2 - (slices.length > 1 ? gap : 0));
+      final paint = Paint()
+        ..color = slice.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeW
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: ringRadius),
+        startAngle,
+        sweep,
+        false,
+        paint,
+      );
+
+      // Clean outer percentage label for prominent slices (>= 8%)
+      if (slice.pct >= 8.0) {
+        final mid = startAngle + sweep / 2;
+        final labelR = ringRadius + strokeW * 0.5 + 18;
+        final pos = Offset(
+          center.dx + math.cos(mid) * labelR,
+          center.dy + math.sin(mid) * labelR,
+        );
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '${slice.pct.round()}%',
+            style: const TextStyle(
+              color: CinemaColors.muted,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(pos.dx - tp.width / 2, pos.dy - tp.height / 2));
+      }
+      startAngle += frac * math.pi * 2;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CinemaDonutRingPainter oldDelegate) =>
+      oldDelegate.slices != slices;
 }
 
 /// Sleek 38x22 Obsidian Toggle Switch replacing clunky Material 3 giant switch.
