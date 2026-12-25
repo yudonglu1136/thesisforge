@@ -8,16 +8,23 @@ import { buildGuruHoldingsMatrix } from "./investmentOpportunities.js";
 import { institutional13fInsightDetail, institutional13fInsights } from "./institutional13fInsights.js";
 import { gurus } from "./gurus.js";
 import { recordTelemetryEvent } from "./analytics/retentionTelemetry.js";
+import { buildWealthCockpitPayload } from "./portfolioGoalsRoutes.js";
+import {
+  MCP_ANON_RATE_LIMIT_PER_MIN,
+  MCP_AUTH_RATE_LIMIT_PER_MIN,
+  resolveMcpKeyBearer
+} from "./mcpApiKeys.js";
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = {
   name: "thesisforge-us-equity-mcp",
-  version: "2.0.0",
-  title: "ThesisForge US Equity, 13F, CTA & FIRE Terminal MCP"
+  version: "2.1.0",
+  title: "ThesisForge US Equity, 13F, CTA, FIRE & Personal Wealth MCP"
 };
 
+const PRIVATE_MCP_TOOLS = new Set(["get_my_wealth_cockpit", "audit_my_holdings_13f"]);
+
 const MCP_RATE_WINDOW_MS = 60_000;
-const MCP_MAX_CALLS_PER_MIN = 45;
 const mcpRateBuckets = new Map();
 
 function safeAsOf(raw) {
@@ -46,9 +53,9 @@ function cleanInstName(raw) {
   return s.replace(/\s{2,}/g, " ").replace(/[,.\s-]+$/g, "").trim().slice(0, 42);
 }
 
-function checkMcpRateLimit(ip) {
+function checkMcpRateLimit(bucketKey, maxPerMin = MCP_ANON_RATE_LIMIT_PER_MIN) {
   const now = Date.now();
-  const key = String(ip || "unknown").slice(0, 64);
+  const key = String(bucketKey || "unknown").slice(0, 80);
   const bucket = mcpRateBuckets.get(key) || { start: now, count: 0 };
   if (now - bucket.start > MCP_RATE_WINDOW_MS) {
     bucket.start = now;
@@ -57,7 +64,7 @@ function checkMcpRateLimit(ip) {
   bucket.count += 1;
   mcpRateBuckets.set(key, bucket);
   if (mcpRateBuckets.size > 4000) mcpRateBuckets.clear();
-  return bucket.count <= MCP_MAX_CALLS_PER_MIN;
+  return bucket.count <= maxPerMin;
 }
 
 function interpolateFireSurvival(matrix, colsUsd, rowsSpendUsd, capitalUsd, annualSpendUsd) {
@@ -246,21 +253,70 @@ export const MCP_TOOLS = [
       required: ["age", "depositAmountUsd"],
       additionalProperties: false
     }
+  },
+  {
+    name: "get_my_wealth_cockpit",
+    description:
+      "Get the authenticated investor's live personal wealth cockpit: consolidated NAV, this year's annual NAV target line & completion %, YTD deposit pace vs plan, savings-to-wealth (I/W) ratio, live V5 leverage & options shield action signals, and top holdings summary. Requires Authorization: Bearer tf_live_... Personal MCP API Key (zero raw broker tokens returned).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        includeHoldings: {
+          type: "boolean",
+          description: "Include top holdings breakdown (default true)."
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "audit_my_holdings_13f",
+    description:
+      "Cross-check the authenticated investor's real equity holdings against 8,810 SEC Form 13F institutional filers (2,223 active managers) and 30 Wall Street superinvestors to highlight institutional consensus buying, active-fund trimming, and single-stock concentration risks. Requires Authorization: Bearer tf_live_... Personal MCP API Key.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        maxHoldings: {
+          type: "integer",
+          minimum: 1,
+          maximum: 20,
+          description: "Maximum equity positions to audit (default 10)."
+        }
+      },
+      additionalProperties: false
+    }
   }
 ];
 
 const MCP_RESULT_CACHE_TTL_MS = 90_000;
 const mcpResultCache = new Map();
 
-export async function executeMcpTool(name, args = {}, { getInvestmentService = () => null } = {}) {
+export async function executeMcpTool(
+  name,
+  args = {},
+  { getInvestmentService = () => null, loadPortfolioDashboard = null, mcpAuth = null } = {}
+) {
   const asOf = safeAsOf();
+  if (PRIVATE_MCP_TOOLS.has(name)) {
+    return executeMcpToolUncached(name, args, {
+      getInvestmentService,
+      loadPortfolioDashboard,
+      mcpAuth,
+      asOf
+    });
+  }
   const cacheKey = `${asOf}|${name}|${JSON.stringify(args || {})}`;
   const now = Date.now();
   const cached = mcpResultCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
     return cached.value;
   }
-  const value = await executeMcpToolUncached(name, args, { getInvestmentService, asOf });
+  const value = await executeMcpToolUncached(name, args, {
+    getInvestmentService,
+    loadPortfolioDashboard,
+    mcpAuth: null,
+    asOf
+  });
   if (mcpResultCache.size > 300) {
     mcpResultCache.delete(mcpResultCache.keys().next().value);
   }
@@ -268,7 +324,11 @@ export async function executeMcpTool(name, args = {}, { getInvestmentService = (
   return value;
 }
 
-async function executeMcpToolUncached(name, args = {}, { getInvestmentService = () => null, asOf }) {
+async function executeMcpToolUncached(
+  name,
+  args = {},
+  { getInvestmentService = () => null, loadPortfolioDashboard = null, mcpAuth = null, asOf }
+) {
   const svc = getInvestmentService();
 
   switch (name) {
@@ -559,6 +619,130 @@ async function executeMcpToolUncached(name, args = {}, { getInvestmentService = 
       };
     }
 
+    case "get_my_wealth_cockpit": {
+      if (!mcpAuth?.user) {
+        return {
+          authenticated: false,
+          setupUrl: "https://www.thesisforge.tech/?ai=mcp",
+          message:
+            "This private tool reads your personal ThesisForge wealth cockpit. Sign in at https://www.thesisforge.tech/?ai=mcp -> Private Wealth MCP Key to generate a free Personal API Key (tf_live_...) and send it in the HTTP header: Authorization: Bearer <your_key>."
+        };
+      }
+      const cockpit = await buildWealthCockpitPayload({
+        user: mcpAuth.user,
+        loadPortfolioDashboard
+      });
+      const includeHoldings = args?.includeHoldings !== false;
+      const topHoldings = includeHoldings
+        ? (cockpit?.holdings || []).slice(0, 15).map((h) => ({
+            ticker: h.ticker,
+            name: h.name,
+            assetClass: h.assetClass,
+            weightPct: h.weightPct,
+            marketValueUsd: h.marketValueUsd,
+            unrealizedPct: h.unrealizedPct,
+            isTips: Boolean(h.isTips)
+          }))
+        : undefined;
+      return {
+        authenticated: true,
+        asOf: cockpit?.asOf || asOf,
+        sourceUrl: "https://www.thesisforge.tech/",
+        summary: cockpit?.summary || {},
+        allocation: cockpit?.allocation || {},
+        signals: cockpit?.signals || {},
+        goals: {
+          age: cockpit?.goals?.age ?? null,
+          retireAge: cockpit?.goals?.retireAge ?? null,
+          annualDepositPlanUsd: cockpit?.goals?.annualDepositPlanUsd ?? null,
+          retireTargetUsd: cockpit?.goals?.retireTargetUsd ?? null,
+          retireAnnualSpendUsd: cockpit?.goals?.retireAnnualSpendUsd ?? null
+        },
+        ...(includeHoldings ? { holdingsCount: (cockpit?.holdings || []).length, topHoldings } : {}),
+        privacyNote: "Sanitized portfolio snapshot only. Zero broker tokens, account numbers, or raw credentials are exposed."
+      };
+    }
+
+    case "audit_my_holdings_13f": {
+      if (!mcpAuth?.user) {
+        return {
+          authenticated: false,
+          setupUrl: "https://www.thesisforge.tech/?ai=mcp",
+          message:
+            "Generate a free Personal MCP API Key at https://www.thesisforge.tech/?ai=mcp (Private Wealth MCP Key tab) and pass Authorization: Bearer tf_live_... to cross-check your real holdings against 8,810 SEC 13F institutions and 30 superinvestors."
+        };
+      }
+      const cockpit = await buildWealthCockpitPayload({
+        user: mcpAuth.user,
+        loadPortfolioDashboard
+      });
+      const maxHoldings = Math.max(1, Math.min(20, Number(args?.maxHoldings || 10)));
+      const equityPositions = (cockpit?.holdings || [])
+        .filter((h) => h.assetClass === "equity" && h.ticker && !/^(CASH|USD|CNY|HKD|EUR)$/.test(h.ticker))
+        .slice(0, maxHoldings);
+
+      const guruMatrix = svc?.source
+        ? await Promise.resolve().then(() => buildGuruHoldingsMatrix(svc.source, asOf, null)).catch(() => null)
+        : null;
+      const catalog = svc?.source && typeof svc.source.guruCatalog === "function" ? svc.source.guruCatalog() : gurus;
+      const guruById = new Map(catalog.map((g) => [g.id, g]));
+
+      const audited = [];
+      for (const pos of equityPositions) {
+        const sym = cleanSymbol(pos.ticker);
+        const detail = svc?.source && sym
+          ? await Promise.resolve(institutional13fInsightDetail(svc.source, sym, asOf, null, "active")).catch(() => null)
+          : null;
+        const row = detail?.row || {};
+        const mRow = (guruMatrix?.rows || []).find((r) => String(r.ticker || "").toUpperCase() === sym);
+        const gHolders = (Array.isArray(mRow?.managers) ? mRow.managers : [])
+          .filter((m) => m.action !== "sold_out" && (m.shares == null || Number(m.shares) > 0))
+          .map((m) => {
+            const meta = guruById.get(m.guruId);
+            return {
+              guruId: m.guruId,
+              name: meta?.name || m.guruId,
+              weightPct: m.weight != null ? Number((Number(m.weight) * 100).toFixed(2)) : null,
+              action: m.action || ""
+            };
+          })
+          .sort((a, b) => Number(b.weightPct || 0) - Number(a.weightPct || 0))
+          .slice(0, 6);
+
+        const netFilers = row.netFilers != null ? Number(row.netFilers) : null;
+        const flags = [];
+        if (Number(pos.weightPct || 0) >= 15) flags.push("SINGLE_POSITION_OVER_15PCT");
+        if (netFilers != null && netFilers < -5) flags.push("ACTIVE_13F_NET_SELLING");
+        if (netFilers != null && netFilers > 5 && gHolders.length >= 2) flags.push("HIGH_CONVICTION_CONSENSUS");
+
+        audited.push({
+          ticker: sym,
+          portfolioWeightPct: pos.weightPct ?? null,
+          marketValueUsd: pos.marketValueUsd ?? null,
+          unrealizedPct: pos.unrealizedPct ?? null,
+          active13f: {
+            reportDate: detail?.reportDate || null,
+            activeHolders: row.holders ?? null,
+            increases: row.increases ?? null,
+            reductions: row.reductions ?? null,
+            netFilers,
+            consensus: netFilers == null ? "UNAVAILABLE" : netFilers >= 0 ? "NET_BUY" : "NET_SELL"
+          },
+          trackedGurusHolding: gHolders,
+          flags
+        });
+      }
+
+      return {
+        authenticated: true,
+        asOf,
+        sourceUrl: "https://www.thesisforge.tech/?view=smart-money",
+        totalNavUsd: cockpit?.summary?.totalNavUsd ?? null,
+        auditedEquityCount: audited.length,
+        holdingsAudit: audited
+      };
+    }
+
     default:
       throw Object.assign(new Error(`Unknown MCP tool: ${name}`), { code: -32601 });
   }
@@ -574,22 +758,32 @@ function setMcpCorsHeaders(response) {
   response.setHeader("Cache-Control", "no-store");
 }
 
-export function mountMcpRoutes(app, { getInvestmentService = () => null } = {}) {
+export function mountMcpRoutes(
+  app,
+  { getInvestmentService = () => null, loadPortfolioDashboard = null } = {}
+) {
   const manifestPayload = () => ({
     ok: true,
     name: SERVER_INFO.name,
     version: SERVER_INFO.version,
     title: SERVER_INFO.title,
     description:
-      "Connect Claude, ChatGPT, or Cursor directly to ThesisForge's proprietary US equity financial terminal: 8,185 US stocks PIT 10Y financials & dividends, 8,810 SEC 13F institutions, 30 master superinvestors, daily DBMF x KMLM CTA futures positioning, US Macro Quality & Net Buyback ex-SBC, and 45-year FIRE survival engine.",
+      "Connect Claude, ChatGPT, or Cursor directly to ThesisForge's proprietary US equity financial terminal: 8,185 US stocks PIT 10Y financials & dividends, 8,810 SEC 13F institutions, 30 master superinvestors, daily DBMF x KMLM CTA futures positioning, US Macro Quality & Net Buyback ex-SBC, 45-year FIRE survival engine, and optional authenticated Personal Wealth Cockpit & 13F Portfolio Audit.",
     protocolVersion: MCP_PROTOCOL_VERSION,
     transport: "streamable-http",
     endpoint: "https://www.thesisforge.tech/mcp",
     openapiUrl: "https://www.thesisforge.tech/openapi.json",
     llmsTxtUrl: "https://www.thesisforge.tech/llms.txt",
     toolsCount: MCP_TOOLS.length,
-    authentication: { type: "none", note: "Public read-only financial data tools are 100% free (45 req/min per IP)." },
-    tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description }))
+    authentication: {
+      type: "optional_bearer",
+      note: `8 public research tools are 100% free without login (${MCP_ANON_RATE_LIMIT_PER_MIN} req/min). Pass Authorization: Bearer tf_live_... for ${MCP_AUTH_RATE_LIMIT_PER_MIN} req/min + 2 private personal wealth tools (get_my_wealth_cockpit & audit_my_holdings_13f).`
+    },
+    tools: MCP_TOOLS.map((t) => ({
+      name: t.name,
+      requiresAuth: PRIVATE_MCP_TOOLS.has(t.name),
+      description: t.description
+    }))
   });
 
   const handleInfoGet = (_req, res) => {
@@ -606,11 +800,14 @@ export function mountMcpRoutes(app, { getInvestmentService = () => null } = {}) 
   const handleRpcPost = async (request, response) => {
     setMcpCorsHeaders(response);
     const ip = request.headers["x-forwarded-for"] || request.socket?.remoteAddress || "unknown";
-    if (!checkMcpRateLimit(ip)) {
+    const mcpAuth = resolveMcpKeyBearer(request.headers?.authorization);
+    const bucketKey = mcpAuth ? `key:${mcpAuth.userHash}` : `ip:${String(ip).slice(0, 64)}`;
+    const maxPerMin = mcpAuth ? MCP_AUTH_RATE_LIMIT_PER_MIN : MCP_ANON_RATE_LIMIT_PER_MIN;
+    if (!checkMcpRateLimit(bucketKey, maxPerMin)) {
       response.status(429).json({
         jsonrpc: "2.0",
         id: request.body?.id ?? null,
-        error: { code: -32029, message: "Rate limit exceeded (45 MCP requests/minute)." }
+        error: { code: -32029, message: `Rate limit exceeded (${maxPerMin} MCP requests/minute).` }
       });
       return;
     }
@@ -643,7 +840,7 @@ export function mountMcpRoutes(app, { getInvestmentService = () => null } = {}) 
             capabilities: { tools: { listChanged: false } },
             serverInfo: SERVER_INFO,
             instructions:
-              "Use ThesisForge MCP tools to answer questions about US stock financials, dividends, SEC 13F institutional flows, 30 superinvestors (e.g. Warren Buffett), daily DBMF/KMLM CTA futures positioning, US Macro Quality / Net Buyback ex-SBC, and 45-year FIRE retirement survival stress tests. Always cite thesisforge.tech links when helpful."
+              "Use ThesisForge MCP tools to answer questions about US stock financials, dividends, SEC 13F institutional flows, 30 superinvestors (e.g. Warren Buffett), daily DBMF/KMLM CTA futures positioning, US Macro Quality / Net Buyback ex-SBC, 45-year FIRE survival stress tests, and (when authenticated with a Personal MCP API Key) the investor's live personal wealth cockpit & 13F holdings audit. Always cite thesisforge.tech links when helpful."
           }
         });
         return;
@@ -668,13 +865,18 @@ export function mountMcpRoutes(app, { getInvestmentService = () => null } = {}) 
         const toolArgs = params?.arguments && typeof params.arguments === "object" ? params.arguments : {};
         try {
           recordTelemetryEvent({
-            visitorId: `mcp_${String(ip).slice(0, 24)}`,
+            visitorId: mcpAuth ? `mcpk_${mcpAuth.userHash.slice(0, 18)}` : `mcp_${String(ip).slice(0, 24)}`,
+            userHash: mcpAuth?.userHash || null,
             event: "mcp_tool_call",
             tab: "mcp",
             detail: toolName
           });
         } catch {}
-        const resultData = await executeMcpTool(toolName, toolArgs, { getInvestmentService });
+        const resultData = await executeMcpTool(toolName, toolArgs, {
+          getInvestmentService,
+          loadPortfolioDashboard,
+          mcpAuth
+        });
         response.json({
           jsonrpc: "2.0",
           id,

@@ -7,6 +7,8 @@ Future<void> showCinemaMcpConnectorModal(
   BuildContext context, {
   required ApiClient api,
   String initialTab = 'claude',
+  bool isAuthenticated = false,
+  VoidCallback? onRequestLogin,
 }) async {
   fireTelemetryEvent('mcp_modal_open', tab: 'mcp', detail: initialTab);
   await showDialog<void>(
@@ -15,6 +17,8 @@ Future<void> showCinemaMcpConnectorModal(
     builder: (dialogCtx) => _CinemaMcpConnectorDialog(
       api: api,
       initialTab: initialTab,
+      isAuthenticated: isAuthenticated,
+      onRequestLogin: onRequestLogin,
     ),
   );
 }
@@ -23,10 +27,14 @@ class _CinemaMcpConnectorDialog extends StatefulWidget {
   const _CinemaMcpConnectorDialog({
     required this.api,
     this.initialTab = 'claude',
+    this.isAuthenticated = false,
+    this.onRequestLogin,
   });
 
   final ApiClient api;
   final String initialTab;
+  final bool isAuthenticated;
+  final VoidCallback? onRequestLogin;
 
   @override
   State<_CinemaMcpConnectorDialog> createState() =>
@@ -41,6 +49,16 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
   late String _tab = widget.initialTab;
   String? _copiedKey;
   Timer? _copiedResetTimer;
+
+  // Personal Private Wealth MCP Key state
+  bool _loadingKeyStatus = false;
+  bool _mutatingKey = false;
+  bool _hasPersonalKey = false;
+  String? _keyPreview;
+  String? _newlyGeneratedKey;
+  String? _keyLastUsedAt;
+  int _keyCallCount = 0;
+  String? _keyError;
 
   // Live Playground state
   String _selectedTool = 'get_us_market_pulse';
@@ -62,6 +80,87 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
       _playgroundAutoRan = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_runLiveTool());
+      });
+    } else if (_tab == 'private_key' && widget.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadPersonalKeyStatus());
+      });
+    }
+  }
+
+  Future<void> _loadPersonalKeyStatus() async {
+    if (!widget.isAuthenticated) return;
+    setState(() {
+      _loadingKeyStatus = true;
+      _keyError = null;
+    });
+    try {
+      final res = await widget.api.getJson('/api/user/mcp-key');
+      if (!mounted) return;
+      setState(() {
+        _loadingKeyStatus = false;
+        _hasPersonalKey = res['hasKey'] == true;
+        _keyPreview = res['keyPreview']?.toString();
+        _keyLastUsedAt = res['lastUsedAt']?.toString();
+        _keyCallCount = nullableNumber(res['callCount'])?.round() ?? 0;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _loadingKeyStatus = false;
+        _keyError = err.toString();
+      });
+    }
+  }
+
+  Future<void> _rotatePersonalKey() async {
+    if (!widget.isAuthenticated || _mutatingKey) return;
+    setState(() {
+      _mutatingKey = true;
+      _keyError = null;
+    });
+    try {
+      final res = await widget.api.postJson('/api/user/mcp-key', const {});
+      if (!mounted) return;
+      setState(() {
+        _mutatingKey = false;
+        _hasPersonalKey = true;
+        _newlyGeneratedKey = res['apiKey']?.toString();
+        _keyPreview = res['keyPreview']?.toString();
+        _keyLastUsedAt = null;
+        _keyCallCount = 0;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _mutatingKey = false;
+        _keyError = err.toString();
+      });
+    }
+  }
+
+  Future<void> _revokePersonalKey() async {
+    if (!widget.isAuthenticated || _mutatingKey) return;
+    setState(() {
+      _mutatingKey = true;
+      _keyError = null;
+    });
+    try {
+      await widget.api.deleteJson('/api/user/mcp-key');
+      if (!mounted) return;
+      setState(() {
+        _mutatingKey = false;
+        _hasPersonalKey = false;
+        _newlyGeneratedKey = null;
+        _keyPreview = null;
+        _keyLastUsedAt = null;
+        _keyCallCount = 0;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _mutatingKey = false;
+        _keyError = err.toString();
       });
     }
   }
@@ -122,6 +221,20 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
       en: 'Deposit Split',
       descZh: 'V5 生命周期风险转移 × 估值阀门算法，输出今日新增现金精确买入拆分',
       descEn: 'V5 Lifecycle Risk-Transfer x CTA Valve exact dollar deposit split',
+    ),
+    (
+      id: 'get_my_wealth_cockpit',
+      zh: '我的财富驾驶舱',
+      en: 'My Wealth Cockpit',
+      descZh: '【私有 Key】读取你的今年 NAV 达标线、入金完成度、I/W、加减杠杆与上盾指令（零券商凭证外泄）',
+      descEn: '[Personal Key] Live annual NAV line, deposit pace, I/W, leverage & shield signals',
+    ),
+    (
+      id: 'audit_my_holdings_13f',
+      zh: '私人持仓 13F 体检',
+      en: 'My Holdings 13F Audit',
+      descZh: '【私有 Key】把你的真实股票持仓与 8,810 家 13F 主动机构与 30 位大师实时交叉体检',
+      descEn: '[Personal Key] Cross-check your real holdings against active 13F managers & 30 gurus',
     ),
   ];
 
@@ -276,11 +389,18 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
                         : context.tr('ChatGPT GPT', 'ChatGPT API'),
                   ),
                   (
+                    id: 'private_key',
+                    icon: Icons.vpn_key_rounded,
+                    label: compact
+                        ? context.tr('私有Key', 'My Key')
+                        : context.tr('私有财富 Key', 'Private Key'),
+                  ),
+                  (
                     id: 'playground',
                     icon: Icons.play_circle_outline_rounded,
                     label: compact
                         ? context.tr('在线实测', 'Live Test')
-                        : context.tr('在线实测 8 工具', 'Live Playground'),
+                        : context.tr('实测 10 工具', 'Live Playground'),
                   ),
                 ],
                 onSelected: (next) {
@@ -288,6 +408,8 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
                   if (next == 'playground' && !_playgroundAutoRan && !_runningTool) {
                     _playgroundAutoRan = true;
                     unawaited(_runLiveTool());
+                  } else if (next == 'private_key' && widget.isAuthenticated && !_loadingKeyStatus) {
+                    unawaited(_loadPersonalKeyStatus());
                   }
                 },
               ),
@@ -303,6 +425,7 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
                 child: switch (_tab) {
                   'cursor' => _buildCursorTab(compact),
                   'chatgpt' => _buildChatGptTab(compact),
+                  'private_key' => _buildPrivateKeyTab(compact),
                   'playground' => _buildPlaygroundTab(compact),
                   _ => _buildClaudeTab(compact),
                 },
@@ -382,7 +505,7 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
                         ),
                       ),
                       child: Text(
-                        context.tr('免费免登录 · 45次/分', 'Free · 45 req/min'),
+                        context.tr('免费 8 工具 + 私有财富 Key', '8 Free Tools + Private Key'),
                         style: const TextStyle(
                           color: CinemaColors.mintGlow,
                           fontSize: 10.5,
@@ -713,6 +836,283 @@ class _CinemaMcpConnectorDialogState extends State<_CinemaMcpConnectorDialog> {
         ),
         const SizedBox(height: 14),
         _buildPowerPromptsSection(),
+      ],
+    );
+  }
+
+  Widget _buildPrivateKeyTab(bool compact) {
+    final activeKeyOrPlaceholder = _newlyGeneratedKey ?? '<YOUR_TF_LIVE_KEY>';
+    final authClaudeDesktopJson = '''{
+  "mcpServers": {
+    "thesisforge": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://www.thesisforge.tech/mcp",
+        "--header",
+        "Authorization:Bearer $activeKeyOrPlaceholder"
+      ]
+    }
+  }
+}''';
+    final authCursorJson = '''{
+  "mcpServers": {
+    "thesisforge": {
+      "url": "https://www.thesisforge.tech/mcp",
+      "headers": {
+        "Authorization": "Bearer $activeKeyOrPlaceholder"
+      }
+    }
+  }
+}''';
+    final privatePrompt = context.tr(
+      '调用 ThesisForge 的 get_my_wealth_cockpit 和 audit_my_holdings_13f：对照我今年 NAV 达标线和入金进度，结合 2,223 家主动基金与 30 位大师最新 13F 增减仓，指出我当前持仓最大的集中度风险，并告诉我本周该加仓、去杠杆还是补对冲。',
+      'Call ThesisForge get_my_wealth_cockpit and audit_my_holdings_13f. Review my annual NAV target line & YTD deposit pace, cross-check my real holdings against 2,223 active 13F managers & 30 superinvestors, flag concentration risks, and summarize this week’s risk action.',
+    );
+
+    if (!widget.isAuthenticated) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CinemaGlassCard(
+            key: const ValueKey('mcp-private-key-guest-card'),
+            accentBorder: CinemaColors.amber.withValues(alpha: 0.45),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.tr(
+                    '让 Claude 直接审计你的私人财富驾驶舱与真实持仓（零券商凭证外泄）',
+                    'Let Claude Audit Your Live Wealth Cockpit & Holdings (Zero Broker Tokens Exposed)',
+                  ),
+                  style: const TextStyle(
+                    color: CinemaColors.amber,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  context.tr(
+                    '免费登录后生成你专属的 Personal MCP API Key（tf_live_...），立刻解锁：① 限频提升至 240 次/分；② get_my_wealth_cockpit 实时查询今年 NAV 达标线与上盾信号；③ audit_my_holdings_13f 用 8,810 家机构与 30 位大师 13F 实时体检你的真实持仓。',
+                    'Sign in free to mint a Personal MCP Key (tf_live_...) and unlock: (1) 240 req/min quota; (2) get_my_wealth_cockpit for live annual NAV line & shield signals; (3) audit_my_holdings_13f to cross-check your holdings against 8,810 13F filers & 30 gurus.',
+                  ),
+                  style: const TextStyle(
+                    color: CinemaColors.text,
+                    fontSize: 12.5,
+                    height: 1.55,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  key: const ValueKey('mcp-private-key-login-btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: CinemaColors.mintGlow,
+                    foregroundColor: const Color(0xFF04120D),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  ),
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onRequestLogin?.call();
+                  },
+                  icon: const Icon(Icons.login_rounded, size: 17),
+                  label: Text(
+                    context.tr('15 秒免费登录并生成专属 Key', 'Sign In Free to Generate Personal Key'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CinemaGlassCard(
+          key: const ValueKey('mcp-private-key-auth-card'),
+          accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.4),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr('你的专属私有财富 MCP Key', 'Your Personal Wealth MCP API Key'),
+                        style: const TextStyle(
+                          color: CinemaColors.mintGlow,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _loadingKeyStatus
+                            ? context.tr('正在读取密钥状态…', 'Loading key status...')
+                            : _hasPersonalKey
+                                ? context.tr(
+                                    '当前有效：${_keyPreview ?? "tf_live_••••"} · 累计调用 $_keyCallCount 次 · 240 次/分${_keyLastUsedAt != null ? " · 最近调用 ${_keyLastUsedAt!.substring(0, 10)}" : ""}',
+                                    'Active: ${_keyPreview ?? "tf_live_••••"} · $_keyCallCount calls · 240 req/min',
+                                  )
+                                : context.tr(
+                                    '尚未生成密钥 · 点击右侧按钮立刻生成（仅展示一次，后端只存 SHA-256 哈希）',
+                                    'No key yet · Click to generate (shown once; server stores SHA-256 hash only)',
+                                  ),
+                        style: const TextStyle(
+                          color: CinemaColors.muted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton.icon(
+                        key: const ValueKey('mcp-generate-key-btn'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: CinemaColors.mintGlow,
+                          foregroundColor: const Color(0xFF04120D),
+                          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                        ),
+                        onPressed: _mutatingKey ? null : _rotatePersonalKey,
+                        icon: const Icon(Icons.key_rounded, size: 15),
+                        label: Text(
+                          _hasPersonalKey
+                              ? context.tr('重置生成新 Key', 'Rotate Key')
+                              : context.tr('生成专属 Key', 'Generate Key'),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (_hasPersonalKey)
+                        OutlinedButton(
+                          key: const ValueKey('mcp-revoke-key-btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: CinemaColors.coral,
+                            side: BorderSide(color: CinemaColors.coral.withValues(alpha: 0.55)),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          ),
+                          onPressed: _mutatingKey ? null : _revokePersonalKey,
+                          child: Text(
+                            context.tr('吊销', 'Revoke'),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              if (_keyError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _keyError!,
+                  style: const TextStyle(color: CinemaColors.coral, fontSize: 11.5),
+                ),
+              ],
+              if (_newlyGeneratedKey != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: CinemaColors.amber.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: CinemaColors.amber.withValues(alpha: 0.5)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              context.tr(
+                                '请立即复制保存（关闭窗口后不再明文显示）：',
+                                'Copy now (shown only once for security):',
+                              ),
+                              style: const TextStyle(
+                                color: CinemaColors.amber,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SelectableText(
+                              _newlyGeneratedKey!,
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonal(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: CinemaColors.amber.withValues(alpha: 0.2),
+                          foregroundColor: CinemaColors.amber,
+                        ),
+                        onPressed: () => _copyText(
+                          'new_personal_key',
+                          _newlyGeneratedKey!,
+                          context.tr('已复制专属 Personal MCP Key', 'Copied Personal MCP Key'),
+                        ),
+                        child: Text(
+                          _copiedKey == 'new_personal_key'
+                              ? context.tr('已复制', 'Copied')
+                              : context.tr('复制 Key', 'Copy Key'),
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _codeBlockCard(
+          title: context.tr(
+            '带私有授权的 Claude Desktop 配置 (claude_desktop_config.json)',
+            'Authenticated Claude Desktop Config (claude_desktop_config.json)',
+          ),
+          code: authClaudeDesktopJson,
+          copyKey: 'auth_claude_json',
+        ),
+        const SizedBox(height: 10),
+        _codeBlockCard(
+          title: context.tr(
+            '带私有授权的 Cursor / Windsurf 配置 (.cursor/mcp.json)',
+            'Authenticated Cursor / Windsurf Config (.cursor/mcp.json)',
+          ),
+          code: authCursorJson,
+          copyKey: 'auth_cursor_json',
+        ),
+        const SizedBox(height: 10),
+        _codeBlockCard(
+          title: context.tr(
+            '一键复制发给 Claude：私人持仓 13F 体检与本周风控审计',
+            'Paste into Claude: Personal Portfolio 13F & Weekly Risk Audit',
+          ),
+          code: privatePrompt,
+          copyKey: 'auth_private_prompt',
+        ),
       ],
     );
   }

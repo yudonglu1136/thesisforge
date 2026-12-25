@@ -195,11 +195,19 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             _openStockSheet(candidate);
           }
         });
-      } else if (aiParam == 'mcp' || aiParam == 'api' || aiParam == 'playground') {
+      } else if (aiParam == 'mcp' ||
+          aiParam == 'api' ||
+          aiParam == 'playground' ||
+          aiParam == 'key' ||
+          aiParam == 'private') {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             _openMcpConnector(
-              initialTab: aiParam == 'playground' ? 'playground' : 'claude',
+              initialTab: aiParam == 'playground'
+                  ? 'playground'
+                  : (aiParam == 'key' || aiParam == 'private')
+                      ? 'private_key'
+                      : 'claude',
             );
           }
         });
@@ -220,6 +228,8 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         context,
         api: widget.api,
         initialTab: initialTab,
+        isAuthenticated: widget.isAuthenticated,
+        onRequestLogin: widget.onRequestLogin,
       ),
     );
   }

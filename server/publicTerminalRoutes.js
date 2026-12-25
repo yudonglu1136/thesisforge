@@ -29,12 +29,36 @@ import { getTipsCatalogSnapshot } from "./tipsCatalog.js";
 import { gurus } from "./gurus.js";
 import {
   FOUNDING_MEMBER_SEAT_CAP,
-  countFoundingMembers
+  countFoundingMembers,
+  mountPublicBillingPlansRoute
 } from "./auth/entitlements.js";
-import { mountPublicTelemetryRoutes } from "./analytics/retentionTelemetry.js";
+import {
+  buildAnonymousVisitorId,
+  mountPublicTelemetryRoutes,
+  recordTelemetryEvent
+} from "./analytics/retentionTelemetry.js";
 import { mountDigestSubscriptionRoutes } from "./digestSubscriptions.js";
 import { mountMcpRoutes } from "./mcpServer.js";
 import { mountGeoDiscoverabilityRoutes } from "./geoDiscoverability.js";
+
+const PARTNER_REDIRECT_DEFAULTS = Object.freeze({
+  ibkr: {
+    envKey: "AFFILIATE_IBKR_URL",
+    fallbackUrl: "https://www.interactivebrokers.com/"
+  },
+  schwab: {
+    envKey: "AFFILIATE_SCHWAB_URL",
+    fallbackUrl: "https://www.schwab.com/international"
+  },
+  wise: {
+    envKey: "AFFILIATE_WISE_URL",
+    fallbackUrl: "https://wise.com/"
+  },
+  tradingview: {
+    envKey: "AFFILIATE_TRADINGVIEW_URL",
+    fallbackUrl: "https://www.tradingview.com/"
+  }
+});
 
 export const PUBLIC_EDGE_CACHE_HEADER =
   "public, s-maxage=300, stale-while-revalidate=3600";
@@ -145,11 +169,40 @@ export function cleanInstitutionName(raw) {
   return s.slice(0, 42);
 }
 
-export function mountPublicTerminalRoutes(app, { getInvestmentService = () => null } = {}) {
+export function mountPublicTerminalRoutes(
+  app,
+  { getInvestmentService = () => null, loadPortfolioDashboard = null } = {}
+) {
   mountPublicTelemetryRoutes(app);
   mountDigestSubscriptionRoutes(app);
-  mountMcpRoutes(app, { getInvestmentService });
+  mountPublicBillingPlansRoute(app);
+  mountMcpRoutes(app, { getInvestmentService, loadPortfolioDashboard });
   mountGeoDiscoverabilityRoutes(app, { getInvestmentService });
+
+  // Tracked compliant partner / affiliate redirect (records toolbox_click telemetry & supports env-var affiliate overrides)
+  app.get("/api/public/out/:partner", (request, response) => {
+    const partner = String(request.params.partner || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    const spec = PARTNER_REDIRECT_DEFAULTS[partner];
+    if (!spec) {
+      response.status(404).json({ ok: false, error: "unknown_partner" });
+      return;
+    }
+    const envTarget = String(process.env[spec.envKey] || "").trim();
+    const target = /^https:\/\//i.test(envTarget) ? envTarget : spec.fallbackUrl;
+    try {
+      const ip = String(request.headers["x-forwarded-for"] || request.ip || "unknown").split(",")[0].trim();
+      const ua = String(request.headers["user-agent"] || "");
+      const day = new Date().toISOString().slice(0, 10);
+      recordTelemetryEvent({
+        visitorId: buildAnonymousVisitorId({ ip, userAgent: ua, day }),
+        event: "toolbox_click",
+        tab: "wealth",
+        detail: partner
+      });
+    } catch {}
+    response.setHeader("Cache-Control", "no-store");
+    response.redirect(302, target);
+  });
 
   // 1. Tab 1 — 3-Second Plain-Language Market Verdict + Founding Member Counter
   app.get("/api/public/verdict", async (_request, response) => {

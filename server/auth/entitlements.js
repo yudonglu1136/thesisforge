@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  findUserHashByEmail,
   listAdminPortfolioUsers,
   readUserPreferenceRecord,
   readUserPreferenceRecordByHash,
@@ -101,7 +102,8 @@ export function getUserEntitlements(user) {
 
 export function countFoundingMembers() {
   try {
-    const users = listAdminPortfolioUsers();
+    const listed = listAdminPortfolioUsers();
+    const users = Array.isArray(listed) ? listed : Array.isArray(listed?.users) ? listed.users : [];
     let count = 0;
     for (const item of users) {
       const rec = readUserPreferenceRecordByHash(item.userHash, "entitlements");
@@ -303,12 +305,189 @@ export function verifyBillingWebhookSignature(request, rawBodyText) {
   return { configured: true, valid: false, provider: null };
 }
 
+export function getPublicBillingPlans() {
+  const mode = getBillingEnforcementMode();
+  const claimed = countFoundingMembers();
+  const checkoutUrls = {
+    earlyBirdAnnual: String(process.env.LEMONSQUEEZY_EARLYBIRD_URL || "").trim() || null,
+    proMonthly: String(process.env.LEMONSQUEEZY_PRO_MONTHLY_URL || "").trim() || null,
+    proAnnual: String(process.env.LEMONSQUEEZY_PRO_ANNUAL_URL || "").trim() || null,
+    apiMonthly: String(process.env.LEMONSQUEEZY_API_URL || "").trim() || null,
+    starterKitOneTime: String(process.env.LEMONSQUEEZY_STARTER_KIT_URL || "").trim() || null
+  };
+  return {
+    ok: true,
+    billingEnforcementMode: mode,
+    checkoutEnabled: Object.values(checkoutUrls).some(Boolean),
+    foundingSeats: {
+      cap: FOUNDING_MEMBER_SEAT_CAP,
+      claimed,
+      remaining: Math.max(0, FOUNDING_MEMBER_SEAT_CAP - claimed)
+    },
+    tiers: [
+      {
+        id: "free",
+        nameZh: "免费开放终端",
+        nameEn: "Free Open Terminal",
+        priceUsd: 0,
+        interval: "forever",
+        highlights: [
+          "All 4 tabs & 8 public Remote MCP tools (45 req/min)",
+          "8,185 US stocks PIT 10Y financials, 8,810 13F & 30 superinvestors",
+          "Personal manual Wealth Home ledger & 45-year FIRE simulator"
+        ],
+        checkoutUrl: null
+      },
+      {
+        id: "pro_earlybird",
+        nameZh: "早鸟专业版（首批 500 席）",
+        nameEn: "Early Bird Pro (First 500 Seats)",
+        priceUsd: 99,
+        interval: "year",
+        highlights: [
+          "Multi-account IBKR Flex auto-sync + off-broker debt & TIPS tracking",
+          "Personal Wealth MCP Key (240 req/min + private portfolio audit tools)",
+          "Real-time Plan D Options Shield & CTA Flip alerts + Friday personalized brief"
+        ],
+        checkoutUrl: checkoutUrls.earlyBirdAnnual || checkoutUrls.proAnnual
+      },
+      {
+        id: "pro",
+        nameZh: "Pro 专业版",
+        nameEn: "Pro Investor",
+        priceUsdMonthly: 19,
+        priceUsdAnnual: 149,
+        interval: "month_or_year",
+        checkoutUrlMonthly: checkoutUrls.proMonthly,
+        checkoutUrlAnnual: checkoutUrls.proAnnual
+      },
+      {
+        id: "team_api",
+        nameZh: "AI Quant / 高频 MCP API",
+        nameEn: "AI Quant / High-Quota MCP API",
+        priceUsd: 49,
+        interval: "month",
+        highlights: [
+          "High-throughput Remote MCP & OpenAPI access for autonomous agents & bots",
+          "Dedicated Personal Wealth + 13F batch screening endpoints"
+        ],
+        checkoutUrl: checkoutUrls.apiMonthly
+      },
+      {
+        id: "starter_kit",
+        nameZh: "45 年抗危机与期权尾盾买断包",
+        nameEn: "FIRE & Options Tail-Shield Buyout Kit",
+        priceUsd: 59,
+        interval: "one_time",
+        highlights: [
+          "Complete Python/Excel 50Y real-index simulator + Claude MCP prompt pack",
+          "Plan D Always-On QQQ/SPY 1 Ct/100 Shares sizing workbook"
+        ],
+        checkoutUrl: checkoutUrls.starterKitOneTime
+      }
+    ]
+  };
+}
+
+export function mountPublicBillingPlansRoute(app) {
+  app.get("/api/public/billing/plans", (_request, response) => {
+    response.setHeader("Cache-Control", "public, s-maxage=120, stale-while-revalidate=600");
+    response.json(getPublicBillingPlans());
+  });
+}
+
+export function processLemonSqueezyWebhookEvent(payload = {}) {
+  const eventName = String(payload?.meta?.event_name || "").trim().toLowerCase();
+  const customData = payload?.meta?.custom_data || {};
+  const attrs = payload?.data?.attributes || {};
+  const rawHash = String(customData.user_hash || customData.userHash || "").trim().toLowerCase();
+  const email = String(attrs.user_email || customData.email || "").trim().toLowerCase();
+
+  let targetHash = /^[a-f0-9]{40}$/.test(rawHash) ? rawHash : "";
+  if (!targetHash && email) {
+    const found = findUserHashByEmail(email);
+    if (found?.userHash) targetHash = found.userHash;
+  }
+  if (!targetHash) {
+    return { applied: false, reason: "user_not_found", eventName, email: email || null };
+  }
+
+  const labelText = `${attrs.product_name || ""} ${attrs.variant_name || ""}`.toLowerCase();
+  const customerId = attrs.customer_id != null ? String(attrs.customer_id) : null;
+  const expiresAt = attrs.ends_at || attrs.renews_at || null;
+
+  if (
+    eventName === "subscription_created" ||
+    eventName === "subscription_updated" ||
+    eventName === "subscription_resumed" ||
+    eventName === "subscription_payment_success"
+  ) {
+    const statusRaw = String(attrs.status || "active").toLowerCase();
+    const isActiveLike = ["active", "on_trial", "paid"].includes(statusRaw);
+    const tier = /\b(api|team|quant)\b/.test(labelText)
+      ? "team"
+      : /\b(founding|early)\b/.test(labelText)
+        ? "founding_member"
+        : "pro";
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planTier: isActiveLike ? tier : "free",
+      planStatus: statusRaw === "on_trial" ? "trialing" : statusRaw === "past_due" ? "past_due" : isActiveLike ? "active" : "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "lemonsqueezy",
+      externalCustomerId: customerId,
+      grantReason: `lemonsqueezy:${eventName}`
+    });
+    return { applied: true, eventName, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventName === "subscription_cancelled") {
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planStatus: "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "lemonsqueezy",
+      externalCustomerId: customerId,
+      grantReason: "lemonsqueezy:subscription_cancelled"
+    });
+    return { applied: true, eventName, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventName === "subscription_expired") {
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planTier: "free",
+      planStatus: "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "lemonsqueezy",
+      externalCustomerId: customerId,
+      grantReason: "lemonsqueezy:subscription_expired"
+    });
+    return { applied: true, eventName, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventName === "order_created") {
+    const isOneTimeKit = /\b(kit|starter|buyout|pack|workbook)\b/.test(labelText);
+    const isProGrant = /\b(pro|founding|early|lifetime|annual)\b/.test(labelText);
+    if (isProGrant || isOneTimeKit) {
+      const updated = setUserEntitlementsByHash(targetHash, {
+        ...(isProGrant ? { planTier: /\b(founding|early)\b/.test(labelText) ? "founding_member" : "pro", planStatus: "active" } : {}),
+        billingProvider: "lemonsqueezy",
+        externalCustomerId: customerId,
+        grantReason: isOneTimeKit ? "lemonsqueezy:starter_kit_buyout" : "lemonsqueezy:order_created"
+      });
+      return { applied: true, eventName, userHash: targetHash, entitlements: updated };
+    }
+  }
+
+  return { applied: false, reason: "event_ignored", eventName, userHash: targetHash };
+}
+
 export function mountBillingWebhookRoute(app) {
   app.post("/api/billing/webhook", (request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    const rawBody = typeof request.body === "string"
-      ? request.body
-      : JSON.stringify(request.body || {});
+    const rawBody = typeof request.rawBody === "string" && request.rawBody.length > 0
+      ? request.rawBody
+      : typeof request.body === "string"
+        ? request.body
+        : JSON.stringify(request.body || {});
     const verification = verifyBillingWebhookSignature(request, rawBody);
     if (!verification.configured) {
       response.status(501).json({
@@ -327,10 +506,27 @@ export function mountBillingWebhookRoute(app) {
       });
       return;
     }
+    let outcome = { applied: false, reason: "noop" };
+    if (verification.provider === "lemonsqueezy") {
+      try {
+        const parsed = typeof request.body === "object" && request.body !== null
+          ? request.body
+          : JSON.parse(rawBody || "{}");
+        outcome = processLemonSqueezyWebhookEvent(parsed);
+      } catch (err) {
+        response.status(400).json({
+          ok: false,
+          error: "invalid_webhook_payload",
+          message: err?.message || "Malformed JSON payload."
+        });
+        return;
+      }
+    }
     response.status(200).json({
       ok: true,
       received: true,
-      provider: verification.provider
+      provider: verification.provider,
+      ...outcome
     });
   });
 }

@@ -1069,7 +1069,7 @@ class _CinemaExecutionToolboxState extends State<CinemaExecutionToolbox> {
                         '支持 LSE 爱尔兰 UCITS (XNAS.L / DBMF.PA)、直买美国财政部 TIPS 与最低融资利差，支持只读 Flex 自动同步。',
                         'Direct access to Irish UCITS (XNAS.L / DBMF.PA), US Treasury TIPS, lowest margin spread, and read-only Flex sync.',
                       ),
-                      url: 'https://www.interactivebrokers.com/',
+                      url: 'https://www.thesisforge.tech/api/public/out/ibkr',
                     ),
                     _toolTile(
                       context,
@@ -1080,7 +1080,7 @@ class _CinemaExecutionToolboxState extends State<CinemaExecutionToolbox> {
                         '适合已开立港美股/新加坡本地账户的投资者配置 QQQ / DBMF / KMLM / 短期国债 ETF 与期权风控。',
                         'For investors with local HK/SG/US accounts executing QQQ / DBMF / KMLM / T-Bills and protective puts.',
                       ),
-                      url: 'https://www.schwab.com/international',
+                      url: 'https://www.thesisforge.tech/api/public/out/schwab',
                     ),
                     _toolTile(
                       context,
@@ -1091,7 +1091,7 @@ class _CinemaExecutionToolboxState extends State<CinemaExecutionToolbox> {
                         '透明实时中间价换汇（USD / SGD / HKD / EUR / GBP），低磨损将薪资结余划转至海外合规券商。',
                         'Mid-market FX transfers (USD / SGD / HKD / EUR / GBP) to minimize friction when funding global brokers.',
                       ),
-                      url: 'https://wise.com/',
+                      url: 'https://www.thesisforge.tech/api/public/out/wise',
                     ),
                   ],
                 ),

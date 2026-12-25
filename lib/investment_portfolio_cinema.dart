@@ -83,6 +83,11 @@ class _InvestmentPortfolioCinemaPageState
   bool _exportingAnonPng = false;
   bool _syncedPrefillBannerDismissed = false;
 
+  // Interactive Guest Home quick-tune overrides (lets cold visitors play on / in 1 second!)
+  double? _demoNavOverrideUsd;
+  double? _demoAnnualDepOverrideUsd;
+  double? _demoRetireTargetOverrideUsd;
+
   // Quick 5-Input Personal Setup controllers (only used if not yet configured)
   late final _qsAgeCtrl = TextEditingController(text: '37');
   late final _qsRetireAgeCtrl = TextEditingController(
@@ -576,24 +581,54 @@ class _InvestmentPortfolioCinemaPageState
     AppCurrency currency,
     double usdcny,
   ) {
-    final pts = _buildSeries(isDemo: true);
+    final basePts = _buildSeries(isDemo: true);
     final sp = widget.syncedPlan;
-    final latest = pts.last;
-    final demoNavUsd = nullableNumber(sp?['currentNavUsd']) ?? latest.nav;
-    final targetRetireUsd =
+    final baseLatest = basePts.last;
+    final demoNavUsd = _demoNavOverrideUsd ??
+        nullableNumber(sp?['currentNavUsd']) ??
+        baseLatest.nav;
+    final targetRetireUsd = _demoRetireTargetOverrideUsd ??
         nullableNumber(sp?['targetCapitalUsd']) ??
         widget.prefillTargetNavUsd ??
         1_500_000.0;
-    final annualDepPlanUsd = nullableNumber(sp?['annualDepositUsd']) ?? 60_000.0;
-    final annualSpendUsd = nullableNumber(sp?['annualSpendUsd']) ?? 60_000.0;
+    final annualDepPlanUsd = _demoAnnualDepOverrideUsd ??
+        nullableNumber(sp?['annualDepositUsd']) ??
+        60_000.0;
+    final annualSpendUsd = nullableNumber(sp?['annualSpendUsd']) ??
+        (targetRetireUsd * 0.04).clamp(24_000.0, 240_000.0);
     final demoAge = nullableNumber(sp?['age'])?.round() ?? 37;
     final demoRetireAge =
         nullableNumber(sp?['retireAge'])?.round() ??
         widget.prefillRetireAge ??
         52;
-    final thisYearTargetUsd =
-        nullableNumber(sp?['thisYearNavTargetUsd']) ??
-        math.min(targetRetireUsd, (demoNavUsd * 1.07 + annualDepPlanUsd * 0.25));
+    final yearsLeft = math.max(1, demoRetireAge - demoAge);
+    final glideCagr = demoNavUsd > 0 && targetRetireUsd > demoNavUsd
+        ? (math.pow(targetRetireUsd / demoNavUsd, 1.0 / yearsLeft) - 1.0)
+            .clamp(0.04, 0.14)
+        : 0.07;
+    final computedYearTargetUsd = math.min(
+      targetRetireUsd,
+      demoNavUsd * (1.0 + glideCagr * 0.65) + annualDepPlanUsd * 0.35,
+    );
+    final thisYearTargetUsd = (_demoNavOverrideUsd == null &&
+            _demoAnnualDepOverrideUsd == null &&
+            _demoRetireTargetOverrideUsd == null)
+        ? (nullableNumber(sp?['thisYearNavTargetUsd']) ?? computedYearTargetUsd)
+        : computedYearTargetUsd;
+    final scaleFactor = baseLatest.nav > 0 ? demoNavUsd / baseLatest.nav : 1.0;
+    final pts = scaleFactor == 1.0
+        ? basePts
+        : basePts
+            .map(
+              (p) => _WealthPoint(
+                p.label,
+                p.nav * scaleFactor,
+                p.cumDeposit * scaleFactor,
+                p.depositBar * scaleFactor,
+              ),
+            )
+            .toList();
+    final latest = pts.last;
     final demoYtdDepUsd = (annualDepPlanUsd * 0.867).roundToDouble();
     final annualNavPct = thisYearTargetUsd > 0
         ? (demoNavUsd / thisYearTargetUsd) * 100.0
@@ -693,6 +728,92 @@ class _InvestmentPortfolioCinemaPageState
                     ),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Interactive 1-Second Guest Quick-Tune Strip (lets visitors drag their own numbers right on Home!)
+        CinemaGlassCard(
+          key: const ValueKey('portfolio-guest-quick-tune'),
+          padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.tune_rounded,
+                    size: 15,
+                    color: CinemaColors.mintGlow,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        '免登录试算你的家庭资产（拖动滑块，下方今年 NAV 达标金线实时联动）',
+                        'Try Your Own Numbers Instantly (Drag Sliders to Update Annual NAV Target Live)',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              LayoutBuilder(
+                builder: (_, c) {
+                  final cols = c.maxWidth >= 780 ? 3 : 1;
+                  final w = (c.maxWidth - (cols - 1) * 14) / cols;
+                  return Wrap(
+                    spacing: 14,
+                    runSpacing: 6,
+                    children: [
+                      SizedBox(
+                        width: w,
+                        child: _guestMiniSlider(
+                          label: context.tr('当前净资产', 'Current NAV'),
+                          valueLabel: _fmtMoney(demoNavUsd, currency, usdcny),
+                          value: demoNavUsd.clamp(50_000.0, 3_000_000.0),
+                          min: 50_000.0,
+                          max: 3_000_000.0,
+                          divisions: 59,
+                          accent: CinemaColors.mintGlow,
+                          onChanged: (v) => setState(() => _demoNavOverrideUsd = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: w,
+                        child: _guestMiniSlider(
+                          label: context.tr('今年计划入金', 'Annual Savings'),
+                          valueLabel: _fmtMoney(annualDepPlanUsd, currency, usdcny),
+                          value: annualDepPlanUsd.clamp(10_000.0, 250_000.0),
+                          min: 10_000.0,
+                          max: 250_000.0,
+                          divisions: 48,
+                          accent: CinemaColors.sky,
+                          onChanged: (v) => setState(() => _demoAnnualDepOverrideUsd = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: w,
+                        child: _guestMiniSlider(
+                          label: context.tr('目标退休本金', 'Retire Target'),
+                          valueLabel: _fmtMoney(targetRetireUsd, currency, usdcny),
+                          value: targetRetireUsd.clamp(500_000.0, 5_000_000.0),
+                          min: 500_000.0,
+                          max: 5_000_000.0,
+                          divisions: 45,
+                          accent: CinemaColors.amber,
+                          onChanged: (v) => setState(() => _demoRetireTargetOverrideUsd = v),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -898,6 +1019,64 @@ class _InvestmentPortfolioCinemaPageState
             ),
           ),
         ],
+      ],
+    );
+  }
+
+  Widget _guestMiniSlider({
+    required String label,
+    required String valueLabel,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required Color accent,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: CinemaColors.muted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Text(
+              valueLabel,
+              style: TextStyle(
+                color: accent,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3,
+            activeTrackColor: accent,
+            inactiveTrackColor: CinemaColors.border,
+            thumbColor: accent,
+            overlayColor: accent.withValues(alpha: 0.16),
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
+          ),
+          child: Slider(
+            value: value,
+            min: min,
+            max: max,
+            divisions: divisions,
+            onChanged: onChanged,
+          ),
+        ),
       ],
     );
   }

@@ -1,27 +1,27 @@
 const OG_CARDS = {
-  pulse: {
-    title: "ThesisForge · 美股市场脉搏、宏观质量与扣 SBC 净回购终端",
+  wealth: {
+    title: "ThesisForge · 我的财富主页（今年 NAV 达标线 × 入金进度 × AI MCP）",
     description:
-      "100% 免费免登录开放：27 年 PIT 美股盈利质量与扣 SBC 真实净回购、DBMF × KMLM 32 期货每日机构趋势与危机对冲风控。",
+      "家庭资产第一主页：实时追踪今年 NAV 达标金线、入金达标完成度、I/W 状态与加/去杠杆及上盾指令；支持 Claude / ChatGPT Remote MCP 直连。",
+    image: "https://www.thesisforge.tech/og/og-portfolio.png"
+  },
+  plan: {
+    title: "ThesisForge · 45 年抗危机退休压测与今年 NAV 达标线规划器",
+    description:
+      "基于 50 年真实市场指数与 4 场历史大股灾回放，直观测算 45 年退休安全底线、比纯吃红利少攒多少本金与今年年底 NAV 达标线。",
+    image: "https://www.thesisforge.tech/og/og-fire.png"
+  },
+  pulse: {
+    title: "ThesisForge · 美股市场脉搏、宏观质量、扣 SBC 净回购与期权尾盾",
+    description:
+      "100% 免费免登录开放：27 年 PIT 美股盈利质量与扣 SBC 真实净回购、DBMF × KMLM 32 期货每日机构趋势、CTA 资金雷达与 Plan D 尾盾提示。",
     image: "https://www.thesisforge.tech/og/og-home.png"
   },
   smart_money: {
     title: "ThesisForge · 30 位投资大师季度持仓 & 8,810 家 13F 机构洞察",
     description:
-      "追踪 30 位顶级投资大师最新季度 13F 持仓变动，透视 8,810 家全机构与 2,223 家主动基金持股脉搏、动态三大财报与股息通道。",
+      "追踪 30 位顶级投资大师最新季度 13F 持仓变动，透视 8,810 家全机构与 2,223 家主动基金持股脉搏、8,185 家美股动态三大财报与股息通道。",
     image: "https://www.thesisforge.tech/og/og-copycat.png"
-  },
-  plan: {
-    title: "ThesisForge · 45 年抗危机退休测算与新入金配置规划器",
-    description:
-      "基于 50 年真实市场指数与 4 场历史大股灾回放，直观测算 45 年退休安全底线、少攒多少本金与每笔新入金配置比例。",
-    image: "https://www.thesisforge.tech/og/og-fire.png"
-  },
-  wealth: {
-    title: "ThesisForge · 家庭净资产驾驶舱（NAV × 累积入金 × 持仓 13F 体检）",
-    description:
-      "30 秒建立家庭净资产曲线、入金柱与年度目标金线，支持多账户 IBKR Flex 自动同步、美债 TIPS 债息与持仓 13F 联动预警。",
-    image: "https://www.thesisforge.tech/og/og-portfolio.png"
   }
 };
 
@@ -33,9 +33,15 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+function formatCapLabel(capK) {
+  const n = Number(capK);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  return n >= 1000 ? `$${(n / 1000).toFixed(2)}M` : `$${Math.round(n)}k`;
+}
+
 export default function handler(request, response) {
   const url = new URL(request.url, "https://www.thesisforge.tech");
-  const view = String(url.searchParams.get("view") || url.searchParams.get("mode") || "pulse")
+  const view = String(url.searchParams.get("view") || url.searchParams.get("mode") || "wealth")
     .trim()
     .toLowerCase();
   const symbol = String(url.searchParams.get("symbol") || url.searchParams.get("candidate") || "")
@@ -45,31 +51,46 @@ export default function handler(request, response) {
   const guru = String(url.searchParams.get("guru") || "")
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, "");
+  const ai = String(url.searchParams.get("ai") || "").trim().toLowerCase();
+  const capK = Number(url.searchParams.get("cap") || 0);
+  const spendK = Number(url.searchParams.get("spend") || 0);
 
   const key = ["plan", "fire", "lifecycle"].includes(view)
     ? "plan"
-    : ["smart-money", "smart_money", "copycat", "13f", "gurus", "guru", "insights"].includes(view)
-      ? "smart_money"
-      : ["wealth", "portfolio", "book", "holdings", "income"].includes(view)
-        ? "wealth"
-        : "pulse";
+    : ["pulse", "radar", "macro", "cta", "crisis"].includes(view)
+      ? "pulse"
+      : ["smart-money", "smart_money", "copycat", "13f", "gurus", "guru", "insights"].includes(view)
+        ? "smart_money"
+        : "wealth";
 
   const base = OG_CARDS[key];
   let title = base.title;
   let description = base.description;
   let image = base.image;
-  if (symbol) {
-    title = `${symbol} 动态财报、股息通道与 13F 机构持仓 · ThesisForge`;
+
+  if (ai === "mcp" || ai === "playground") {
+    title = "ThesisForge Remote MCP · 让 Claude / ChatGPT / Cursor 直连实时美股与私人财富库";
+    description =
+      "零登录免费调用 8 大美股财报/13F/CTA/FIRE 实时工具（45次/分）；登录后生成专属 Personal MCP Key 还可让 Claude 审计你的私人持仓与今年 NAV 达标进度。";
+    image = OG_CARDS.pulse.image;
+  } else if (symbol) {
+    title = `${symbol} 10 年动态财报、股息通道与 13F 机构持仓 · ThesisForge`;
     description = `免费查看 ${symbol} 多年度/季度三大财务报表动态图、真实净回购与 8,810 家机构/主动基金 13F 最新加减仓。`;
     image = OG_CARDS.smart_money.image;
   } else if (guru) {
     title = `${guru} 季度 13F 重仓与调仓追踪 · ThesisForge`;
     description = `查看 ${guru} 最新季度美股重仓、集中度与历史季度变动明细。`;
     image = OG_CARDS.smart_money.image;
+  } else if (key === "plan" && capK > 0 && spendK > 0) {
+    const capStr = formatCapLabel(capK);
+    const swr = ((spendK / capK) * 100).toFixed(1);
+    title = `45 年退休压测 · 本金 ${capStr} / 年花 $${Math.round(spendK)}k（提取率 ${swr}%）· ThesisForge`;
+    description = `1976–2026 真实指数 1 万次抗股灾压力测试：对比稳健抗危机组合（QQQ+CTA+TIPS）与高息红利 SCHD 45 年存活率，自动算出今年 NAV 达标线。`;
+    image = OG_CARDS.plan.image;
   }
 
   const canonical =
-    key === "pulse" && !symbol && !guru
+    key === "wealth" && !symbol && !guru && !ai && !(capK > 0)
       ? "https://www.thesisforge.tech/"
       : `https://www.thesisforge.tech/${url.search || ""}`;
 

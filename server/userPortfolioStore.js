@@ -1520,6 +1520,32 @@ function readRegistryRows() {
   `).all();
 }
 
+export function findUserHashByEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return null;
+  try {
+    const db = openAdminRegistryDb();
+    const row = db
+      .prepare(`
+        SELECT user_hash, user_id, email, name
+        FROM portfolio_user_registry
+        WHERE lower(email) = ?
+        ORDER BY last_seen_at DESC
+        LIMIT 1
+      `)
+      .get(clean);
+    if (!row?.user_hash) return null;
+    return {
+      userHash: row.user_hash,
+      userId: row.user_id || "",
+      email: row.email || clean,
+      name: row.name || ""
+    };
+  } catch {
+    return null;
+  }
+}
+
 function listPortfolioHashes() {
   if (!fs.existsSync(userPortfolioRoot)) return [];
   return fs.readdirSync(userPortfolioRoot, { withFileTypes: true })

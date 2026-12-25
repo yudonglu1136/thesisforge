@@ -36,7 +36,10 @@ const REQUEST_HEADERS = [
   "if-none-match",
   "mcp-protocol-version",
   "mcp-session-id",
-  "user-agent"
+  "stripe-signature",
+  "user-agent",
+  "x-event-name",
+  "x-signature"
 ];
 
 export function targetUrl(request, origins = {}) {

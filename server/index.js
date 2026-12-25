@@ -34,6 +34,11 @@ import {
 import { mountAdminTelemetryRoutes } from "./analytics/retentionTelemetry.js";
 import { mountPublicTerminalRoutes } from "./publicTerminalRoutes.js";
 import { mountPortfolioGoalsRoutes } from "./portfolioGoalsRoutes.js";
+import { mountUserMcpKeyRoutes } from "./mcpApiKeys.js";
+import {
+  mountAdminDigestRoutes,
+  startWeeklyDigestScheduler
+} from "./weeklyDigestService.js";
 import { recordLoginActivity, registerLoginActivityRoutes } from "./loginActivityRoutes.js";
 import {
   mountProtectedAuthHandoffRoutes,
@@ -203,7 +208,11 @@ registerAuditedPriceSeriesImportRoute(app, {
 });
 // Keep the larger parser scoped to the audited series route above. Every other
 // JSON endpoint retains Express's conservative default request-size limit.
-app.use(express.json());
+app.use(express.json({
+  verify: (request, _response, buffer) => {
+    if (buffer?.length) request.rawBody = buffer.toString("utf8");
+  }
+}));
 
 const avatarAssetDir = fs.existsSync(path.join(rootDir, "dist", "guru-avatars"))
   ? path.join(rootDir, "dist", "guru-avatars")
@@ -493,16 +502,19 @@ mountPublicAuthHandoffRoutes(app);
 mountBillingWebhookRoute(app);
 let activeInvestmentService = null;
 mountPublicTerminalRoutes(app, {
-  getInvestmentService: () => activeInvestmentService
+  getInvestmentService: () => activeInvestmentService,
+  loadPortfolioDashboard
 });
 app.use("/api", requireAuth);
 mountProtectedAuthHandoffRoutes(app);
 mountUserEntitlementRoutes(app);
+mountUserMcpKeyRoutes(app);
 mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard });
 // Apply the owner gate to every current and future Admin route, before reads.
 app.use("/api/admin", requireAdmin);
 mountAdminEntitlementRoutes(app);
 mountAdminTelemetryRoutes(app);
+mountAdminDigestRoutes(app, { loadPortfolioDashboard });
 app.get('/api/admin/data-pipeline/status',(_request,response)=>response.json(dataReleaseStatus()??{status:'not_activated'}));
 app.use("/api", recordLoginActivity);
 
@@ -1024,4 +1036,8 @@ if (process.env.GURU_BACKTEST_AUTO_REFRESH !== "false") {
 
 if (process.env.SUPABASE_KEEPALIVE_ENABLED !== "false") {
   startSupabaseKeepalive();
+}
+
+if (process.env.ENABLE_WEEKLY_DIGEST_CRON !== "false") {
+  startWeeklyDigestScheduler({ loadPortfolioDashboard });
 }

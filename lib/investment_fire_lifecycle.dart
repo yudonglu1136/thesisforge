@@ -1467,6 +1467,35 @@ class _InvestmentFireLifecyclePageState
                                       ),
                                     ),
                                   ),
+                                  if (safeCapShield != null &&
+                                      safeCapSchd != null &&
+                                      capitalSavedByShield > 40_000)
+                                    Container(
+                                      key: const ValueKey('fire-viral-capital-saved-pill'),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 9,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: CinemaColors.amber.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(
+                                          color: CinemaColors.amber.withValues(alpha: 0.55),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        context.tr(
+                                          '比纯吃红利少攒 ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)}',
+                                          'Saves ${formatCinemaMoney(capitalSavedByShield, currency, usdcny: usdcny, compact: true)} vs Dividend',
+                                        ),
+                                        style: const TextStyle(
+                                          color: CinemaColors.amber,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          fontFeatures: [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),

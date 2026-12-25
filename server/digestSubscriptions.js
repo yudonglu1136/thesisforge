@@ -41,6 +41,13 @@ function getDb() {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS digest_dispatch_log (
+      iso_week TEXT PRIMARY KEY,
+      sent_count INTEGER NOT NULL DEFAULT 0,
+      failed_count INTEGER NOT NULL DEFAULT 0,
+      mode TEXT NOT NULL DEFAULT 'resend',
+      dispatched_at TEXT NOT NULL
+    );
   `);
   cachedDb = db;
   cachedDbPath = dbPath;
@@ -129,6 +136,53 @@ export function unsubscribeByToken(token) {
   return Number(res.changes || 0) > 0;
 }
 
+export function listActiveDigestSubscribers() {
+  try {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        "SELECT email, locale, watched_tickers_json, followed_gurus_json, unsub_token, created_at FROM digest_subscribers WHERE active = 1 ORDER BY created_at ASC"
+      )
+      .all();
+    return rows.map((r) => ({
+      email: r.email,
+      locale: r.locale || "zh",
+      watchedTickers: JSON.parse(r.watched_tickers_json || "[]"),
+      followedGurus: JSON.parse(r.followed_gurus_json || "[]"),
+      unsubToken: r.unsub_token,
+      createdAt: r.created_at
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function hasDigestRunBeenSent(isoWeek) {
+  try {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT iso_week, sent_count, mode, dispatched_at FROM digest_dispatch_log WHERE iso_week = ?")
+      .get(String(isoWeek || ""));
+    return row || null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordDigestRunSent({ isoWeek, sentCount = 0, failedCount = 0, mode = "resend" } = {}) {
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO digest_dispatch_log (iso_week, sent_count, failed_count, mode, dispatched_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(iso_week) DO UPDATE SET
+      sent_count = excluded.sent_count,
+      failed_count = excluded.failed_count,
+      mode = excluded.mode,
+      dispatched_at = excluded.dispatched_at
+  `).run(String(isoWeek), Number(sentCount || 0), Number(failedCount || 0), String(mode || "resend"), now);
+}
+
 export function summarizeDigestSubscribers() {
   try {
     const db = getDb();
@@ -169,17 +223,19 @@ export function mountDigestSubscriptionRoutes(app) {
     }
   });
 
-  app.get("/api/public/digest-unsubscribe", (request, response) => {
-    response.setHeader("Cache-Control", "no-store");
-    const ok = unsubscribeByToken(request.query?.token);
-    response.setHeader("Content-Type", "text/html; charset=utf-8");
-    response.status(ok ? 200 : 404).send(
-      `<!DOCTYPE html><html><body style="background:#06090e;color:#edf2f7;font-family:system-ui;padding:48px;text-align:center;">
-        <h2>${ok ? "已退订 ThesisForge 周五简报 · Unsubscribed" : "退订链接无效或已失效 · Invalid Link"}</h2>
-        <p style="color:#9ba9b9;"><a href="https://www.thesisforge.tech" style="color:#5ce0b5;">返回 ThesisForge</a></p>
-      </body></html>`
-    );
-  });
+  for (const unsubPath of ["/api/public/digest-unsubscribe", "/api/public/digest/unsubscribe"]) {
+    app.get(unsubPath, (request, response) => {
+      response.setHeader("Cache-Control", "no-store");
+      const ok = unsubscribeByToken(request.query?.token);
+      response.setHeader("Content-Type", "text/html; charset=utf-8");
+      response.status(ok ? 200 : 404).send(
+        `<!DOCTYPE html><html><body style="background:#06090e;color:#edf2f7;font-family:system-ui;padding:48px;text-align:center;">
+          <h2>${ok ? "已退订 ThesisForge 周五简报 · Unsubscribed" : "退订链接无效或已失效 · Invalid Link"}</h2>
+          <p style="color:#9ba9b9;"><a href="https://www.thesisforge.tech" style="color:#5ce0b5;">返回 ThesisForge</a></p>
+        </body></html>`
+      );
+    });
+  }
 }
 
 export function resetDigestDbForTests() {

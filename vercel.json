@@ -57,7 +57,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(Twitterbot|facebookexternalhit|LinkedInBot|Slackbot|Discordbot|TelegramBot).*"
+          "value": ".*(Twitterbot|facebookexternalhit|LinkedInBot|Slackbot|Discordbot|TelegramBot|WhatsApp|MicroMessenger).*"
         }
       ],
       "dest": "/api/og.js"
