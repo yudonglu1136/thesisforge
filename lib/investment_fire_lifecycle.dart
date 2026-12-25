@@ -1035,9 +1035,6 @@ class _InvestmentFireLifecyclePageState
             ('\$3.0M · \$100k/yr', 3_000_000, 100_000),
           ];
 
-    final nightmares = asMap(_fireData!['nightmares']);
-    final crisis = asMap(nightmares[_selectedCrisis]);
-    final crisisModes = asMap(crisis['modes']);
     final glide = _computeAnnualGlidepath();
     final thisYearTargetStr = formatCinemaMoney(
       glide.thisYearNavTargetUsd,
@@ -1928,149 +1925,357 @@ class _InvestmentFireLifecyclePageState
         ], // end showInputsAndGrade
 
         if (showCrashReplay) ...[
-        // 3. HISTORICAL CRASH REPLAY (Normalized 100% Baseline + Log Scale + Real Scorecard!)
-        CinemaGlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
+        // 3. LIVE USER-TARGET HISTORICAL CRASH REPLAY (Re-simulated month-by-month with REAL US CPI!)
+        Builder(
+          builder: (context) {
+            final liveReplay = _simulateLiveCrisisReplay(
+              episodeKey: _selectedCrisis,
+              initCapitalUsd: _capitalUsd,
+              annualSpendUsd: _annualSpendUsd,
+              flexBearGuard: _flexBearSpend,
+              taxMode: _taxMode,
+            );
+            final endCpiMult = liveReplay.cpiMult.isNotEmpty
+                ? liveReplay.cpiMult.last
+                : 1.0;
+            final cumInflPct = (endCpiMult - 1.0) * 100.0;
+            final startSpendStr = formatCinemaMoney(
+              _annualSpendUsd,
+              currency,
+              usdcny: usdcny,
+              compact: true,
+            );
+            final endNomSpendStr = formatCinemaMoney(
+              _annualSpendUsd * endCpiMult,
+              currency,
+              usdcny: usdcny,
+              compact: true,
+            );
+            final taxLabel = _taxMode == 'wht30'
+                ? context.tr('红利 30% 预扣税', '30% Div WHT')
+                : (_taxMode == 'ucits'
+                    ? context.tr('爱尔兰免息税', '0% UCITS Tax')
+                    : context.tr('红利 10% 协定税', '10% Treaty WHT'));
+
+            return CinemaGlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        context.tr(
-                          '历史大股灾实景考验：如果刚退休第二天就撞上暴跌…',
-                          'Real Historical Crash Replay: What If You Retired the Day Before a Crash?',
-                        ),
-                        style: const TextStyle(
-                          color: CinemaColors.text,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w800,
-                        ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.tr(
+                              '历史大股灾实景考验：按你的目标本金与真实通胀逐月回放',
+                              'Real Historical Crash Replay: Simulated With Your Target NAV & Real US CPI',
+                            ),
+                            style: const TextStyle(
+                              color: CinemaColors.text,
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            context.tr(
+                              '每年生活费随当年美国真实 CPI 逐月上涨，纵轴展示扣除通胀后的真实购买力（悬停任意月份查看当年通胀与名义花销）',
+                              'Annual spending grows monthly with real historical US CPI; Y-axis shows inflation-adjusted purchasing power (hover any month for CPI & nominal spend)',
+                            ),
+                            style: const TextStyle(
+                              color: CinemaColors.faint,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        context.tr(
-                          '纵轴以「退休首日本金 = 100%」为基准并采用对数刻度，清晰看清头 10 年最危险的生死低谷（已扣真实通胀）',
-                          'Normalized to Starting Capital = 100% on a log scale so early-decade survival troughs stay crystal clear (inflation-adjusted)',
-                        ),
-                        style: const TextStyle(color: CinemaColors.faint, fontSize: 11.5),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final ep in const [
+                            ('dotcom_2000', '2000 科网崩盘', '2000 Dot-Com'),
+                            ('gfc_2007', '2007 金融危机', '2007 GFC'),
+                            ('stag_1976', '1976 大滞胀', '1976 Stagflation'),
+                            ('infl_2022', '2022 股债双杀', '2022 Dual-Kill'),
+                          ])
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () =>
+                                  setState(() => _selectedCrisis = ep.$1),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _selectedCrisis == ep.$1
+                                      ? CinemaColors.mint.withValues(alpha: 0.2)
+                                      : Colors.white.withValues(alpha: 0.04),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _selectedCrisis == ep.$1
+                                        ? CinemaColors.mint
+                                            .withValues(alpha: 0.55)
+                                        : CinemaColors.border,
+                                  ),
+                                ),
+                                child: Text(
+                                  context.tr(ep.$2, ep.$3),
+                                  style: TextStyle(
+                                    color: _selectedCrisis == ep.$1
+                                        ? CinemaColors.mintGlow
+                                        : CinemaColors.muted,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+
+                  // Inline Target & Real US CPI Inflation Context Strip
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      for (final ep in const [
-                        ('dotcom_2000', '2000 科网崩盘', '2000 Dot-Com'),
-                        ('gfc_2007', '2007 金融危机', '2007 GFC'),
-                        ('stag_1976', '1976 大滞胀', '1976 Stagflation'),
-                        ('infl_2022', '2022 股债双杀', '2022 Dual-Kill'),
-                      ])
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setState(() => _selectedCrisis = ep.$1),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _selectedCrisis == ep.$1
-                                  ? CinemaColors.mint.withValues(alpha: 0.2)
-                                  : Colors.white.withValues(alpha: 0.04),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: _selectedCrisis == ep.$1
-                                    ? CinemaColors.mint.withValues(alpha: 0.55)
-                                    : CinemaColors.border,
-                              ),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => unawaited(
+                          _editNumericDialog(
+                            title: context.tr(
+                              '设定退休目标本金',
+                              'Set Retirement Target NAV',
                             ),
-                            child: Text(
-                              context.tr(ep.$2, ep.$3),
-                              style: TextStyle(
-                                color: _selectedCrisis == ep.$1
-                                    ? CinemaColors.mintGlow
-                                    : CinemaColors.muted,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                            currentUsd: _capitalUsd,
+                            minUsd: 200_000,
+                            maxUsd: 20_000_000,
+                            onApplyUsd: (v) {
+                              setState(() {
+                                _capitalUsd = v;
+                                _matrixAnchorCapUsd = v;
+                              });
+                              _syncPlanUrl();
+                            },
                           ),
                         ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CinemaColors.mintGlow.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: CinemaColors.mintGlow.withValues(alpha: 0.38),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${context.tr('退休本金', 'Start NAV')} ${formatCinemaMoney(_capitalUsd, currency, usdcny: usdcny, compact: true)}',
+                                style: const TextStyle(
+                                  color: CinemaColors.mintGlow,
+                                  fontSize: 11.2,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.edit_outlined,
+                                size: 11,
+                                color: CinemaColors.mintGlow,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => unawaited(
+                          _editNumericDialog(
+                            title: context.tr(
+                              '设定首年生活花销（后续随真实通胀涨）',
+                              'Set Year-1 Annual Spend (Grows with CPI)',
+                            ),
+                            currentUsd: _annualSpendUsd,
+                            minUsd: 15_000,
+                            maxUsd: 500_000,
+                            onApplyUsd: (v) {
+                              setState(() {
+                                _annualSpendUsd = v;
+                                _matrixAnchorSpendUsd = v;
+                              });
+                              _syncPlanUrl();
+                            },
+                          ),
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CinemaColors.amber.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: CinemaColors.amber.withValues(alpha: 0.38),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${context.tr('首年花销', 'Yr-1 Spend')} $startSpendStr/yr (${swrPct.toStringAsFixed(2)}%)',
+                                style: const TextStyle(
+                                  color: CinemaColors.amber,
+                                  fontSize: 11.2,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.edit_outlined,
+                                size: 11,
+                                color: CinemaColors.amber,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: CinemaColors.coral.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: CinemaColors.coral.withValues(alpha: 0.36),
+                          ),
+                        ),
+                        child: Text(
+                          context.tr(
+                            '期间真实美国通胀 +${cumInflPct.toStringAsFixed(1)}% · 年开销 $startSpendStr → $endNomSpendStr/yr',
+                            'Real US CPI +${cumInflPct.toStringAsFixed(1)}% · Spend $startSpendStr → $endNomSpendStr/yr',
+                          ),
+                          style: const TextStyle(
+                            color: CinemaColors.coral,
+                            fontSize: 11.0,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: CinemaColors.border),
+                        ),
+                        child: Text(
+                          '${_flexBearSpend ? context.tr('熊市护栏 -20% 开', 'Bear -20% ON') : context.tr('刚性通胀提取', 'Rigid CPI Spend')} · $taxLabel',
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 10.6,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Crisis Real-Time 4-Strategy Scorecard (User's Real Dollars + Multiple + Trough!)
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cols = constraints.maxWidth >= 700 ? 4 : 2;
+                      final tileW =
+                          (constraints.maxWidth - (cols - 1) * 8) / cols;
+                      return Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _crisisMiniCard(
+                            context,
+                            width: tileW,
+                            title: context.tr(
+                              '稳健组合 (推荐)',
+                              'Balanced Shield',
+                            ),
+                            track: liveReplay.shield,
+                            initCapitalUsd: _capitalUsd,
+                            currency: currency,
+                            usdcny: usdcny,
+                            accent: CinemaColors.mintGlow,
+                          ),
+                          _crisisMiniCard(
+                            context,
+                            width: tileW,
+                            title: context.tr('高息红利 SCHD', 'Dividend SCHD'),
+                            track: liveReplay.schd,
+                            initCapitalUsd: _capitalUsd,
+                            currency: currency,
+                            usdcny: usdcny,
+                            accent: CinemaColors.sky,
+                          ),
+                          _crisisMiniCard(
+                            context,
+                            width: tileW,
+                            title: context.tr('纯股票 QQQ', '100% QQQ'),
+                            track: liveReplay.qqq,
+                            initCapitalUsd: _capitalUsd,
+                            currency: currency,
+                            usdcny: usdcny,
+                            accent: CinemaColors.lilac,
+                          ),
+                          _crisisMiniCard(
+                            context,
+                            width: tileW,
+                            title: context.tr('纯现金存款', '100% Cash'),
+                            track: liveReplay.cash,
+                            initCapitalUsd: _capitalUsd,
+                            currency: currency,
+                            usdcny: usdcny,
+                            accent: CinemaColors.coral,
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Interactive Log-Scale Real-Dollar Trajectory Chart with Hover CPI + Spend HUD
+                  _InteractiveCrisisReplayChart(
+                    replay: liveReplay,
+                    currency: currency,
+                    usdcny: usdcny,
+                    isZh: context.language == AppLanguage.zh,
+                    height: wide ? 275 : 235,
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-
-              // Crisis Real-Time 4-Strategy Scorecard (Instant takeaway before even reading the curve!)
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 700 ? 4 : 2;
-                  final tileW = (constraints.maxWidth - (cols - 1) * 8) / cols;
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _crisisMiniCard(
-                        context,
-                        width: tileW,
-                        title: context.tr('稳健组合 (推荐)', 'Balanced Shield'),
-                        node: asMap(crisisModes['M4']),
-                        accent: CinemaColors.mintGlow,
-                      ),
-                      _crisisMiniCard(
-                        context,
-                        width: tileW,
-                        title: context.tr('高息红利 SCHD', 'Dividend SCHD'),
-                        node: asMap(crisisModes['SCHD']),
-                        accent: CinemaColors.sky,
-                      ),
-                      _crisisMiniCard(
-                        context,
-                        width: tileW,
-                        title: context.tr('纯股票 QQQ', '100% QQQ'),
-                        node: asMap(crisisModes['M0']),
-                        accent: CinemaColors.lilac,
-                      ),
-                      _crisisMiniCard(
-                        context,
-                        width: tileW,
-                        title: context.tr('纯现金存款', '100% Cash'),
-                        node: asMap(crisisModes['CASH']),
-                        accent: CinemaColors.coral,
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 12),
-
-              // Crystal-Clear Log-Scale Normalized Trajectory Chart
-              Container(
-                padding: const EdgeInsets.fromLTRB(10, 12, 10, 8),
-                decoration: BoxDecoration(
-                  color: CinemaColors.glassSubtle,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: CinemaColors.border),
-                ),
-                child: SizedBox(
-                  height: 225,
-                  child: CustomPaint(
-                    painter: _NormalizedCrisisLogPainter(
-                      crisis: crisis,
-                      isZh: context.language == AppLanguage.zh,
-                    ),
-                    size: const Size(double.infinity, 225),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         ),
         ], // end showCrashReplay
 
@@ -2527,19 +2732,373 @@ class _InvestmentFireLifecyclePageState
     );
   }
 
+  /// Exact 1:1 Dart port of the audited Python monthly crash replay engine
+  /// (QQQ + CTA + TIPS + Put Alpha + Real Historical US CPI monthly inflation).
+  _LiveCrisisReplayResult _simulateLiveCrisisReplay({
+    required String episodeKey,
+    required double initCapitalUsd,
+    required double annualSpendUsd,
+    required bool flexBearGuard,
+    required String taxMode,
+  }) {
+    final panel = asMap(_fireData?['monthly_panel']);
+    final pDates = _rawList(panel['dates']).map((e) => text(e)).toList();
+    final pQqq = _rawList(panel['qqq']).map(number).toList();
+    final pCta = _rawList(panel['cta']).map(number).toList();
+    final pTip = _rawList(panel['tip']).map(number).toList();
+    final pPut = _rawList(panel['put']).map(number).toList();
+    final pCpi = _rawList(panel['cpi']).map(number).toList();
+    final schdKey = taxMode == 'wht30'
+        ? 'schd_30'
+        : (taxMode == 'ucits' ? 'schd_g' : 'schd_10');
+    final pSchd = _rawList(panel[schdKey]).map(number).toList();
+
+    final (startYm, endYm) = switch (episodeKey) {
+      'gfc_2007' => ('2007-10', '2026-11'),
+      'stag_1976' => ('1976-01', '2001-01'),
+      'infl_2022' => ('2021-12', '2026-11'),
+      _ => ('2000-03', '2026-11'),
+    };
+
+    final idxs = <int>[];
+    for (var i = 0; i < pDates.length; i++) {
+      final d = pDates[i];
+      if (d.compareTo(startYm) >= 0 && d.compareTo(endYm) <= 0) {
+        idxs.add(i);
+      }
+    }
+
+    // Graceful fallback if older backend JSON omits monthly_panel
+    if (idxs.length < 2 || pCpi.length != pDates.length) {
+      final nightmares = asMap(_fireData?['nightmares']);
+      final crisis = asMap(nightmares[episodeKey]);
+      final modes = asMap(crisis['modes']);
+      final dates = _rawList(crisis['dates']).map((e) => text(e)).toList();
+      final cpiM = _rawList(crisis['cpi_mult']).map(number).toList();
+      _CrisisTrackReplay fromNode(Map<String, dynamic> node) {
+        final rawM = _rawList(node['real_traj_m']).map(number).toList();
+        final base = rawM.isNotEmpty && rawM.first > 0 ? rawM.first : 1.49178;
+        final scale = initCapitalUsd / (base * 1e6);
+        final traj = rawM.map((m) => math.max(0.0, m * 1e6 * scale)).toList();
+        return _CrisisTrackReplay(
+          survived: node['survived'] == true,
+          ruinYr: nullableNumber(node['ruin_yr']),
+          finalRealUsd: number(node['final_real_usd']) * scale,
+          minRealUsd: number(node['min_real_usd']) * scale,
+          minRealPct: number(node['min_real_pct_init']),
+          totalRealWithdrawnUsd: number(node['total_real_withdrawn_usd']) * scale,
+          realTrajUsd: traj,
+        );
+      }
+
+      return _LiveCrisisReplayResult(
+        initCapitalUsd: initCapitalUsd,
+        annualSpendUsd: annualSpendUsd,
+        dates: dates,
+        cpiMult: cpiM.length == dates.length
+            ? cpiM
+            : List<double>.filled(dates.length, 1.0),
+        guardActive: List<bool>.filled(dates.length, false),
+        shield: fromNode(asMap(modes[flexBearGuard ? 'M4' : 'M3'])),
+        schd: fromNode(asMap(modes[taxMode == 'wht30' ? 'SCHD_WHT30' : 'SCHD'])),
+        qqq: fromNode(asMap(modes['M0'])),
+        cash: fromNode(asMap(modes['CASH'])),
+      );
+    }
+
+    final n = idxs.length;
+    final dates = <String>[startYm, for (final idx in idxs) pDates[idx]];
+    final cpiMult = <double>[1.0];
+    var cAcc = 1.0;
+    for (final idx in idxs) {
+      cAcc *= 1.0 + pCpi[idx];
+      cpiMult.add(cAcc);
+    }
+
+    const txFee = 0.0005;
+    const denom = 1.0 - txFee;
+    final mBase = annualSpendUsd / 12.0;
+
+    // 1. Balanced Shield (M4 when flexBearGuard else M3: 67.5% QQQ+Put, 20% CTA, 12.5% TIPS)
+    final guardActive = List<bool>.filled(n + 1, false);
+    _CrisisTrackReplay simFire({required bool isQqqOnly, required bool useGuard}) {
+      var wEq = isQqqOnly ? initCapitalUsd : initCapitalUsd * 0.675;
+      var wCta = isQqqOnly ? 0.0 : initCapitalUsd * 0.20;
+      var wTip = isQqqOnly ? 0.0 : initCapitalUsd * 0.125;
+      var cpiCum = 1.0;
+      var qqqIdx = 1.0;
+      var qqqAth = 1.0;
+      var realPeak = initCapitalUsd;
+      var inGuard = false;
+      var ruined = false;
+      var ruinMonth = -1;
+      var minReal = initCapitalUsd;
+      var totalRealWd = 0.0;
+      final traj = List<double>.filled(n + 1, 0.0);
+      traj[0] = initCapitalUsd;
+
+      for (var t = 0; t < n; t++) {
+        if (ruined) {
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        final idx = idxs[t];
+        cpiCum *= 1.0 + pCpi[idx];
+        qqqIdx *= 1.0 + pQqq[idx];
+        if (qqqIdx > qqqAth) qqqAth = qqqIdx;
+        final ddQ = qqqIdx / qqqAth - 1.0;
+
+        if (isQqqOnly) {
+          wEq *= math.max(0.0, 1.0 + pQqq[idx]);
+        } else {
+          wEq *= math.max(0.0, 1.0 + pQqq[idx] + pPut[idx]);
+          wCta *= math.max(0.0, 1.0 + pCta[idx]);
+          wTip *= math.max(0.0, 1.0 + pTip[idx]);
+        }
+
+        final navNom = wEq + wCta + wTip;
+        final navReal = navNom / cpiCum;
+        if (navReal > realPeak) realPeak = navReal;
+
+        var spendMult = 1.0;
+        if (useGuard) {
+          final curSwr = annualSpendUsd / math.max(navReal, 1.0);
+          final realDd = navReal / realPeak - 1.0;
+          if (curSwr >= 0.048 ||
+              (realDd <= -0.20 && navReal < initCapitalUsd * 1.25)) {
+            inGuard = true;
+          } else if (inGuard &&
+              curSwr <= 0.042 &&
+              (realDd >= -0.10 || navReal >= initCapitalUsd * 1.15)) {
+            inGuard = false;
+          }
+          if (inGuard) {
+            spendMult = 0.80;
+            guardActive[t + 1] = true;
+          }
+        }
+
+        final reqReal = mBase * spendMult;
+        final grossNeed = (reqReal * cpiCum) / denom;
+        if (navNom <= grossNeed) {
+          wEq = wCta = wTip = 0.0;
+          ruined = true;
+          ruinMonth = t + 1;
+          minReal = 0.0;
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        totalRealWd += reqReal;
+
+        if (isQqqOnly) {
+          wEq -= grossNeed;
+        } else {
+          if (ddQ <= -0.10) {
+            var rem = grossNeed;
+            final tkTip = math.min(wTip, rem);
+            wTip -= tkTip;
+            rem -= tkTip;
+            if (rem > 1e-6) {
+              final tkCta = math.min(wCta, rem);
+              wCta -= tkCta;
+              rem -= tkCta;
+            }
+            if (rem > 1e-6) {
+              wEq = math.max(0.0, wEq - rem);
+            }
+            final tot = wEq + wCta + wTip;
+            if (tot > 0 && ddQ <= -0.25 && (wCta / tot) > 0.30) {
+              final ex = math.max(0.0, wCta - tot * 0.25);
+              wCta -= ex;
+              wEq += ex * denom;
+            }
+          } else {
+            final tot = wEq + wCta + wTip;
+            if (tot > 0 && (wEq / tot) > 0.675) {
+              final tk = math.min(wEq - tot * 0.675, grossNeed);
+              wEq -= tk;
+              final rem = grossNeed - tk;
+              if (rem > 1e-6) {
+                final tot2 = math.max(1e-6, wEq + wCta + wTip);
+                wEq -= rem * (wEq / tot2);
+                wCta -= rem * (wCta / tot2);
+                wTip -= rem * (wTip / tot2);
+              }
+            } else if (tot > 0) {
+              wEq -= grossNeed * (wEq / tot);
+              wCta -= grossNeed * (wCta / tot);
+              wTip -= grossNeed * (wTip / tot);
+            }
+            if ((t + 1) % 3 == 0 && ddQ > -0.05) {
+              final totQ = wEq + wCta + wTip;
+              if (totQ > 0 &&
+                  ((wEq / totQ) > 0.705 ||
+                      (wTip / totQ) < 0.125 * 0.70 ||
+                      (wCta / totQ) < 0.20 * 0.75)) {
+                final turn = 0.5 *
+                    ((wEq - totQ * 0.675).abs() +
+                        (wCta - totQ * 0.20).abs() +
+                        (wTip - totQ * 0.125).abs());
+                final totNet = math.max(0.0, totQ - turn * txFee);
+                wEq = totNet * 0.675;
+                wCta = totNet * 0.20;
+                wTip = totNet * 0.125;
+              }
+            }
+          }
+        }
+        final endReal = math.max(0.0, (wEq + wCta + wTip) / cpiCum);
+        if (endReal < minReal) minReal = endReal;
+        traj[t + 1] = endReal;
+      }
+
+      final finalReal = ruined ? 0.0 : math.max(0.0, (wEq + wCta + wTip) / cpiCum);
+      return _CrisisTrackReplay(
+        survived: !ruined,
+        ruinYr: ruined ? ruinMonth / 12.0 : null,
+        finalRealUsd: finalReal,
+        minRealUsd: minReal,
+        minRealPct: initCapitalUsd > 0 ? (minReal / initCapitalUsd * 100.0) : 0.0,
+        totalRealWithdrawnUsd: totalRealWd,
+        realTrajUsd: traj,
+      );
+    }
+
+    // 2. Single-Asset SCHD (Real VEIPX -> VYM -> SCHD splice with selected dividend tax)
+    _CrisisTrackReplay simSchd() {
+      var w = initCapitalUsd;
+      var cpiCum = 1.0;
+      var ruined = false;
+      var ruinMonth = -1;
+      var minReal = initCapitalUsd;
+      var totalRealWd = 0.0;
+      final traj = List<double>.filled(n + 1, 0.0);
+      traj[0] = initCapitalUsd;
+      for (var t = 0; t < n; t++) {
+        if (ruined) {
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        final idx = idxs[t];
+        cpiCum *= 1.0 + pCpi[idx];
+        w *= math.max(0.0, 1.0 + pSchd[idx]);
+        final grossNeed = (mBase * cpiCum) / denom;
+        if (w <= grossNeed) {
+          w = 0.0;
+          ruined = true;
+          ruinMonth = t + 1;
+          minReal = 0.0;
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        totalRealWd += mBase;
+        w -= grossNeed;
+        final endReal = math.max(0.0, w / cpiCum);
+        if (endReal < minReal) minReal = endReal;
+        traj[t + 1] = endReal;
+      }
+      final finalReal = ruined ? 0.0 : math.max(0.0, w / cpiCum);
+      return _CrisisTrackReplay(
+        survived: !ruined,
+        ruinYr: ruined ? ruinMonth / 12.0 : null,
+        finalRealUsd: finalReal,
+        minRealUsd: minReal,
+        minRealPct: initCapitalUsd > 0 ? (minReal / initCapitalUsd * 100.0) : 0.0,
+        totalRealWithdrawnUsd: totalRealWd,
+        realTrajUsd: traj,
+      );
+    }
+
+    // 3. Pure Cash Deposit (2.5% nominal bank deposit drained by real US CPI spending)
+    _CrisisTrackReplay simCash() {
+      final mRate = math.pow(1.025, 1.0 / 12.0).toDouble() - 1.0;
+      var w = initCapitalUsd;
+      var cpiCum = 1.0;
+      var ruined = false;
+      var ruinMonth = -1;
+      var minReal = initCapitalUsd;
+      var totalRealWd = 0.0;
+      final traj = List<double>.filled(n + 1, 0.0);
+      traj[0] = initCapitalUsd;
+      for (var t = 0; t < n; t++) {
+        if (ruined) {
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        final idx = idxs[t];
+        cpiCum *= 1.0 + pCpi[idx];
+        w *= 1.0 + mRate;
+        final reqNom = mBase * cpiCum;
+        if (w <= reqNom) {
+          w = 0.0;
+          ruined = true;
+          ruinMonth = t + 1;
+          minReal = 0.0;
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        totalRealWd += mBase;
+        w -= reqNom;
+        final endReal = math.max(0.0, w / cpiCum);
+        if (endReal < minReal) minReal = endReal;
+        traj[t + 1] = endReal;
+      }
+      final finalReal = ruined ? 0.0 : math.max(0.0, w / cpiCum);
+      return _CrisisTrackReplay(
+        survived: !ruined,
+        ruinYr: ruined ? ruinMonth / 12.0 : null,
+        finalRealUsd: finalReal,
+        minRealUsd: minReal,
+        minRealPct: initCapitalUsd > 0 ? (minReal / initCapitalUsd * 100.0) : 0.0,
+        totalRealWithdrawnUsd: totalRealWd,
+        realTrajUsd: traj,
+      );
+    }
+
+    return _LiveCrisisReplayResult(
+      initCapitalUsd: initCapitalUsd,
+      annualSpendUsd: annualSpendUsd,
+      dates: dates,
+      cpiMult: cpiMult,
+      guardActive: guardActive,
+      shield: simFire(isQqqOnly: false, useGuard: flexBearGuard),
+      schd: simSchd(),
+      qqq: simFire(isQqqOnly: true, useGuard: false),
+      cash: simCash(),
+    );
+  }
+
   Widget _crisisMiniCard(
     BuildContext context, {
     required double width,
     required String title,
-    required Map<String, dynamic> node,
+    required _CrisisTrackReplay track,
+    required double initCapitalUsd,
+    required AppCurrency currency,
+    required double usdcny,
     required Color accent,
   }) {
-    final survived = node['survived'] == true;
-    final ruinYr = node['ruin_yr'];
-    final minPct = number(node['min_real_pct_init']);
-    final finalM = number(node['final_real_usd']) / 1e6;
-    final initM = 1.49178;
-    final mult = initM > 0 ? finalM / initM : 0.0;
+    final survived = track.survived;
+    final mult =
+        initCapitalUsd > 0 ? track.finalRealUsd / initCapitalUsd : 0.0;
+    final endStr = formatCinemaMoney(
+      track.finalRealUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
+    final troughStr = formatCinemaMoney(
+      track.minRealUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
+    final wdStr = formatCinemaMoney(
+      track.totalRealWithdrawnUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
 
     return SizedBox(
       width: width,
@@ -2549,7 +3108,9 @@ class _InvestmentFireLifecyclePageState
           color: CinemaColors.glassSubtle,
           borderRadius: BorderRadius.circular(11),
           border: Border.all(
-            color: survived ? CinemaColors.border : CinemaColors.coral.withValues(alpha: 0.55),
+            color: survived
+                ? CinemaColors.border
+                : CinemaColors.coral.withValues(alpha: 0.55),
           ),
         ),
         child: Column(
@@ -2580,11 +3141,16 @@ class _InvestmentFireLifecyclePageState
             const SizedBox(height: 6),
             Text(
               survived
-                  ? context.tr('全程存活 · 期末 ${mult.toStringAsFixed(2)}×', 'Survived · ${mult.toStringAsFixed(2)}x end')
+                  ? context.tr(
+                      '期末 $endStr (${mult.toStringAsFixed(2)}×)',
+                      '$endStr (${mult.toStringAsFixed(2)}x)',
+                    )
                   : context.tr(
-                      '第 ${number(ruinYr).toStringAsFixed(1)} 年花光归零',
-                      'Broke in Yr ${number(ruinYr).toStringAsFixed(1)}',
+                      '第 ${(track.ruinYr ?? 0).toStringAsFixed(1)} 年花光归零',
+                      'Broke in Yr ${(track.ruinYr ?? 0).toStringAsFixed(1)}',
                     ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: survived ? accent : CinemaColors.coral,
                 fontSize: 13.5,
@@ -2595,11 +3161,21 @@ class _InvestmentFireLifecyclePageState
             const SizedBox(height: 3),
             Text(
               survived
-                  ? context.tr('最惨低谷剩本金 ${minPct.toStringAsFixed(0)}%', 'Worst trough: ${minPct.toStringAsFixed(0)}% left')
-                  : context.tr('退休中途现金流彻底断裂', 'Ran out of money mid-retirement'),
+                  ? context.tr(
+                      '低谷 $troughStr (${track.minRealPct.toStringAsFixed(0)}%) · 实提 $wdStr',
+                      'Trough $troughStr (${track.minRealPct.toStringAsFixed(0)}%) · Out $wdStr',
+                    )
+                  : context.tr(
+                      '累计实提 $wdStr 后现金流断裂',
+                      'Depleted after $wdStr withdrawn',
+                    ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: CinemaColors.faint, fontSize: 10.5),
+              style: const TextStyle(
+                color: CinemaColors.faint,
+                fontSize: 10.3,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ],
         ),
@@ -4694,49 +5270,433 @@ class _InvestmentFireLifecyclePageState
   }
 }
 
-/// Crystal-Clear Log-Scale Normalized Crisis Trajectory Painter:
-/// Starting Capital = 100% (horizontal reference line) so early-decade troughs & ruin events
-/// are immediately visible instead of being crushed flat by late-decade compounding!
-class _NormalizedCrisisLogPainter extends CustomPainter {
-  _NormalizedCrisisLogPainter({required this.crisis, required this.isZh});
-  final Map<String, dynamic> crisis;
+class _CrisisTrackReplay {
+  const _CrisisTrackReplay({
+    required this.survived,
+    required this.ruinYr,
+    required this.finalRealUsd,
+    required this.minRealUsd,
+    required this.minRealPct,
+    required this.totalRealWithdrawnUsd,
+    required this.realTrajUsd,
+  });
+
+  final bool survived;
+  final double? ruinYr;
+  final double finalRealUsd;
+  final double minRealUsd;
+  final double minRealPct;
+  final double totalRealWithdrawnUsd;
+  final List<double> realTrajUsd;
+}
+
+class _LiveCrisisReplayResult {
+  const _LiveCrisisReplayResult({
+    required this.initCapitalUsd,
+    required this.annualSpendUsd,
+    required this.dates,
+    required this.cpiMult,
+    required this.guardActive,
+    required this.shield,
+    required this.schd,
+    required this.qqq,
+    required this.cash,
+  });
+
+  final double initCapitalUsd;
+  final double annualSpendUsd;
+  final List<String> dates;
+  final List<double> cpiMult;
+  final List<bool> guardActive;
+  final _CrisisTrackReplay shield;
+  final _CrisisTrackReplay schd;
+  final _CrisisTrackReplay qqq;
+  final _CrisisTrackReplay cash;
+}
+
+/// Interactive Log-Scale Real-Dollar Historical Crash Replay Chart:
+/// Re-simulated live around the user's exact Retirement NAV & Year-1 Spend growing with real US CPI.
+/// Supports full desktop mouse hover + mobile drag scrubbing with a floating inflation + portfolio HUD.
+class _InteractiveCrisisReplayChart extends StatefulWidget {
+  const _InteractiveCrisisReplayChart({
+    required this.replay,
+    required this.currency,
+    required this.usdcny,
+    required this.isZh,
+    required this.height,
+  });
+
+  final _LiveCrisisReplayResult replay;
+  final AppCurrency currency;
+  final double usdcny;
   final bool isZh;
+  final double height;
+
+  @override
+  State<_InteractiveCrisisReplayChart> createState() =>
+      _InteractiveCrisisReplayChartState();
+}
+
+class _InteractiveCrisisReplayChartState
+    extends State<_InteractiveCrisisReplayChart> {
+  int? _hoverIdx;
+
+  static const double _padL = 58.0;
+  static const double _padR = 14.0;
+  static const double _padT = 26.0;
+  static const double _padB = 24.0;
+
+  void _updateHover(double localX, double width) {
+    final n = widget.replay.dates.length;
+    if (n < 2) return;
+    final chartW = math.max(10.0, width - _padL - _padR);
+    final frac = ((localX - _padL) / chartW).clamp(0.0, 1.0);
+    final idx = (frac * (n - 1)).round().clamp(0, n - 1);
+    if (idx != _hoverIdx) setState(() => _hoverIdx = idx);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.replay;
+    final n = r.dates.length;
+    if (n < 2) return const SizedBox.shrink();
+    final idx = (_hoverIdx ?? (n - 1)).clamp(0, n - 1);
+    final isHovering = _hoverIdx != null;
+    final cpiM = idx < r.cpiMult.length ? r.cpiMult[idx] : 1.0;
+    final inflPct = (cpiM - 1.0) * 100.0;
+    final nomAnnualSpend = r.annualSpendUsd * cpiM;
+    final guardOn = idx < r.guardActive.length && r.guardActive[idx];
+    final effNomSpend = guardOn ? nomAnnualSpend * 0.80 : nomAnnualSpend;
+    final yrElapsed = idx / 12.0;
+
+    String fmtM(double v) => formatCinemaMoney(
+      v,
+      widget.currency,
+      usdcny: widget.usdcny,
+      compact: true,
+    );
+
+    double atIdx(_CrisisTrackReplay tr) =>
+        idx < tr.realTrajUsd.length ? tr.realTrajUsd[idx] : 0.0;
+
+    final sVal = atIdx(r.shield);
+    final dVal = atIdx(r.schd);
+    final qVal = atIdx(r.qqq);
+    final cVal = atIdx(r.cash);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: CinemaColors.glassSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: CinemaColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Live Readout Strip (Date · Real Cumulative CPI · Nominal Living Spend Required)
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                widget.isZh
+                    ? '${r.dates[idx]}（第 ${yrElapsed.toStringAsFixed(1)} 年）'
+                    : '${r.dates[idx]} (Yr ${yrElapsed.toStringAsFixed(1)})',
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                widget.isZh
+                    ? '真实通胀 +${inflPct.toStringAsFixed(1)}% · 当年名义开销 ${fmtM(nomAnnualSpend)}/yr（月花 ${fmtM(nomAnnualSpend / 12)}）'
+                    : 'Real CPI +${inflPct.toStringAsFixed(1)}% · Nominal Spend ${fmtM(nomAnnualSpend)}/yr (${fmtM(nomAnnualSpend / 12)}/mo)',
+                style: const TextStyle(
+                  color: CinemaColors.amber,
+                  fontSize: 11.2,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (guardOn)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: CinemaColors.amber.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: CinemaColors.amber.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Text(
+                    widget.isZh
+                        ? '熊市护栏 -20% → 实花 ${fmtM(effNomSpend)}/yr'
+                        : 'Guardrail -20% → ${fmtM(effNomSpend)}/yr',
+                    style: const TextStyle(
+                      color: CinemaColors.amber,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              final chartW = math.max(10.0, w - _padL - _padR);
+              final cursorX = _padL + (idx / math.max(1, n - 1)) * chartW;
+              final cardW = math.min(232.0, math.max(180.0, w * 0.44));
+              final showLeft = cursorX > (w * 0.54);
+              final hudLeft = (showLeft ? cursorX - cardW - 12 : cursorX + 12)
+                  .clamp(6.0, math.max(6.0, w - cardW - 6.0))
+                  .toDouble();
+
+              Widget hudRow(String label, double val, Color color) {
+                final pct = r.initCapitalUsd > 0
+                    ? (val / r.initCapitalUsd * 100.0)
+                    : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        val <= 1
+                            ? (widget.isZh ? '已归零' : 'Depleted')
+                            : '${fmtM(val)} (${pct.toStringAsFixed(0)}%)',
+                        style: TextStyle(
+                          color: val <= 1 ? CinemaColors.coral : color,
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              return MouseRegion(
+                cursor: SystemMouseCursors.precise,
+                onHover: (e) => _updateHover(e.localPosition.dx, w),
+                onExit: (_) => setState(() => _hoverIdx = null),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) => _updateHover(d.localPosition.dx, w),
+                  onHorizontalDragUpdate: (d) =>
+                      _updateHover(d.localPosition.dx, w),
+                  onHorizontalDragEnd: (_) => setState(() => _hoverIdx = null),
+                  child: SizedBox(
+                    height: widget.height,
+                    width: w,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        CustomPaint(
+                          painter: _NormalizedCrisisLogPainter(
+                            replay: r,
+                            currency: widget.currency,
+                            usdcny: widget.usdcny,
+                            isZh: widget.isZh,
+                            hoverIdx: _hoverIdx,
+                            padL: _padL,
+                            padR: _padR,
+                            padT: _padT,
+                            padB: _padB,
+                          ),
+                          size: Size(w, widget.height),
+                        ),
+                        if (isHovering)
+                          Positioned(
+                            left: hudLeft,
+                            top: 24,
+                            width: cardW,
+                            child: IgnorePointer(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xF00A1018),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.55),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          '${r.dates[idx]} · ${widget.isZh ? '第${yrElapsed.toStringAsFixed(1)}年' : 'Yr ${yrElapsed.toStringAsFixed(1)}'}',
+                                          style: const TextStyle(
+                                            color: CinemaColors.text,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            fontFeatures: [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                        Text(
+                                          'CPI +${inflPct.toStringAsFixed(0)}%',
+                                          style: const TextStyle(
+                                            color: CinemaColors.amber,
+                                            fontSize: 10.2,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      widget.isZh
+                                          ? '名义年开销 ${fmtM(nomAnnualSpend)}（月 ${fmtM(nomAnnualSpend / 12)}）'
+                                          : 'Nom. Spend ${fmtM(nomAnnualSpend)}/yr (${fmtM(nomAnnualSpend / 12)}/mo)',
+                                      style: const TextStyle(
+                                        color: CinemaColors.faint,
+                                        fontSize: 10,
+                                        fontFeatures: [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                    const Divider(
+                                      height: 10,
+                                      color: Color(0x22FFFFFF),
+                                    ),
+                                    hudRow(
+                                      widget.isZh ? '稳健组合' : 'Shield',
+                                      sVal,
+                                      CinemaColors.mintGlow,
+                                    ),
+                                    hudRow(
+                                      widget.isZh ? '高息红利' : 'SCHD',
+                                      dVal,
+                                      CinemaColors.sky,
+                                    ),
+                                    hudRow(
+                                      widget.isZh ? '纯 QQQ' : 'QQQ',
+                                      qVal,
+                                      CinemaColors.lilac,
+                                    ),
+                                    hudRow(
+                                      widget.isZh ? '纯现金' : 'Cash',
+                                      cVal,
+                                      CinemaColors.coral,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Crystal-Clear Log-Scale Real-Dollar Crisis Trajectory Painter:
+/// Anchored to the user's actual Retirement Target NAV (gold 100% principal line) on a log1p scale
+/// so early-decade survival troughs & ruin events stay crisp alongside late-decade compounding.
+class _NormalizedCrisisLogPainter extends CustomPainter {
+  _NormalizedCrisisLogPainter({
+    required this.replay,
+    required this.currency,
+    required this.usdcny,
+    required this.isZh,
+    required this.hoverIdx,
+    required this.padL,
+    required this.padR,
+    required this.padT,
+    required this.padB,
+  });
+
+  final _LiveCrisisReplayResult replay;
+  final AppCurrency currency;
+  final double usdcny;
+  final bool isZh;
+  final int? hoverIdx;
+  final double padL;
+  final double padR;
+  final double padT;
+  final double padB;
 
   @override
   void paint(Canvas canvas, Size size) {
-    List<double> extractNormPct(dynamic modeNode) {
-      final m = asMap(modeNode);
-      final raw = m['real_traj_m'];
-      if (raw is! List || raw.isEmpty) return const [];
-      final nums = raw.map(number).toList();
-      final base = nums.first > 0 ? nums.first : 1.49178;
-      return nums.map((v) => math.max(0.0, v / base * 100.0)).toList();
-    }
+    final base = math.max(1.0, replay.initCapitalUsd);
+    List<double> toPct(List<double> vals) =>
+        vals.map((v) => math.max(0.0, v / base * 100.0)).toList();
 
-    final modes = asMap(crisis['modes']);
-    final shield = extractNormPct(modes['M4']);
-    final schd = extractNormPct(modes['SCHD']);
-    final qqq = extractNormPct(modes['M0']);
-    final cash = extractNormPct(modes['CASH']);
+    final shield = toPct(replay.shield.realTrajUsd);
+    final schd = toPct(replay.schd.realTrajUsd);
+    final qqq = toPct(replay.qqq.realTrajUsd);
+    final cash = toPct(replay.cash.realTrajUsd);
     if (shield.length < 2) return;
 
-    const padL = 48.0;
-    const padR = 14.0;
-    const padT = 26.0;
-    const padB = 24.0;
     final w = math.max(10.0, size.width - padL - padR);
     final h = math.max(10.0, size.height - padT - padB);
 
     final all = [...shield, ...schd, ...qqq, ...cash];
     final maxPct = math.max(180.0, all.reduce(math.max) * 1.15);
 
-    // Smooth log1p mapping so 0% (ruin), 50% (halved), 100% (principal intact), 200%, 500%+ are all clear!
     double logMap(double pct) => math.log(1.0 + math.max(0.0, pct) / 25.0);
     final maxL = logMap(maxPct);
-    double yOf(double pct) => padT + h - (logMap(pct) / math.max(0.1, maxL)) * h;
+    double yOf(double pct) =>
+        padT + h - (logMap(pct) / math.max(0.1, maxL)) * h;
     double xOf(int i, int n) => padL + (i / math.max(1, n - 1)) * w;
 
-    // Horizontal log-scale ticks
+    String fmtReal(double pct) => formatCinemaMoney(
+      base * (pct / 100.0),
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
+
     final ticks = <double>[0, 50, 100, 200, 500, 1000]
         .where((t) => t <= maxPct * 1.05)
         .toList();
@@ -4747,7 +5707,6 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
     for (final t in ticks) {
       final y = yOf(t);
       if (t == 100) {
-        // Highlighted 100% Starting Principal line
         paintCinemaGlowSeries(
           canvas,
           [Offset(padL, y), Offset(padL + w, y)],
@@ -4756,10 +5715,19 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
           dashed: true,
           terminalDot: false,
         );
-        _paintText(canvas, '100%', Offset(4, y - 6), CinemaColors.amber, 9.5, bold: true);
+        _paintText(
+          canvas,
+          fmtReal(100),
+          Offset(4, y - 6),
+          CinemaColors.amber,
+          9.5,
+          bold: true,
+        );
         paintCinemaRefPill(
           canvas,
-          isZh ? '初始本金保本线 (100%)' : 'Starting Principal (100%)',
+          isZh
+              ? '目标本金保本线 ${fmtReal(100)} (100%)'
+              : 'Target Principal ${fmtReal(100)} (100%)',
           Offset(padL + 6, math.max(padT + 2, y - 18)),
           CinemaColors.amber,
         );
@@ -4771,10 +5739,23 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
             ..color = CinemaColors.coral.withValues(alpha: 0.45)
             ..strokeWidth = 1.0,
         );
-        _paintText(canvas, '0%', Offset(10, y - 6), CinemaColors.coral, 9.5, bold: true);
+        _paintText(
+          canvas,
+          isZh ? '归零' : '\$0',
+          Offset(10, y - 6),
+          CinemaColors.coral,
+          9.5,
+          bold: true,
+        );
       } else {
         canvas.drawLine(Offset(padL, y), Offset(padL + w, y), gridPaint);
-        _paintText(canvas, '${t.toInt()}%', Offset(4, y - 6), CinemaColors.faint, 9.5);
+        _paintText(
+          canvas,
+          fmtReal(t),
+          Offset(4, y - 6),
+          CinemaColors.faint,
+          9.2,
+        );
       }
     }
 
@@ -4818,11 +5799,43 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
       fillTopAlpha: 0.13,
     );
 
+    // Interactive hover vertical crosshair + 4 glowing dots
+    if (hoverIdx != null && hoverIdx! >= 0 && hoverIdx! < shield.length) {
+      final hi = hoverIdx!;
+      final hx = xOf(hi, shield.length);
+      canvas.drawLine(
+        Offset(hx, padT),
+        Offset(hx, padT + h),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.35)
+          ..strokeWidth = 1.1,
+      );
+      void drawDot(List<double> arr, Color c) {
+        if (hi >= arr.length) return;
+        final pt = Offset(hx, yOf(arr[hi]));
+        canvas.drawCircle(pt, 6.0, Paint()..color = c.withValues(alpha: 0.28));
+        canvas.drawCircle(pt, 3.2, Paint()..color = c);
+        canvas.drawCircle(
+          pt,
+          3.2,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0,
+        );
+      }
+
+      drawDot(cash, CinemaColors.coral);
+      drawDot(qqq, CinemaColors.lilac);
+      drawDot(schd, CinemaColors.sky);
+      drawDot(shield, CinemaColors.mintGlow);
+    }
+
     // Compact top legend
     _paintText(
       canvas,
       isZh ? '● 稳健组合' : '● Balanced Shield',
-      const Offset(padL, 2),
+      Offset(padL, 2),
       CinemaColors.mintGlow,
       10.5,
       bold: true,
@@ -4852,17 +5865,41 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
       bold: true,
     );
 
-    final rawDates = crisis['dates'];
-    final dates = rawDates is List ? rawDates : const [];
+    final dates = replay.dates;
     if (dates.length >= 2) {
       final mid = (dates.length / 2).floor();
-      _paintText(canvas, text(dates.first), Offset(padL, padT + h + 6), CinemaColors.faint, 9.5);
-      _paintText(canvas, text(dates[mid]), Offset(padL + w / 2 - 20, padT + h + 6), CinemaColors.faint, 9.5);
-      _paintText(canvas, text(dates.last), Offset(padL + w - 46, padT + h + 6), CinemaColors.faint, 9.5);
+      _paintText(
+        canvas,
+        dates.first,
+        Offset(padL, padT + h + 6),
+        CinemaColors.faint,
+        9.5,
+      );
+      _paintText(
+        canvas,
+        dates[mid],
+        Offset(padL + w / 2 - 20, padT + h + 6),
+        CinemaColors.faint,
+        9.5,
+      );
+      _paintText(
+        canvas,
+        dates.last,
+        Offset(padL + w - 46, padT + h + 6),
+        CinemaColors.faint,
+        9.5,
+      );
     }
   }
 
-  void _paintText(Canvas canvas, String s, Offset pos, Color c, double sz, {bool bold = false}) {
+  void _paintText(
+    Canvas canvas,
+    String s,
+    Offset pos,
+    Color c,
+    double sz, {
+    bool bold = false,
+  }) {
     final tp = TextPainter(
       text: TextSpan(
         text: s,

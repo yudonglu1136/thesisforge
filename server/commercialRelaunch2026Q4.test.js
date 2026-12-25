@@ -135,6 +135,10 @@ test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work
   const fire = loadFireMatrixData();
   assert.ok(fire.heatmap_5x4.m4_cons.length === 4);
   assert.ok(fire.mc_45y_conservative.M4.survival_pct > 80);
+  assert.equal(fire.monthly_panel.dates.length, 611);
+  assert.equal(fire.monthly_panel.cpi.length, 611);
+  assert.equal(fire.monthly_panel.qqq.length, 611);
+  assert.equal(fire.monthly_panel.schd_10.length, 611);
 
   // Phase 2 + Extreme Valuation triggers 3%/mo CTA Valve
   const phase2 = evaluateV5LifecyclePlan({
