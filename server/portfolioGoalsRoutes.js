@@ -8,7 +8,8 @@ import { evaluateV5LifecyclePlan, loadFireMatrixData } from "./fireLifecycleServ
 import { loadCrisisObservatoryDashboardLive } from "./crisisObservatory.js";
 import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
 import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
-import { isBondAssetCategory } from "./tipsCatalog.js";
+import { enrichBondPosition, isBondAssetCategory } from "./tipsCatalog.js";
+import { portfolioPassiveIncome } from "./portfolioIncome.js";
 
 function finiteOrNull(value, min = 0, max = 1e10) {
   if (value === null || value === undefined || value === "") return null;
@@ -345,13 +346,17 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
         else if (assetClass === "options") optionsUsd += valUsd;
         else equityUsd += Math.max(0, valUsd);
 
+        const kindUpper = String(pos.assetCategory || "").toUpperCase();
+        const bondMeta = !["CASH", "STK", "STOCK", "EQUITY", "COMMON STOCK", "ACCRUAL", "OPT"].includes(kindUpper)
+          ? enrichBondPosition(pos, { asOf: acc.reportDate || asOf, fxRateToBase: fx, value: valUsd })
+          : null;
         const costBase = Number.isFinite(Number(pos.costBasisMoney)) ? Number(pos.costBasisMoney) * fx : null;
         const unrPnl = Number.isFinite(Number(pos.fifoPnlUnrealized)) ? Number(pos.fifoPnlUnrealized) * fx : (costBase != null ? valUsd - costBase : null);
         const unrPct = costBase && Math.abs(costBase) > 1 && unrPnl != null ? (unrPnl / Math.abs(costBase)) * 100 : null;
         cleanHoldings.push({
-          ticker: String(pos.ticker || "").toUpperCase(),
-          name: String(pos.name || pos.ticker || ""),
-          assetClass,
+          ticker: bondMeta ? bondMeta.displayTicker : String(pos.ticker || "").toUpperCase(),
+          name: String(pos.name || bondMeta?.displayTicker || pos.ticker || ""),
+          assetClass: bondMeta ? "tips" : assetClass,
           currency: String(pos.currency || acc.currency || "USD"),
           quantity: Number.isFinite(Number(pos.quantity)) ? Number(pos.quantity) : null,
           price: Number.isFinite(Number(pos.price)) ? Number(pos.price) : null,
@@ -359,9 +364,9 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
           costBasisUsd: costBase != null ? Number(costBase.toFixed(2)) : null,
           unrealizedPnlUsd: unrPnl != null ? Number(unrPnl.toFixed(2)) : null,
           unrealizedPct: unrPct != null ? Number(unrPct.toFixed(2)) : null,
-          isTips: assetClass === "tips" && /TIPS|INFLATION/i.test(`${pos.name || ""} ${pos.subCategory || ""}`),
-          couponRate: Number.isFinite(Number(pos.couponRate)) ? Number(pos.couponRate) : null,
-          maturity: pos.maturity || null
+          isTips: Boolean(bondMeta?.isTips) || (assetClass === "tips" && /TIPS|INFLATION/i.test(`${pos.name || ""} ${pos.subCategory || ""}`)),
+          couponRate: Number.isFinite(Number(bondMeta?.couponRate ?? pos.couponRate)) ? Number(bondMeta?.couponRate ?? pos.couponRate) : null,
+          maturity: bondMeta?.maturityDate || pos.maturity || null
         });
       }
     }
@@ -597,6 +602,58 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     shieldDetailEn = `${triggers.join("; ")}. Direct new cash into CTA (DBMF/KMLM) ballast${v5.gates.tipsBuyEligible ? " and 30Y TIPS" : ""}.`;
   }
 
+  let passiveIncome = portfolioRaw?.passiveIncome || null;
+  if (!passiveIncome && hasIbkr && analysisAccounts.length > 0) {
+    const usdAccounts = analysisAccounts.filter(
+      (a) => String(a?.currency || "USD").trim().toUpperCase() === "USD"
+    );
+    const targetAccounts = usdAccounts.length ? usdAccounts : analysisAccounts;
+    const passiveCurrency = String(targetAccounts[0]?.currency || "USD").trim().toUpperCase();
+    const passiveAsOf =
+      targetAccounts
+        .map((a) => String(a?.reportDate || "").slice(0, 10))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort()
+        .at(-1) || asOf;
+    const enrichedPositions = targetAccounts.flatMap((acc) =>
+      (acc.positions || []).map((pos) => {
+        const kind = String(pos.assetCategory || "").toUpperCase();
+        const quoteCurrency = String(pos.currency || passiveCurrency).trim().toUpperCase();
+        const fx =
+          quoteCurrency === passiveCurrency
+            ? 1
+            : Number.isFinite(Number(pos.fxRateToBase)) && Number(pos.fxRateToBase) > 0
+              ? Number(pos.fxRateToBase)
+              : 1;
+        const val = Number.isFinite(Number(pos.localValue)) ? Number(pos.localValue) * fx : null;
+        const bond = !["CASH", "STK", "STOCK", "EQUITY", "COMMON STOCK", "ACCRUAL", "OPT"].includes(kind)
+          ? enrichBondPosition(pos, { asOf: acc.reportDate || passiveAsOf, fxRateToBase: fx, value: val })
+          : null;
+        return {
+          ...pos,
+          ticker: bond ? bond.displayTicker : String(pos.ticker || "").toUpperCase(),
+          value: val,
+          fxRateToBase: fx,
+          ...(bond ? { kind: "bond", isBond: true, isTips: Boolean(bond.isTips), bond } : {})
+        };
+      })
+    );
+    const computed = portfolioPassiveIncome(targetAccounts, passiveCurrency, {
+      positions: enrichedPositions,
+      asOf: passiveAsOf
+    });
+    if (
+      computed &&
+      (computed.status === "ready" ||
+        computed.status === "partial" ||
+        (computed.bondSchedule?.rows || []).length > 0 ||
+        (computed.pendingShortCalls?.rows || []).length > 0 ||
+        (computed.pendingShortPuts?.rows || []).length > 0)
+    ) {
+      passiveIncome = { ...computed, currency: passiveCurrency };
+    }
+  }
+
   return {
     ok: true,
     asOf,
@@ -687,7 +744,7 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     },
     navSeries,
     holdings: cleanHoldings,
-    passiveIncome: portfolioRaw?.passiveIncome || null
+    passiveIncome
   };
 }
 

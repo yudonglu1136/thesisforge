@@ -168,6 +168,16 @@ class _InvestmentPortfolioCinemaPageState
     super.dispose();
   }
 
+  bool _isPassiveIncomeDisplayable(Map<String, dynamic>? pi) {
+    if (pi == null || pi.isEmpty) return false;
+    final st = text(pi['status']);
+    if (st == 'ready' || st == 'partial') return true;
+    if (asList(asMap(pi['bondSchedule'])['rows']).isNotEmpty) return true;
+    if (asList(asMap(pi['pendingShortCalls'])['rows']).isNotEmpty) return true;
+    if (asList(asMap(pi['pendingShortPuts'])['rows']).isNotEmpty) return true;
+    return false;
+  }
+
   Future<void> _loadPrivateCockpit() async {
     setState(() => _loading = true);
     try {
@@ -181,28 +191,38 @@ class _InvestmentPortfolioCinemaPageState
         widget.api
             .getJson('/api/portfolio/connection')
             .catchError((_) => <String, dynamic>{}),
-        widget.api
-            .getJson(
-              '/api/investment/portfolio-analysis?asOf=${widget.asOf}&riskFreeRate=0.04&scope=home',
-            )
-            .catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       final ck = results[0];
       final me = results[1];
       final conn = results[2];
-      final analysis = results[3];
 
       Map<String, dynamic>? passive;
       String pCur = 'USD';
-      final groups = asList(analysis['groups']);
-      for (final g in groups) {
-        final gm = asMap(g);
-        final pi = asMap(gm['passiveIncome']);
-        if (pi.isNotEmpty) {
-          passive = pi;
-          pCur = text(gm['currency'], 'USD');
-          break;
+      final ckPassive = asMap(ck['passiveIncome']);
+      if (_isPassiveIncomeDisplayable(ckPassive)) {
+        passive = ckPassive;
+        pCur = text(ckPassive['currency'], 'USD');
+      }
+
+      // Fallback to portfolio-analysis home group only when wealth-cockpit did not bundle passiveIncome
+      if (passive == null && ck['hasIbkr'] == true) {
+        final analysis = await widget.api
+            .getJson(
+              '/api/investment/portfolio-analysis?asOf=${widget.asOf}&riskFreeRate=0.04&scope=home',
+            )
+            .catchError((_) => <String, dynamic>{});
+        if (!mounted) return;
+        final groups = asList(analysis['groups']);
+        for (final g in groups) {
+          final gm = asMap(g);
+          final homePi = asMap(asMap(gm['home'])['passiveIncome']);
+          final pi = homePi.isNotEmpty ? homePi : asMap(gm['passiveIncome']);
+          if (_isPassiveIncomeDisplayable(pi)) {
+            passive = pi;
+            pCur = text(gm['currency'], 'USD');
+            break;
+          }
         }
       }
 
@@ -645,9 +665,11 @@ class _InvestmentPortfolioCinemaPageState
       _passiveIncome?['totalConfirmed'] ??
           asMap(_passiveIncome?['summary'])['annualTotal'],
     );
-    final passiveAnnual = (passiveRawAnnual != null && passiveRawAnnual > 0)
-        ? passiveRawAnnual
-        : null;
+    final tipsEstAnnual = nullableNumber(
+      asMap(_passiveIncome?['bondSchedule'])['annualEstimatedCoupon'],
+    );
+    final passiveAnnual = passiveRawAnnual ??
+        (tipsEstAnnual != null && tipsEstAnnual > 0 ? tipsEstAnnual : null);
     final passiveYield = nullableNumber(
           asMap(_passiveIncome?['summary'])['yieldPct'],
         ) ??
@@ -818,15 +840,24 @@ class _InvestmentPortfolioCinemaPageState
           onTap: () => setState(() => _wealthTag = 'allocation'),
         ),
         CinemaFlatMetricRow(
-          label: context.tr('被动收入（股息 + TIPS）', 'Passive income'),
+          label: context.tr('被动收入（股息 + TIPS + 期权）', 'Passive income'),
           value: passiveAnnual != null
-              ? _fmtMoney(passiveAnnual, currency, usdcny)
+              ? _fmtMoney(
+                  passiveAnnual,
+                  currency,
+                  usdcny,
+                  signed: passiveAnnual < 0,
+                )
               : 'TIPS ${tipsW.toStringAsFixed(0)}%',
-          valueColor: CinemaColors.text,
+          valueColor: passiveAnnual != null
+              ? (passiveAnnual >= 0 ? CinemaColors.mintGlow : CinemaColors.coral)
+              : CinemaColors.text,
           badge: passiveYield != null
               ? '${passiveYield.toStringAsFixed(2)}%'
               : context.tr('查看日历', 'Calendar'),
-          badgeColor: CinemaColors.sky,
+          badgeColor: passiveYield != null && passiveYield < 0
+              ? CinemaColors.coral
+              : CinemaColors.sky,
           showDivider: false,
           onTap: () => setState(() => _wealthTag = 'income'),
         ),
@@ -3030,7 +3061,7 @@ class _InvestmentPortfolioCinemaPageState
   // ── SUB-TAB 2: PASSIVE INCOME (DIVIDENDS + TIPS COUPONS + OPTIONS) ─────────
 
   Widget _buildPassiveIncomeSection(BuildContext context) {
-    if (_passiveIncome != null && _passiveIncome!.isNotEmpty) {
+    if (_isPassiveIncomeDisplayable(_passiveIncome)) {
       return PortfolioPassiveIncomeCard(
         passiveIncome: _passiveIncome!,
         currency: _passiveCurrency,
@@ -3039,6 +3070,7 @@ class _InvestmentPortfolioCinemaPageState
         onCompany: (ticker, _) => widget.onOpenTickerSnapshot(ticker),
       );
     }
+    final hasIbkr = _cockpit?['hasIbkr'] == true;
     return CinemaGlassCard(
       child: Row(
         children: [
@@ -3050,10 +3082,15 @@ class _InvestmentPortfolioCinemaPageState
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              context.tr(
-                '同步 IBKR Flex 账户后，系统将自动汇总股票分红、美国通胀保值国债（TIPS）半年票息与期权权利金的月度与年度被动现金流。',
-                'Sync IBKR Flex to aggregate equity dividends, US TIPS bond coupons, and option income automatically.',
-              ),
+              hasIbkr
+                  ? context.tr(
+                      'IBKR 已连通，当前实盘账单窗口内暂无已确认的分红、TIPS 票息或期权权利金入账记录；有现金流产生后将自动汇总展示。',
+                      'IBKR is synced; no confirmed dividends, US TIPS coupons, or realized option premiums were recorded in this statement window yet.',
+                    )
+                  : context.tr(
+                      '同步 IBKR Flex 账户后，系统将自动汇总股票分红、美国通胀保值国债（TIPS）半年票息与期权权利金的月度与年度被动现金流。',
+                      'Sync IBKR Flex to aggregate equity dividends, US TIPS bond coupons, and option income automatically.',
+                    ),
               style: const TextStyle(
                 color: CinemaColors.muted,
                 fontSize: 12.5,
@@ -3063,8 +3100,14 @@ class _InvestmentPortfolioCinemaPageState
           ),
           const SizedBox(width: 10),
           FilledButton.tonal(
-            onPressed: () => setState(() => _wealthTag = 'settings'),
-            child: Text(context.tr('去同步 IBKR →', 'Sync IBKR →')),
+            onPressed: hasIbkr
+                ? (_syncingIbkr ? null : _syncIbkrNow)
+                : () => setState(() => _wealthTag = 'settings'),
+            child: Text(
+              hasIbkr
+                  ? context.tr('立即刷新 →', 'Refresh →')
+                  : context.tr('去同步 IBKR →', 'Sync IBKR →'),
+            ),
           ),
         ],
       ),

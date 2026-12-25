@@ -302,3 +302,104 @@ test("Public terminal routes expose Edge CDN Cache-Control and never require log
     server.close();
   }
 });
+
+test("buildWealthCockpitPayload computes live passiveIncome (dividends, options & TIPS bondSchedule) directly from analysisAccounts", async () => {
+  const { buildWealthCockpitPayload } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-passive-cockpit-1", email: "passive@example.com", name: "Passive User" };
+  recordPortfolioUser(user);
+
+  const cockpit = await buildWealthCockpitPayload({
+    user,
+    loadPortfolioDashboard: async () => ({
+      connection: { status: "linked" },
+      analysisAccounts: [
+        {
+          accountId: "U1000001",
+          currency: "USD",
+          reportDate: "2026-12-24",
+          reportedNav: 500_000,
+          navHistory: [
+            { date: "2026-01-02", nav: 420_000 },
+            { date: "2026-12-24", nav: 500_000 }
+          ],
+          positions: [
+            {
+              ticker: "QQQ",
+              name: "INVESCO QQQ TRUST",
+              assetCategory: "STK",
+              currency: "USD",
+              quantity: 800,
+              price: 525,
+              localValue: 420_000,
+              fxRateToBase: 1
+            },
+            {
+              ticker: "912828N71",
+              cusip: "912828N71",
+              name: "TII 0.625 01/15/26",
+              assetCategory: "BOND",
+              currency: "USD",
+              quantity: 80_000,
+              price: 100,
+              localValue: 80_000,
+              fxRateToBase: 1
+            }
+          ],
+          passiveHistoryEvidence: {
+            accountKey: "U1000001",
+            currency: "USD",
+            fromDate: "2026-01-01",
+            toDate: "2026-12-24",
+            incomeStatus: "ready",
+            dividendTaxStatus: "unavailable",
+            bondInterestPaidStatus: "ready",
+            expiredCallsStatus: "ready",
+            realizedOptionsStatus: "ready",
+            income: [
+              {
+                eventKey: "div-qqq-2026-06",
+                date: "2026-06-30",
+                ticker: "QQQ",
+                assetCategory: "STK",
+                category: "dividends",
+                sourceCurrency: "USD",
+                sourceAmount: 1250,
+                fxRateToBase: 1,
+                amount: 1250
+              }
+            ],
+            dividendTaxes: [],
+            bondInterestPaid: [],
+            expiredShortCalls: [],
+            realizedOptions: [
+              {
+                eventKey: "opt-qqq-2026-09",
+                date: "2026-09-18",
+                ticker: "QQQ",
+                underlying: "QQQ",
+                right: "C",
+                strike: 600,
+                expiry: "2026-09-18",
+                contracts: 2,
+                outcome: "expired",
+                amount: 850
+              }
+            ]
+          }
+        }
+      ]
+    })
+  });
+
+  assert.equal(cockpit.ok, true);
+  assert.equal(cockpit.hasIbkr, true);
+  assert.ok(cockpit.passiveIncome, "wealth-cockpit must populate passiveIncome");
+  assert.equal(cockpit.passiveIncome.status, "ready");
+  assert.equal(cockpit.passiveIncome.currency, "USD");
+  assert.equal(cockpit.passiveIncome.totalConfirmed, 2100);
+  assert.equal(cockpit.passiveIncome.dividends.grossAmount, 1250);
+  assert.equal(cockpit.passiveIncome.options.amount, 850);
+  assert.ok(cockpit.passiveIncome.monthly.length >= 2);
+});
