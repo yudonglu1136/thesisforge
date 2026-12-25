@@ -499,3 +499,51 @@ test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targe
   assert.equal(ck15.completion.expectedAnnualReturnPct, 15);
   assert.equal(ck15.completion.thisYearNavTargetUsd, 560_000);
 });
+
+test("Weekly digest email template renders personalized Wealth Home, consolidated holdings, 3-pillar shield, and zero undefined/NaN", async () => {
+  const { buildWeeklyDigestMarketSnapshot, renderWeeklyDigestHtml } = await import("./weeklyDigestService.js");
+  const { buildWealthCockpitPayload, writeUserWealthGoals } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-digest-1", email: "digest@example.com", name: "Digest User" };
+  recordPortfolioUser(user);
+  writeUserWealthGoals(user, {
+    age: 31,
+    targetRetireAge: 45,
+    annualDepositTargetUsd: 105_000,
+    targetRetirementNavUsd: 2_650_000,
+    annualExpenseUsd: 82_500,
+    expectedAnnualReturnPct: 10
+  });
+  const cockpit = await buildWealthCockpitPayload({
+    user,
+    loadPortfolioDashboard: async () => ({
+      connection: { status: "linked" },
+      analysisAccounts: [
+        {
+          accountId: "U1",
+          currency: "USD",
+          reportDate: "2026-12-24",
+          reportedNav: 538_000,
+          navHistory: [
+            { date: "2025-12-31", nav: 370_000 },
+            { date: "2026-12-24", nav: 538_000 }
+          ],
+          positions: [
+            { ticker: "QQQ", name: "INVESCO QQQ TRUST", assetCategory: "STK", currency: "USD", quantity: 500, price: 680, localValue: 340_000, costBasisMoney: 260_000, fxRateToBase: 1 },
+            { ticker: "GOOG", name: "ALPHABET INC", assetCategory: "STK", currency: "USD", quantity: 1000, price: 198, localValue: 198_000, costBasisMoney: 140_000, fxRateToBase: 1 }
+          ]
+        }
+      ]
+    })
+  });
+
+  const snapshot = await buildWeeklyDigestMarketSnapshot();
+  const html = renderWeeklyDigestHtml({ snapshot, personalCockpit: cockpit, locale: "zh" });
+  assert.ok(html.includes("我的家庭财富周报"), "must render personalized Wealth Home block");
+  assert.ok(html.includes("按预期 10%"), "must show custom expected return label");
+  assert.ok(html.includes("合并持仓全景"), "must render consolidated holdings snapshot");
+  assert.ok(html.includes("QQQ") && html.includes("GOOG"), "must include live tickers");
+  assert.ok(html.includes("Plan D 三大危机支柱"), "must include 3-pillar crisis block");
+  assert.ok(!html.includes("NaN") && !html.includes("undefined"), "must never render NaN or undefined");
+});
