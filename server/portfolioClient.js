@@ -2139,6 +2139,14 @@ async function loadIbkrAccountPortfolio(connection, accountConfig, {
   });
 }
 
+function isSeededDemoConnection(connection) {
+  const accounts = portfolioConnectionAccounts(connection);
+  return (
+    accounts.length > 0 &&
+    accounts.every((account) => String(account?.ibkrFlexToken || "").startsWith("DEMO_SEEDED_"))
+  );
+}
+
 async function loadFreshPortfolioDashboard({
   user = null,
   captureNav = true,
@@ -2165,6 +2173,10 @@ async function loadFreshPortfolioDashboard({
   }
 
   if (connection.provider === "ibkr_flex") {
+    if (isSeededDemoConnection(connection) && isRealUser(user)) {
+      const saved = currentPortfolioReportPayload(user);
+      if (saved) return saved;
+    }
     const accounts = portfolioConnectionAccounts(connection);
     if (!accounts.length) {
       throw new Error("No IBKR/Yodlee accounts are saved for this user.");
@@ -2452,6 +2464,14 @@ export async function syncRegisteredPortfolioUsers({
   };
   for (const target of targets) {
     const user = { id: target.userId };
+    try {
+      const conn = readPortfolioConnection(user);
+      if (conn?.configured && isSeededDemoConnection(conn.config)) {
+        continue;
+      }
+    } catch {
+      // Ignore connection read error and continue normally.
+    }
     if (skipCredentialFailed || minReportAgeHours > 0) {
       let status = null;
       try {
