@@ -439,4 +439,22 @@ test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targe
       ckUserTarget.completion.fireSurvivalAtTargetPct <= 99.2,
     `expected ~98.6% survival at 2.90% SWR, got ${ckUserTarget.completion.fireSurvivalAtTargetPct}`
   );
+
+  // Default expectedAnnualReturnPct is 10.0%, driving thisYearNavTargetUsd = start * 1.10 + dep
+  writeUserWealthGoals(user, {
+    quickStartInitialNavUsd: 400_000,
+    annualDepositTargetUsd: 100_000,
+    targetRetirementNavUsd: 2_650_000,
+    age: 31,
+    targetRetireAge: 45
+  });
+  const ckDef = await buildWealthCockpitPayload({ user });
+  assert.equal(ckDef.completion.expectedAnnualReturnPct, 10);
+  assert.equal(ckDef.completion.thisYearNavTargetUsd, 540_000);
+
+  // Custom expectedAnnualReturnPct = 15.0% immediately updates thisYearNavTargetUsd = start * 1.15 + dep
+  writeUserWealthGoals(user, { expectedAnnualReturnPct: 15 });
+  const ck15 = await buildWealthCockpitPayload({ user });
+  assert.equal(ck15.completion.expectedAnnualReturnPct, 15);
+  assert.equal(ck15.completion.thisYearNavTargetUsd, 560_000);
 });

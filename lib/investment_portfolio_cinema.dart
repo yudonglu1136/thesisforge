@@ -396,7 +396,7 @@ class _InvestmentPortfolioCinemaPageState
         'annualDepositTargetUsd': depPlanUsd,
         'monthlyDepositPlanUsd': depPlanUsd / 12.0,
         'targetRetirementNavUsd': retireTargetUsd,
-        'annualNavTargetUsd': retireTargetUsd,
+        'expectedAnnualReturnPct': 10.0,
         'annualExpenseUsd': expenseUsd,
         if (!hasIbkr && initNavUsd > 0) ...{
           'quickStartInitialNavUsd': initNavUsd,
@@ -421,7 +421,6 @@ class _InvestmentPortfolioCinemaPageState
     try {
       await widget.api.putJson('/api/portfolio/goals', {
         'targetRetirementNavUsd': widget.prefillTargetNavUsd,
-        'annualNavTargetUsd': widget.prefillTargetNavUsd,
         if (widget.prefillRetireAge != null)
           'targetRetireAge': widget.prefillRetireAge,
       });
@@ -638,11 +637,17 @@ class _InvestmentPortfolioCinemaPageState
     final profit = latest.nav - latest.cumDeposit;
     final returnPct =
         latest.cumDeposit > 0 ? (profit / latest.cumDeposit * 100) : 0.0;
-    final targetRetire = number(sum['targetRetirementNavUsd']);
     final ytdDep = number(sum['ytdDepositsUsd']);
     final planDep = number(sum['annualDepositPlanUsd']);
+    final expRetPct = nullableNumber(
+          comp['expectedAnnualReturnPct'] ?? _goals['expectedAnnualReturnPct'],
+        ) ??
+        10.0;
+    final expRetLabel = expRetPct == expRetPct.roundToDouble()
+        ? '${expRetPct.toStringAsFixed(0)}%'
+        : '${expRetPct.toStringAsFixed(1)}%';
     final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
-        math.min(targetRetire > 0 ? targetRetire : navCons * 1.12, navCons * 1.08 + planDep);
+        (navCons * (1.0 + expRetPct / 100.0) + planDep);
     final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
         (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
     final depPct = number(comp['annualDepositProgressPct']);
@@ -806,7 +811,10 @@ class _InvestmentPortfolioCinemaPageState
             badgeColor: profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
           ),
         CinemaFlatMetricRow(
-          label: context.tr('今年 NAV 达标线', 'Annual NAV Target'),
+          label: context.tr(
+            '今年 NAV 达标线（预期 $expRetLabel）',
+            'Annual NAV Target ($expRetLabel exp.)',
+          ),
           value: _fmtMoney(thisYearTargetUsd, currency, usdcny),
           valueColor: CinemaColors.amber,
           badge: '${thisYearNavPct.toStringAsFixed(1)}%',
@@ -1094,20 +1102,11 @@ class _InvestmentPortfolioCinemaPageState
     final annualDepPlanUsd = _demoAnnualDepOverrideUsd ??
         nullableNumber(sp?['annualDepositUsd']) ??
         60_000.0;
-    final demoAge = nullableNumber(sp?['age'])?.round() ?? 37;
-    final demoRetireAge =
-        nullableNumber(sp?['retireAge'])?.round() ??
-        widget.prefillRetireAge ??
-        52;
-    final yearsLeft = math.max(1, demoRetireAge - demoAge);
-    final glideCagr = demoNavUsd > 0 && targetRetireUsd > demoNavUsd
-        ? (math.pow(targetRetireUsd / demoNavUsd, 1.0 / yearsLeft) - 1.0)
-            .clamp(0.04, 0.14)
-        : 0.07;
-    final computedYearTargetUsd = math.min(
-      targetRetireUsd,
-      demoNavUsd * (1.0 + glideCagr * 0.65) + annualDepPlanUsd * 0.35,
-    );
+    final demoExpRetPct =
+        nullableNumber(sp?['expectedAnnualReturnPct']) ?? 10.0;
+    final computedYearTargetUsd =
+        (demoNavUsd * (1.0 + demoExpRetPct / 100.0) + annualDepPlanUsd)
+            .roundToDouble();
     final thisYearTargetUsd = (_demoNavOverrideUsd == null &&
             _demoAnnualDepOverrideUsd == null &&
             _demoRetireTargetOverrideUsd == null)
@@ -2231,7 +2230,7 @@ class _InvestmentPortfolioCinemaPageState
     final retPct = number(comp['retirementProgressPct']);
     final depPct = number(comp['annualDepositProgressPct']);
     final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
-        math.min(targetRetire, navCons * 1.08 + planDep);
+        (navCons * 1.10 + planDep);
     final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
         (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
     final thisYearNavDelta = nullableNumber(comp['thisYearNavDeltaUsd']) ??
@@ -3326,6 +3325,12 @@ class _InvestmentPortfolioCinemaPageState
     final expenseCtrl = TextEditingController(
       text: initAmt(_goals['annualExpenseUsd'] ?? sum['annualExpenseUsd'], 60000),
     );
+    final expRetVal = nullableNumber(_goals['expectedAnnualReturnPct']) ?? 10.0;
+    final expRetCtrl = TextEditingController(
+      text: expRetVal.toStringAsFixed(
+        expRetVal == expRetVal.roundToDouble() ? 0 : 1,
+      ),
+    );
     final debtCtrl = TextEditingController(
       text: initAmt(_goals['offBrokerDebtUsd'], 0),
     );
@@ -3403,6 +3408,14 @@ class _InvestmentPortfolioCinemaPageState
                 ),
                 const SizedBox(height: 10),
                 _darkInput(
+                  expRetCtrl,
+                  dialogCtx.tr(
+                    '预期年化回报率 (%，默认 10 · 推算今年 NAV 达标线)',
+                    'Expected Annual Return (%, default 10 · Annual NAV Target)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _darkInput(
                   debtCtrl,
                   dialogCtx.tr(
                     '场外低息负债余额 ($unit，选填)',
@@ -3449,8 +3462,12 @@ class _InvestmentPortfolioCinemaPageState
                   },
                   if (retUsd != null) ...{
                     'targetRetirementNavUsd': retUsd,
-                    'annualNavTargetUsd': retUsd,
+                    'annualNavTargetUsd': null,
                   },
+                  if (double.tryParse(expRetCtrl.text.trim().replaceAll('%', '')) != null)
+                    'expectedAnnualReturnPct': double.parse(
+                      expRetCtrl.text.trim().replaceAll('%', ''),
+                    ).clamp(0.0, 50.0),
                   if (parseUsd(expenseCtrl.text) != null)
                     'annualExpenseUsd': parseUsd(expenseCtrl.text),
                   if (parseUsd(debtCtrl.text) != null)

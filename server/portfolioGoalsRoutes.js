@@ -45,6 +45,7 @@ export function normalizeWealthGoals(raw = {}, updatedAt = "") {
     monthlyDepositPlanUsd: monthlyDep,
     annualNavTargetUsd: finiteOrNull(raw.annualNavTargetUsd, 0, 1e10),
     annualDepositTargetUsd: annualDep,
+    expectedAnnualReturnPct: finiteOrNull(raw.expectedAnnualReturnPct, 0, 50) ?? 10.0,
     targetRetireAge: finiteOrNull(raw.targetRetireAge, 25, 95),
     targetRetirementNavUsd: finiteOrNull(raw.targetRetirementNavUsd, 0, 1e10),
     annualExpenseUsd: finiteOrNull(raw.annualExpenseUsd, 0, 1e8),
@@ -72,6 +73,9 @@ export function writeUserWealthGoals(user, patch = {}) {
     ...(patch.monthlyDepositPlanUsd !== undefined ? { monthlyDepositPlanUsd: patch.monthlyDepositPlanUsd } : {}),
     ...(patch.annualNavTargetUsd !== undefined ? { annualNavTargetUsd: patch.annualNavTargetUsd } : {}),
     ...(patch.annualDepositTargetUsd !== undefined ? { annualDepositTargetUsd: patch.annualDepositTargetUsd } : {}),
+    ...(patch.expectedAnnualReturnPct !== undefined
+      ? { expectedAnnualReturnPct: patch.expectedAnnualReturnPct }
+      : {}),
     ...(patch.targetRetireAge !== undefined ? { targetRetireAge: patch.targetRetireAge } : {}),
     ...(patch.targetRetirementNavUsd !== undefined ? { targetRetirementNavUsd: patch.targetRetirementNavUsd } : {}),
     ...(patch.annualExpenseUsd !== undefined ? { annualExpenseUsd: patch.annualExpenseUsd } : {}),
@@ -243,7 +247,7 @@ function computeAnnualNavGlidepath({
   targetRetirementNavUsd,
   yearsToRetire,
   asOfIso,
-  explicitAnnualNavTargetUsd = null
+  expectedAnnualReturnPct = 10.0
 }) {
   const start = Math.max(0, Number(startNavUsd) || 0);
   const curr = Math.max(0, Number(currentNavUsd) || 0);
@@ -279,24 +283,19 @@ function computeAnnualNavGlidepath({
     requiredCagr = hi;
   }
 
-  // Planning glidepath uses a realistic [5%, 12%] annual return band (0% if already at goal)
-  const glidepathCagr = start >= target ? 0 : Math.min(0.12, Math.max(0.05, requiredCagr));
-  const autoThisYearTarget =
-    start >= target
-      ? target
-      : yrs <= 1
-        ? target
-        : Math.min(target, Math.round(start * (1 + glidepathCagr) + dep));
-
-  const hasCustomAnnual =
-    Number.isFinite(Number(explicitAnnualNavTargetUsd)) &&
-    Number(explicitAnnualNavTargetUsd) > 0 &&
-    Math.abs(Number(explicitAnnualNavTargetUsd) - target) > 1000 &&
-    Number(explicitAnnualNavTargetUsd) < target;
-
-  const thisYearNavTargetUsd = hasCustomAnnual
-    ? Math.round(Number(explicitAnnualNavTargetUsd))
-    : Math.max(Math.round(start + dep), autoThisYearTarget);
+  // Annual NAV target line strictly uses the user's expected annual return rate (default 10.0%)
+  const expectedPct = Number.isFinite(Number(expectedAnnualReturnPct))
+    ? Math.max(0, Math.min(50, Number(expectedAnnualReturnPct)))
+    : 10.0;
+  const expectedR = expectedPct / 100;
+  const thisYearNavTargetUsd = Math.max(
+    Math.round(start + dep),
+    Math.round(start * (1 + expectedR) + dep)
+  );
+  const next12mNavTargetUsd = Math.max(
+    Math.round(curr + dep),
+    Math.round(curr * (1 + expectedR) + dep)
+  );
 
   const thisYearNavProgressPct =
     thisYearNavTargetUsd > 0 ? Number(((curr / thisYearNavTargetUsd) * 100).toFixed(1)) : 0;
@@ -309,13 +308,15 @@ function computeAnnualNavGlidepath({
   return {
     ytdStartNavUsd: Number(start.toFixed(2)),
     thisYearNavTargetUsd,
+    next12mNavTargetUsd,
     thisYearNavProgressPct,
     thisYearNavDeltaUsd,
     paceNavTodayUsd,
     thisYearNavOnTrack,
     yearElapsedPct,
     requiredCagrPct: Number((requiredCagr * 100).toFixed(1)),
-    glidepathCagrPct: Number((glidepathCagr * 100).toFixed(1))
+    expectedAnnualReturnPct: Number(expectedPct.toFixed(1)),
+    glidepathCagrPct: Number(expectedPct.toFixed(1))
   };
 }
 
@@ -540,7 +541,7 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     targetRetirementNavUsd,
     yearsToRetire: v5.profile.yearsToRetire,
     asOfIso: asOf,
-    explicitAnnualNavTargetUsd: goals.annualNavTargetUsd
+    expectedAnnualReturnPct: goals.expectedAnnualReturnPct
   });
 
   const retirementProgressPct = targetRetirementNavUsd > 0 ? Number(((navConsUsd / targetRetirementNavUsd) * 100).toFixed(1)) : 0;
@@ -727,12 +728,14 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
       annualDepositOnTrack,
       ytdStartNavUsd: annualGlide.ytdStartNavUsd,
       thisYearNavTargetUsd: annualGlide.thisYearNavTargetUsd,
+      next12mNavTargetUsd: annualGlide.next12mNavTargetUsd,
       thisYearNavProgressPct: annualGlide.thisYearNavProgressPct,
       thisYearNavDeltaUsd: annualGlide.thisYearNavDeltaUsd,
       paceNavTodayUsd: annualGlide.paceNavTodayUsd,
       thisYearNavOnTrack: annualGlide.thisYearNavOnTrack,
       yearElapsedPct: annualGlide.yearElapsedPct,
       requiredCagrPct: annualGlide.requiredCagrPct,
+      expectedAnnualReturnPct: annualGlide.expectedAnnualReturnPct,
       glidepathCagrPct: annualGlide.glidepathCagrPct,
       currentSwrPct,
       targetSwrPct,

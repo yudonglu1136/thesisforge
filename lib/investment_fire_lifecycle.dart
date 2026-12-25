@@ -55,7 +55,10 @@ class _InvestmentFireLifecyclePageState
   // Mode 2: Payday / New Deposit Allocator & Unified Life-Stage parameters
   double _age = 37;
   double _retireAge = 52;
+  double _expectedReturnPct = 10.0;
   double _currentWealthUsd = 450_000;
+  double? _liveIbkrNavUsd;
+  double? _ytdStartNavUsd;
   double _equityUsd = 300_000;
   double _ctaUsd = 40_000;
   double _tipsUsd = 0;
@@ -171,14 +174,29 @@ class _InvestmentFireLifecyclePageState
       final p = asMap(res['profile']);
       final goals = asMap(ck['goals']);
       final sum = asMap(ck['summary']);
+      final comp = asMap(ck['completion']);
       final hasIbkr = ck['hasIbkr'] == true;
       final liveNav = nullableNumber(sum['navConsolidatedUsd']);
+      final ytdStart = nullableNumber(comp['ytdStartNavUsd']);
       if (mounted) {
         setState(() {
           if (liveNav != null && liveNav >= 5_000) {
             _currentWealthUsd = liveNav.clamp(10_000, 20_000_000);
+            _liveIbkrNavUsd = _currentWealthUsd;
           } else if (p['currentWealthUsd'] is num) {
             _currentWealthUsd = (p['currentWealthUsd'] as num).toDouble();
+          }
+          if (ytdStart != null && ytdStart > 1000) {
+            _ytdStartNavUsd = ytdStart;
+          }
+          if (goals['expectedAnnualReturnPct'] is num) {
+            _expectedReturnPct = (goals['expectedAnnualReturnPct'] as num)
+                .toDouble()
+                .clamp(0.0, 50.0);
+          } else if (p['expectedReturnPct'] is num) {
+            _expectedReturnPct = (p['expectedReturnPct'] as num)
+                .toDouble()
+                .clamp(0.0, 50.0);
           }
           if (goals['age'] is num) {
             _age = (goals['age'] as num).toDouble().clamp(18, 80);
@@ -330,22 +348,25 @@ class _InvestmentFireLifecyclePageState
   ({
     int yearsToRetire,
     double requiredCagrPct,
-    double glidepathCagrPct,
+    double expectedReturnPct,
+    double baseStartNavUsd,
+    bool usingYtdStart,
     double thisYearNavTargetUsd,
+    double next12mNavTargetUsd,
   }) _computeAnnualGlidepath() {
     final yrs = math.max(1, _retireAge.round() - _age.round());
-    final start = math.max(0.0, _currentWealthUsd);
+    final curr = math.max(0.0, _currentWealthUsd);
     final dep = math.max(0.0, _annualSavingsUsd);
     final target = math.max(10_000.0, _capitalUsd);
 
     double fvAt(double r) {
-      if (r <= 1e-6) return start + dep * yrs;
+      if (r <= 1e-6) return curr + dep * yrs;
       final g = math.pow(1 + r, yrs).toDouble();
-      return start * g + dep * ((g - 1) / r);
+      return curr * g + dep * ((g - 1) / r);
     }
 
     double reqR = 0.0;
-    if (start >= target || fvAt(0) >= target) {
+    if (curr >= target || fvAt(0) >= target) {
       reqR = 0.0;
     } else if (fvAt(0.25) <= target) {
       reqR = 0.25;
@@ -362,17 +383,144 @@ class _InvestmentFireLifecyclePageState
       }
       reqR = hi;
     }
-    final glideR = start >= target ? 0.0 : reqR.clamp(0.05, 0.12);
-    final thisYearTarget = start >= target
-        ? target
-        : (yrs <= 1
-              ? target
-              : math.min(target, (start * (1 + glideR) + dep).roundToDouble()));
+
+    final expPct = _expectedReturnPct.clamp(0.0, 50.0);
+    final expR = expPct / 100.0;
+    final useYtd = _ytdStartNavUsd != null &&
+        _ytdStartNavUsd! > 1000 &&
+        _liveIbkrNavUsd != null &&
+        (curr - _liveIbkrNavUsd!).abs() < 2000;
+    final baseStart = useYtd ? _ytdStartNavUsd! : curr;
+    final thisYearTarget = math.max(
+      (baseStart + dep).roundToDouble(),
+      (baseStart * (1.0 + expR) + dep).roundToDouble(),
+    );
+    final next12mTarget = math.max(
+      (curr + dep).roundToDouble(),
+      (curr * (1.0 + expR) + dep).roundToDouble(),
+    );
     return (
       yearsToRetire: yrs,
       requiredCagrPct: reqR * 100.0,
-      glidepathCagrPct: glideR * 100.0,
-      thisYearNavTargetUsd: math.max(start + dep, thisYearTarget),
+      expectedReturnPct: expPct,
+      baseStartNavUsd: baseStart,
+      usingYtdStart: useYtd,
+      thisYearNavTargetUsd: thisYearTarget,
+      next12mNavTargetUsd: next12mTarget,
+    );
+  }
+
+  Future<void> _editExpectedReturnDialog() async {
+    final ctrl = TextEditingController(
+      text: _expectedReturnPct.toStringAsFixed(
+        _expectedReturnPct == _expectedReturnPct.roundToDouble() ? 0 : 1,
+      ),
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: CinemaColors.glassElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: CinemaColors.borderBright),
+        ),
+        title: Text(
+          dCtx.tr('设定预期年化回报率（默认 10%）', 'Set Expected Annual Return (Default 10%)'),
+          style: const TextStyle(
+            color: CinemaColors.text,
+            fontSize: 14.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              dCtx.tr(
+                '用于计算「我的财富」中的今年 NAV 达标线（年初/初始净值 × (1 + 预期回报) + 年度计划入金）。',
+                'Drives your Annual NAV Target line on Wealth Home: Start NAV × (1 + Expected Return) + Annual Deposit.',
+              ),
+              style: const TextStyle(color: CinemaColors.muted, fontSize: 11.5, height: 1.4),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              autofocus: true,
+              style: const TextStyle(
+                color: CinemaColors.text,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+              decoration: InputDecoration(
+                suffixText: '% / ${dCtx.tr('年', 'yr')}',
+                suffixStyle: const TextStyle(color: CinemaColors.mintGlow, fontWeight: FontWeight.w700),
+                filled: true,
+                fillColor: CinemaColors.surface1,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: CinemaColors.border),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in const [6.0, 8.0, 10.0, 12.0, 15.0])
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => ctrl.text = preset.toStringAsFixed(0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: preset == 10.0
+                            ? CinemaColors.mintGlow.withValues(alpha: 0.16)
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: preset == 10.0
+                              ? CinemaColors.mintGlow.withValues(alpha: 0.45)
+                              : CinemaColors.border,
+                        ),
+                      ),
+                      child: Text(
+                        preset == 10.0 ? '10% (${dCtx.tr('默认', 'Default')})' : '${preset.toStringAsFixed(0)}%',
+                        style: TextStyle(
+                          color: preset == 10.0 ? CinemaColors.mintGlow : CinemaColors.muted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(),
+            child: Text(dCtx.tr('取消', 'Cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: CinemaColors.mintGlow,
+              foregroundColor: const Color(0xFF04120D),
+            ),
+            onPressed: () {
+              final parsed = double.tryParse(ctrl.text.trim().replaceAll('%', ''));
+              if (parsed != null && parsed.isFinite) {
+                setState(() => _expectedReturnPct = parsed.clamp(0.0, 50.0));
+              }
+              Navigator.of(dCtx).pop();
+            },
+            child: Text(dCtx.tr('应用', 'Apply'), style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
     );
   }
 
@@ -385,9 +533,10 @@ class _InvestmentFireLifecyclePageState
       'annualDepositUsd': _annualSavingsUsd,
       'annualSpendUsd': _annualSpendUsd,
       'targetCapitalUsd': _capitalUsd,
+      'expectedAnnualReturnPct': glide.expectedReturnPct,
       'thisYearNavTargetUsd': glide.thisYearNavTargetUsd,
       'requiredCagrPct': glide.requiredCagrPct,
-      'glidepathCagrPct': glide.glidepathCagrPct,
+      'glidepathCagrPct': glide.expectedReturnPct,
     };
     fireTelemetryEvent('plan_sync_goal', tab: 'plan');
     if (widget.isAuthenticated) {
@@ -401,12 +550,14 @@ class _InvestmentFireLifecyclePageState
             'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
             'annualExpenseUsd': _annualSpendUsd,
             'targetRetirementNavUsd': _capitalUsd,
-            'annualNavTargetUsd': glide.thisYearNavTargetUsd,
+            'expectedAnnualReturnPct': _expectedReturnPct,
+            'annualNavTargetUsd': null,
             'offBrokerDebtUsd': _offBrokerDebtUsd,
           }),
           widget.api.putJson('/api/user/saved-fire-profile', {
             'capitalUsd': _capitalUsd,
             'annualSpendUsd': _annualSpendUsd,
+            'expectedReturnPct': _expectedReturnPct,
             'taxMode': _taxMode,
             'guardrailsOn': _flexBearSpend,
             'age': _age,
@@ -451,6 +602,7 @@ class _InvestmentFireLifecyclePageState
         widget.api.putJson('/api/user/saved-fire-profile', {
           'capitalUsd': _capitalUsd,
           'annualSpendUsd': _annualSpendUsd,
+          'expectedReturnPct': _expectedReturnPct,
           'taxMode': _taxMode,
           'guardrailsOn': _flexBearSpend,
           'age': _age,
@@ -473,7 +625,8 @@ class _InvestmentFireLifecyclePageState
           'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
           'annualExpenseUsd': _annualSpendUsd,
           'targetRetirementNavUsd': _capitalUsd,
-          'annualNavTargetUsd': _computeAnnualGlidepath().thisYearNavTargetUsd,
+          'expectedAnnualReturnPct': _expectedReturnPct,
+          'annualNavTargetUsd': null,
           'offBrokerDebtUsd': _offBrokerDebtUsd,
         }),
       ]);
@@ -1330,6 +1483,104 @@ class _InvestmentFireLifecyclePageState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
+                                  context.tr('预期年化回报（推算达标线）', 'Expected Return (Target)'),
+                                  style: const TextStyle(
+                                    color: CinemaColors.muted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: _expectedReturnPct > 0
+                                          ? () => setState(
+                                                () => _expectedReturnPct =
+                                                    (_expectedReturnPct - 1.0)
+                                                        .clamp(0.0, 50.0),
+                                              )
+                                          : null,
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.remove_circle_outline_rounded,
+                                          size: 16,
+                                          color: CinemaColors.muted,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(7),
+                                      onTap: () => unawaited(_editExpectedReturnDialog()),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: CinemaColors.mintGlow
+                                              .withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(7),
+                                          border: Border.all(
+                                            color: CinemaColors.mintGlow
+                                                .withValues(alpha: 0.42),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${glide.expectedReturnPct.toStringAsFixed(glide.expectedReturnPct == glide.expectedReturnPct.roundToDouble() ? 0 : 1)}%',
+                                              style: const TextStyle(
+                                                color: CinemaColors.mintGlow,
+                                                fontSize: 17,
+                                                fontWeight: FontWeight.w900,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 3),
+                                            const Icon(
+                                              Icons.edit_outlined,
+                                              size: 11,
+                                              color: CinemaColors.mintGlow,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: _expectedReturnPct < 50
+                                          ? () => setState(
+                                                () => _expectedReturnPct =
+                                                    (_expectedReturnPct + 1.0)
+                                                        .clamp(0.0, 50.0),
+                                              )
+                                          : null,
+                                      child: const Padding(
+                                        padding: EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.add_circle_outline_rounded,
+                                          size: 16,
+                                          color: CinemaColors.mintGlow,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
                                   context.tr('退休路径所需年化', 'Required CAGR'),
                                   style: const TextStyle(
                                     color: CinemaColors.muted,
@@ -1341,7 +1592,7 @@ class _InvestmentFireLifecyclePageState
                                 Text(
                                   '${glide.requiredCagrPct.toStringAsFixed(1)}%/${context.tr('年', 'yr')}',
                                   style: TextStyle(
-                                    color: glide.requiredCagrPct <= 10.0
+                                    color: glide.requiredCagrPct <= glide.expectedReturnPct
                                         ? CinemaColors.mintGlow
                                         : CinemaColors.coral,
                                     fontSize: 19,
@@ -1398,10 +1649,15 @@ class _InvestmentFireLifecyclePageState
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      context.tr(
-                        '自动推算：从当前净值 $curWealthStr 出发，按年化 ${glide.glidepathCagrPct.toStringAsFixed(1)}% 复利 + 每年入金 $annualDepStr，今年年底需达 $thisYearTargetStr，${glide.yearsToRetire} 年后达标退休本金 $capStr（每年花 $spendStr）。',
-                        'Auto glidepath: starting from $curWealthStr at ${glide.glidepathCagrPct.toStringAsFixed(1)}%/yr + $annualDepStr/yr savings -> $thisYearTargetStr by year-end and $capStr in ${glide.yearsToRetire} yrs.',
-                      ),
+                      glide.usingYtdStart
+                          ? context.tr(
+                              '达标线推算：按你设定的预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}%，从年初净值 ${formatCinemaMoney(glide.baseStartNavUsd, currency, usdcny: usdcny, compact: true)} 复利 + 今年入金 $annualDepStr → 今年 NAV 达标线 $thisYearTargetStr（从当前 $curWealthStr 展望未来 1 年为 ${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)}）；退休路径最低仅需 ${glide.requiredCagrPct.toStringAsFixed(1)}%/年即可在 ${glide.yearsToRetire} 年后达标 $capStr。',
+                              'Target NAV line: at your ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr expected return from Jan-1 NAV ${formatCinemaMoney(glide.baseStartNavUsd, currency, usdcny: usdcny, compact: true)} + $annualDepStr/yr deposit -> $thisYearTargetStr this year (${formatCinemaMoney(glide.next12mNavTargetUsd, currency, usdcny: usdcny, compact: true)} next 12M); retirement path requires ${glide.requiredCagrPct.toStringAsFixed(1)}%/yr to reach $capStr in ${glide.yearsToRetire} yrs.',
+                            )
+                          : context.tr(
+                              '达标线推算：按你设定的预期年化 ${glide.expectedReturnPct.toStringAsFixed(1)}%，从当前净值 $curWealthStr 复利 + 每年入金 $annualDepStr → 1 年目标 NAV $thisYearTargetStr；退休路径最低仅需 ${glide.requiredCagrPct.toStringAsFixed(1)}%/年即可在 ${glide.yearsToRetire} 年后达标 $capStr（每年花 $spendStr）。',
+                              'Target NAV line: at your ${glide.expectedReturnPct.toStringAsFixed(1)}%/yr expected return from $curWealthStr + $annualDepStr/yr deposit -> $thisYearTargetStr 1-yr target; retirement path requires ${glide.requiredCagrPct.toStringAsFixed(1)}%/yr to reach $capStr in ${glide.yearsToRetire} yrs.',
+                            ),
                       style: const TextStyle(
                         color: CinemaColors.muted,
                         fontSize: 11.2,
