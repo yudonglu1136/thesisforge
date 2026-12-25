@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import {reportAnalysisAccounts} from './portfolioReport.js';
 import {extractCusipFromIdentifiers, isBondAssetCategory} from './tipsCatalog.js';
@@ -74,6 +77,56 @@ const xmlParser = new XMLParser({
 const portfolioCache = new AsyncUserCache();
 let portfolioNavRecorderStarted = false;
 let ibkr1025BackgroundCooldownUntil = 0;
+
+function ibkr1025CooldownFilePath() {
+  const dir = String(process.env.USER_PORTFOLIO_DATA_DIR || "").trim() || os.tmpdir();
+  return path.join(dir, ".ibkr-1025-cooldown.json");
+}
+
+function readIbkr1025BackgroundCooldownUntil() {
+  let until = ibkr1025BackgroundCooldownUntil;
+  try {
+    const raw = fs.readFileSync(ibkr1025CooldownFilePath(), "utf8");
+    const parsed = JSON.parse(raw);
+    const persisted = Number(parsed?.until || 0);
+    if (Number.isFinite(persisted) && persisted > until) {
+      until = persisted;
+      ibkr1025BackgroundCooldownUntil = persisted;
+    }
+  } catch {
+    // No persisted cooldown file yet.
+  }
+  return until;
+}
+
+function tripIbkr1025BackgroundCooldown(durationMs = 60 * 60_000) {
+  const until = Date.now() + Math.max(60_000, Number(durationMs) || 60 * 60_000);
+  ibkr1025BackgroundCooldownUntil = Math.max(ibkr1025BackgroundCooldownUntil, until);
+  try {
+    const file = ibkr1025CooldownFilePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ until: ibkr1025BackgroundCooldownUntil, updatedAt: new Date().toISOString() }),
+      "utf8"
+    );
+  } catch {
+    // Keep in-memory cooldown even if disk path is unavailable.
+  }
+}
+
+function isPermanentIbkrTokenError(message = "") {
+  const clean = String(message || "").toLowerCase();
+  return (
+    /\berror\s*(1012|1013|1014|1015)\b/.test(clean) ||
+    /token has expired|token is invalid|invalid token|ip restriction|query.*invalid/.test(clean)
+  );
+}
+
+function isIbkr1025Error(errorOrMessage) {
+  const clean = String(errorOrMessage?.message || errorOrMessage || "").toLowerCase();
+  return /\berror\s*1025\b/.test(clean) || /too many failed attempts/.test(clean);
+}
 const productionUserId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 const ibkrFlexEndpointHosts = new Set([
@@ -922,32 +975,10 @@ export async function loadIbkrFlexXml(queryId = ibkrFlexQueryId, connection = {}
     const errorCode = textValue(sendRoot.ErrorCode || sendRoot.errorCode);
     lastSendError = new Error(`IBKR SendRequest: ${flexErrorMessage(sendRoot, "Request failed.")}`);
     if (errorCode === "1025" || /too many failed attempts/i.test(lastSendError.message)) {
-      // IBKR Error 1025 is an anti-spam cooldown (often per egress IP on a gateway).
-      // Never loop repeatedly on 1025 (which extends the lockout); try the alternate
-      // IBKR Flex gateway ONCE, then trip the background cooldown and fail fast.
-      if (!triedAlternateGateway) {
-        try {
-          const parsedUrl = new URL(activeSendUrl.toString());
-          const altHost = parsedUrl.hostname === "ndcdyn.interactivebrokers.com"
-            ? "gdcdyn.interactivebrokers.com"
-            : parsedUrl.hostname === "gdcdyn.interactivebrokers.com"
-              ? "ndcdyn.interactivebrokers.com"
-              : "";
-          if (altHost) {
-            triedAlternateGateway = true;
-            parsedUrl.hostname = altHost;
-            activeSendUrl = parsedUrl;
-            activeBaseUrl = activeBaseUrl.replace(
-              /^(https:\/\/)[^/]+/i,
-              `$1${altHost}`
-            );
-            continue;
-          }
-        } catch {
-          // Fall through to fail fast.
-        }
-      }
-      ibkr1025BackgroundCooldownUntil = Date.now() + 20 * 60_000;
+      // IBKR Error 1025 is an anti-spam lockout shared across ndcdyn & gdcdyn.
+      // Never retry on 1025 (every retry extends IBKR's lockout clock); persist
+      // a 60-minute background cooldown across restarts and fail fast immediately.
+      tripIbkr1025BackgroundCooldown(60 * 60_000);
       throw lastSendError;
     }
     if (errorCode === "1003" || errorCode === "1004") {
@@ -2148,7 +2179,7 @@ async function loadFreshPortfolioDashboard({
         )
       : null;
     const priorAccountStatusById = new Map();
-    if (allowSet && scopedUser) {
+    if (scopedUser) {
       try {
         const detailedStatus = readPortfolioConnectionStatus(scopedUser);
         for (const accStatus of detailedStatus?.accounts || []) {
@@ -2160,18 +2191,30 @@ async function loadFreshPortfolioDashboard({
     }
     const results = [];
     let ibkrCallsMade = 0;
+    let tripped1025Error = null;
     for (let idx = 0; idx < accounts.length; idx += 1) {
       const account = accounts[idx];
-      const prior = priorAccountStatusById.get(String(account?.id || ""));
-      // Never re-send an untouched sibling account whose Flex token already failed
-      // with a credential or 1025 error — hammering IBKR with expired tokens
-      // triggers IP-wide Error 1025 lockouts that block freshly updated accounts!
+      const accountId = String(account?.id || "");
+      const prior = priorAccountStatusById.get(accountId);
+      if (tripped1025Error) {
+        // Never keep hammering IBKR with sibling accounts after hitting Error 1025.
+        results.push({ status: "rejected", reason: tripped1025Error });
+        continue;
+      }
+      // 1) When validating a single updated account or running background sync (allowSet != null),
+      //    never re-send untouched sibling accounts that previously failed with credential/1025 errors.
+      // 2) Even during manual Sync Now (allowSet == null), never re-send accounts whose token is
+      //    already known permanently expired/invalid (1012/1013/1014/1015) until the user updates them.
       const isUntouchedCredentialFailure =
         Boolean(allowSet) &&
-        !allowSet.has(String(account?.id || "")) &&
+        !allowSet.has(accountId) &&
         prior?.syncStatus === "failed" &&
         prior?.lastErrorType === "credential";
-      if (isUntouchedCredentialFailure) {
+      const isKnownPermanentTokenFailure =
+        !(allowSet && allowSet.has(accountId)) &&
+        prior?.syncStatus === "failed" &&
+        isPermanentIbkrTokenError(prior?.lastError);
+      if (isUntouchedCredentialFailure || isKnownPermanentTokenFailure) {
         results.push({
           status: "rejected",
           reason: new Error(prior.lastError || "IBKR Flex token requires renewal before syncing.")
@@ -2190,6 +2233,9 @@ async function loadFreshPortfolioDashboard({
         });
         results.push({ status: "fulfilled", value });
       } catch (reason) {
+        if (isIbkr1025Error(reason)) {
+          tripped1025Error = reason;
+        }
         results.push({ status: "rejected", reason });
       }
     }
@@ -2379,7 +2425,7 @@ export async function syncRegisteredPortfolioUsers({
   skipCredentialFailed = false,
   minReportAgeHours = 0
 } = {}) {
-  if (skipCredentialFailed && ibkr1025BackgroundCooldownUntil > Date.now()) {
+  if (skipCredentialFailed && readIbkr1025BackgroundCooldownUntil() > Date.now()) {
     return {
       status: "skipped",
       connected: 0,
