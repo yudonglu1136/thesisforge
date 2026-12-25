@@ -10,6 +10,8 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tf-mcp-geo-"));
 const originalTelemetryPath = process.env.TELEMETRY_DB_PATH;
 const originalMcpKeysPath = process.env.MCP_KEYS_DB_PATH;
 const originalLemonSecret = process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
+const originalCreemSecret = process.env.CREEM_WEBHOOK_SECRET;
+const originalCreemEarlyBird = process.env.CREEM_EARLYBIRD_URL;
 
 beforeEach(() => {
   process.env.TELEMETRY_DB_PATH = path.join(tmpRoot, "retention-telemetry.sqlite");
@@ -27,6 +29,10 @@ afterEach(async () => {
   else process.env.MCP_KEYS_DB_PATH = originalMcpKeysPath;
   if (originalLemonSecret === undefined) delete process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
   else process.env.LEMONSQUEEZY_WEBHOOK_SECRET = originalLemonSecret;
+  if (originalCreemSecret === undefined) delete process.env.CREEM_WEBHOOK_SECRET;
+  else process.env.CREEM_WEBHOOK_SECRET = originalCreemSecret;
+  if (originalCreemEarlyBird === undefined) delete process.env.CREEM_EARLYBIRD_URL;
+  else process.env.CREEM_EARLYBIRD_URL = originalCreemEarlyBird;
 });
 
 async function startTestApp() {
@@ -355,6 +361,102 @@ test("Personal MCP API Key, private wealth tools, Lemon Squeezy webhook, CPA red
     assert.equal(okWhJson.provider, "lemonsqueezy");
     assert.equal(okWhJson.applied, true);
     assert.equal(okWhJson.entitlements.planTier, "pro");
+
+    // 3b. Creem.io MoR HMAC webhook (subscription.active + subscription.canceled + checkout.completed)
+    process.env.CREEM_WEBHOOK_SECRET = "test_creem_secret_v6";
+    process.env.CREEM_EARLYBIRD_URL = "https://www.creem.io/payment/prod_earlybird_test";
+    const creemPlansRes = await fetch(`${baseUrl}/api/public/billing/plans`);
+    const creemPlansJson = await creemPlansRes.json();
+    assert.equal(creemPlansJson.billingProvider, "creem");
+    assert.equal(creemPlansJson.checkoutEnabled, true);
+    assert.equal(
+      creemPlansJson.tiers.find((t) => t.id === "pro_earlybird")?.checkoutUrl,
+      "https://www.creem.io/payment/prod_earlybird_test"
+    );
+
+    const creemSubPayload = JSON.stringify({
+      id: "evt_creem_1",
+      eventType: "subscription.active",
+      created_at: 1798183765000,
+      object: {
+        id: "sub_creem_01",
+        status: "active",
+        customer: { id: "cust_creem_01", email: "creembuyer@example.com" },
+        product: { id: "prod_eb", name: "ThesisForge Early Bird Annual", description: "Annual research subscription" },
+        current_period_end_date: "2027-12-25T00:00:00.000Z",
+        metadata: { user_hash: "fedcba9876543210fedcba9876543210fedcba98" }
+      }
+    });
+    const creemSig = crypto
+      .createHmac("sha256", "test_creem_secret_v6")
+      .update(creemSubPayload)
+      .digest("hex");
+    const badCreemWh = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "creem-signature": "0000bad" },
+      body: creemSubPayload
+    });
+    assert.equal(badCreemWh.status, 400);
+
+    const okCreemWh = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "creem-signature": creemSig },
+      body: creemSubPayload
+    });
+    assert.equal(okCreemWh.status, 200);
+    const okCreemJson = await okCreemWh.json();
+    assert.equal(okCreemJson.provider, "creem");
+    assert.equal(okCreemJson.applied, true);
+    assert.equal(okCreemJson.entitlements.billingProvider, "creem");
+    assert.equal(okCreemJson.entitlements.planTier, "founding_member");
+
+    const creemCancelPayload = JSON.stringify({
+      id: "evt_creem_2",
+      eventType: "subscription.canceled",
+      object: {
+        id: "sub_creem_01",
+        status: "canceled",
+        customer: { id: "cust_creem_01", email: "creembuyer@example.com" },
+        current_period_end_date: "2027-12-25T00:00:00.000Z",
+        metadata: { user_hash: "fedcba9876543210fedcba9876543210fedcba98" }
+      }
+    });
+    const creemCancelSig = crypto
+      .createHmac("sha256", "test_creem_secret_v6")
+      .update(creemCancelPayload)
+      .digest("hex");
+    const cancelWh = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "creem-signature": creemCancelSig },
+      body: creemCancelPayload
+    });
+    assert.equal(cancelWh.status, 200);
+    const cancelJson = await cancelWh.json();
+    assert.equal(cancelJson.entitlements.planStatus, "canceled");
+
+    const creemKitPayload = JSON.stringify({
+      id: "evt_creem_3",
+      eventType: "checkout.completed",
+      object: {
+        id: "ch_creem_01",
+        customer: { id: "cust_creem_02", email: "kitbuyer@example.com" },
+        product: { id: "prod_kit", name: "FIRE & Options Tail-Shield Buyout Kit" },
+        metadata: { user_hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      }
+    });
+    const creemKitSig = crypto
+      .createHmac("sha256", "test_creem_secret_v6")
+      .update(creemKitPayload)
+      .digest("hex");
+    const kitWh = await fetch(`${baseUrl}/api/billing/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "creem-signature": creemKitSig },
+      body: creemKitPayload
+    });
+    assert.equal(kitWh.status, 200);
+    const kitJson = await kitWh.json();
+    assert.equal(kitJson.applied, true);
+    assert.equal(kitJson.entitlements.grantReason, "creem:starter_kit_buyout");
 
     // 4. Tracked partner affiliate redirect
     const outRes = await fetch(`${baseUrl}/api/public/out/ibkr`, { redirect: "manual" });

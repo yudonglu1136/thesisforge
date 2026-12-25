@@ -33,11 +33,15 @@ const REQUEST_HEADERS = [
   "accept-language",
   "authorization",
   "content-type",
+  "creem-signature",
   "if-none-match",
   "mcp-protocol-version",
   "mcp-session-id",
   "stripe-signature",
   "user-agent",
+  "webhook-id",
+  "webhook-signature",
+  "webhook-timestamp",
   "x-event-name",
   "x-signature"
 ];

@@ -12,7 +12,8 @@ const originalEnv = {
   TELEMETRY_DB_PATH: process.env.TELEMETRY_DB_PATH,
   BILLING_ENFORCEMENT_MODE: process.env.BILLING_ENFORCEMENT_MODE,
   STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
-  LEMONSQUEEZY_WEBHOOK_SECRET: process.env.LEMONSQUEEZY_WEBHOOK_SECRET
+  LEMONSQUEEZY_WEBHOOK_SECRET: process.env.LEMONSQUEEZY_WEBHOOK_SECRET,
+  CREEM_WEBHOOK_SECRET: process.env.CREEM_WEBHOOK_SECRET
 };
 
 beforeEach(() => {
@@ -22,6 +23,7 @@ beforeEach(() => {
   delete process.env.BILLING_ENFORCEMENT_MODE;
   delete process.env.STRIPE_WEBHOOK_SECRET;
   delete process.env.LEMONSQUEEZY_WEBHOOK_SECRET;
+  delete process.env.CREEM_WEBHOOK_SECRET;
 });
 
 afterEach(async () => {

@@ -24,6 +24,13 @@ export const VALID_PLAN_STATUSES = new Set([
   "canceled"
 ]);
 
+export const VALID_BILLING_PROVIDERS = new Set([
+  "stripe",
+  "lemonsqueezy",
+  "creem",
+  "dodo"
+]);
+
 export const FEATURE_ENTITLEMENT_MATRIX = Object.freeze({
   "radar.public_dashboard": {
     tier: "free_forever",
@@ -81,7 +88,7 @@ function normalizeEntitlementRecord(raw = {}, updatedAt = "") {
     planTier: tier,
     planStatus: status,
     planExpiresAt: raw?.planExpiresAt ? String(raw.planExpiresAt) : null,
-    billingProvider: ["stripe", "lemonsqueezy"].includes(raw?.billingProvider)
+    billingProvider: VALID_BILLING_PROVIDERS.has(raw?.billingProvider)
       ? raw.billingProvider
       : "none",
     externalCustomerId: raw?.externalCustomerId ? String(raw.externalCustomerId) : null,
@@ -167,7 +174,7 @@ export function setUserEntitlementsByHash(userHash, patch = {}) {
       ? (patch.planExpiresAt ? String(patch.planExpiresAt) : null)
       : current.planExpiresAt,
     billingProvider: patch.billingProvider !== undefined
-      ? (["stripe", "lemonsqueezy"].includes(patch.billingProvider) ? patch.billingProvider : "none")
+      ? (VALID_BILLING_PROVIDERS.has(patch.billingProvider) ? patch.billingProvider : "none")
       : current.billingProvider,
     externalCustomerId: patch.externalCustomerId !== undefined
       ? (patch.externalCustomerId ? String(patch.externalCustomerId) : null)
@@ -266,17 +273,32 @@ function timingSafeHexMatch(left, right) {
 }
 
 export function verifyBillingWebhookSignature(request, rawBodyText) {
+  const creemSecret = String(process.env.CREEM_WEBHOOK_SECRET || "").trim();
   const stripeSecret = String(process.env.STRIPE_WEBHOOK_SECRET || "").trim();
   const lemonSecret = String(process.env.LEMONSQUEEZY_WEBHOOK_SECRET || "").trim();
-  if (!stripeSecret && !lemonSecret) {
+  if (!creemSecret && !stripeSecret && !lemonSecret) {
     return { configured: false, valid: false, provider: null };
   }
-  const lemonSig = String(request.headers?.["x-signature"] || "").trim();
+  const creemSig = String(request.headers?.["creem-signature"] || "").trim().toLowerCase();
+  if (creemSecret && creemSig) {
+    const digest = crypto
+      .createHmac("sha256", creemSecret)
+      .update(rawBodyText)
+      .digest("hex")
+      .toLowerCase();
+    return {
+      configured: true,
+      valid: timingSafeHexMatch(digest, creemSig),
+      provider: "creem"
+    };
+  }
+  const lemonSig = String(request.headers?.["x-signature"] || "").trim().toLowerCase();
   if (lemonSecret && lemonSig) {
     const digest = crypto
       .createHmac("sha256", lemonSecret)
       .update(rawBodyText)
-      .digest("hex");
+      .digest("hex")
+      .toLowerCase();
     return {
       configured: true,
       valid: timingSafeHexMatch(digest, lemonSig),
@@ -305,19 +327,46 @@ export function verifyBillingWebhookSignature(request, rawBodyText) {
   return { configured: true, valid: false, provider: null };
 }
 
+function firstNonEmptyEnv(...keys) {
+  for (const key of keys) {
+    const value = String(process.env[key] || "").trim();
+    if (value) return value;
+  }
+  return null;
+}
+
 export function getPublicBillingPlans() {
   const mode = getBillingEnforcementMode();
   const claimed = countFoundingMembers();
   const checkoutUrls = {
-    earlyBirdAnnual: String(process.env.LEMONSQUEEZY_EARLYBIRD_URL || "").trim() || null,
-    proMonthly: String(process.env.LEMONSQUEEZY_PRO_MONTHLY_URL || "").trim() || null,
-    proAnnual: String(process.env.LEMONSQUEEZY_PRO_ANNUAL_URL || "").trim() || null,
-    apiMonthly: String(process.env.LEMONSQUEEZY_API_URL || "").trim() || null,
-    starterKitOneTime: String(process.env.LEMONSQUEEZY_STARTER_KIT_URL || "").trim() || null
+    earlyBirdAnnual: firstNonEmptyEnv("CREEM_EARLYBIRD_URL", "LEMONSQUEEZY_EARLYBIRD_URL"),
+    proMonthly: firstNonEmptyEnv("CREEM_PRO_MONTHLY_URL", "LEMONSQUEEZY_PRO_MONTHLY_URL"),
+    proAnnual: firstNonEmptyEnv("CREEM_PRO_ANNUAL_URL", "LEMONSQUEEZY_PRO_ANNUAL_URL"),
+    apiMonthly: firstNonEmptyEnv("CREEM_API_URL", "LEMONSQUEEZY_API_URL"),
+    starterKitOneTime: firstNonEmptyEnv("CREEM_STARTER_KIT_URL", "LEMONSQUEEZY_STARTER_KIT_URL")
   };
+  const activeProvider = firstNonEmptyEnv(
+    "CREEM_WEBHOOK_SECRET",
+    "CREEM_EARLYBIRD_URL",
+    "CREEM_PRO_MONTHLY_URL",
+    "CREEM_PRO_ANNUAL_URL",
+    "CREEM_API_URL",
+    "CREEM_STARTER_KIT_URL"
+  )
+    ? "creem"
+    : firstNonEmptyEnv(
+        "LEMONSQUEEZY_WEBHOOK_SECRET",
+        "LEMONSQUEEZY_EARLYBIRD_URL",
+        "LEMONSQUEEZY_PRO_MONTHLY_URL"
+      )
+      ? "lemonsqueezy"
+      : firstNonEmptyEnv("STRIPE_WEBHOOK_SECRET")
+        ? "stripe"
+        : "none";
   return {
     ok: true,
     billingEnforcementMode: mode,
+    billingProvider: activeProvider,
     checkoutEnabled: Object.values(checkoutUrls).some(Boolean),
     foundingSeats: {
       cap: FOUNDING_MEMBER_SEAT_CAP,
@@ -480,6 +529,113 @@ export function processLemonSqueezyWebhookEvent(payload = {}) {
   return { applied: false, reason: "event_ignored", eventName, userHash: targetHash };
 }
 
+export function processCreemWebhookEvent(payload = {}) {
+  const eventType = String(payload?.eventType || payload?.event_type || "").trim().toLowerCase();
+  const obj = payload?.object || payload?.data || {};
+  const metadata = obj?.metadata || obj?.order?.metadata || obj?.subscription?.metadata || payload?.metadata || {};
+  const rawHash = String(metadata?.user_hash || metadata?.userHash || "").trim().toLowerCase();
+  const email = String(
+    obj?.customer?.email ||
+    obj?.customer_email ||
+    obj?.subscription?.customer?.email ||
+    metadata?.email ||
+    ""
+  ).trim().toLowerCase();
+
+  let targetHash = /^[a-f0-9]{40}$/.test(rawHash) ? rawHash : "";
+  if (!targetHash && email) {
+    const found = findUserHashByEmail(email);
+    if (found?.userHash) targetHash = found.userHash;
+  }
+  if (!targetHash) {
+    return { applied: false, reason: "user_not_found", eventType, email: email || null };
+  }
+
+  const productObj = obj?.product || obj?.subscription?.product || {};
+  const labelText = `${productObj?.name || ""} ${productObj?.description || ""} ${metadata?.tier || ""} ${metadata?.sku || ""}`.toLowerCase();
+  const customerId = obj?.customer?.id != null
+    ? String(obj.customer.id)
+    : obj?.customer_id != null
+      ? String(obj.customer_id)
+      : null;
+  const expiresAt =
+    obj?.current_period_end_date ||
+    obj?.subscription?.current_period_end_date ||
+    obj?.ends_at ||
+    null;
+
+  if (
+    eventType === "subscription.active" ||
+    eventType === "subscription.paid" ||
+    eventType === "subscription.trialing" ||
+    eventType === "subscription.update" ||
+    eventType === "subscription.updated"
+  ) {
+    const statusRaw = String(obj?.status || obj?.subscription?.status || "active").toLowerCase();
+    const isActiveLike = ["active", "trialing", "paid", "completed"].includes(statusRaw);
+    const tier = /\b(api|team|quant|mcp)\b/.test(labelText)
+      ? "team"
+      : /\b(founding|early)\b/.test(labelText)
+        ? "founding_member"
+        : "pro";
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planTier: isActiveLike ? tier : "free",
+      planStatus: statusRaw === "trialing" ? "trialing" : statusRaw === "past_due" || statusRaw === "unpaid" ? "past_due" : isActiveLike ? "active" : "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "creem",
+      externalCustomerId: customerId,
+      grantReason: `creem:${eventType}`
+    });
+    return { applied: true, eventType, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventType === "subscription.canceled" || eventType === "subscription.scheduled_cancel") {
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planStatus: "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "creem",
+      externalCustomerId: customerId,
+      grantReason: `creem:${eventType}`
+    });
+    return { applied: true, eventType, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventType === "subscription.expired" || eventType === "refund.created") {
+    const updated = setUserEntitlementsByHash(targetHash, {
+      planTier: "free",
+      planStatus: "canceled",
+      planExpiresAt: expiresAt,
+      billingProvider: "creem",
+      externalCustomerId: customerId,
+      grantReason: `creem:${eventType}`
+    });
+    return { applied: true, eventType, userHash: targetHash, entitlements: updated };
+  }
+
+  if (eventType === "checkout.completed") {
+    const isOneTimeKit = /\b(kit|starter|buyout|pack|workbook|toolkit)\b/.test(labelText);
+    const isTeamApi = /\b(api|team|quant|mcp)\b/.test(labelText);
+    const isProGrant = isTeamApi || /\b(pro|founding|early|lifetime|annual|monthly)\b/.test(labelText);
+    if (isProGrant || isOneTimeKit) {
+      const updated = setUserEntitlementsByHash(targetHash, {
+        ...(isProGrant
+          ? {
+              planTier: isTeamApi ? "team" : /\b(founding|early)\b/.test(labelText) ? "founding_member" : "pro",
+              planStatus: "active"
+            }
+          : {}),
+        planExpiresAt: expiresAt,
+        billingProvider: "creem",
+        externalCustomerId: customerId,
+        grantReason: isOneTimeKit ? "creem:starter_kit_buyout" : "creem:checkout_completed"
+      });
+      return { applied: true, eventType, userHash: targetHash, entitlements: updated };
+    }
+  }
+
+  return { applied: false, reason: "event_ignored", eventType, userHash: targetHash };
+}
+
 export function mountBillingWebhookRoute(app) {
   app.post("/api/billing/webhook", (request, response) => {
     response.setHeader("Cache-Control", "no-store");
@@ -507,12 +663,14 @@ export function mountBillingWebhookRoute(app) {
       return;
     }
     let outcome = { applied: false, reason: "noop" };
-    if (verification.provider === "lemonsqueezy") {
+    if (verification.provider === "creem" || verification.provider === "lemonsqueezy") {
       try {
         const parsed = typeof request.body === "object" && request.body !== null
           ? request.body
           : JSON.parse(rawBody || "{}");
-        outcome = processLemonSqueezyWebhookEvent(parsed);
+        outcome = verification.provider === "creem"
+          ? processCreemWebhookEvent(parsed)
+          : processLemonSqueezyWebhookEvent(parsed);
       } catch (err) {
         response.status(400).json({
           ok: false,
