@@ -305,3 +305,80 @@ test('liveRadar diagnostics stay dynamically aligned with scalar gauges and summ
   assert.equal(summaryStyles.backtest, undefined);
   assert.ok(JSON.stringify(summaryStyles).length < 5000);
 });
+
+test('Error 1025 fails over once to gdcdyn and updating one account never re-sends expired sibling tokens', async () => {
+  // 1. ndcdyn Error 1025 fails over ONCE to gdcdyn and succeeds
+  const hostsCalled = [];
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('SendRequest')) {
+      hostsCalled.push(url.hostname);
+      if (url.hostname === 'ndcdyn.interactivebrokers.com') {
+        return {
+          ok: true,
+          text: async () =>
+            '<FlexStatementResponse><Status>Fail</Status><ErrorCode>1025</ErrorCode><ErrorMessage>Too many failed attempts. Please review your configuration.</ErrorMessage></FlexStatementResponse>',
+        };
+      }
+      return {
+        ok: true,
+        text: async () =>
+          '<FlexStatementResponse><Status>Success</Status><ReferenceCode>REF_GDC_OK</ReferenceCode></FlexStatementResponse>',
+      };
+    }
+    return {
+      ok: true,
+      text: async () =>
+        '<FlexQueryResponse><FlexStatements><FlexStatement accountId="U_GDC" fromDate="20261201" toDate="20261224" currency="USD"><AccountInformation currency="USD"/><EquitySummaryByReportDateInBase total="150000" cash="15000" reportDate="20261224"/><OpenPositions><OpenPosition symbol="QQQ" assetCategory="STK" currency="USD" quantity="300" markPrice="450" positionValue="135000"/></OpenPositions></FlexStatement></FlexStatements></FlexQueryResponse>',
+    };
+  };
+  const parsed = await loadIbkrFlexXml('1712970', { ibkrFlexToken: 'SYNTHETIC_TOKEN_1025' }, { sendRetryDelays: [0, 1, 1] });
+  assert.deepEqual(hostsCalled, ['ndcdyn.interactivebrokers.com', 'gdcdyn.interactivebrokers.com']);
+  assert.ok(parsed.FlexQueryResponse);
+
+  // 2. Updating Zimeng while IBKR account 1 is expired skips IBKR account 1 so expired token is NEVER sent to IBKR
+  const user = { id: '55555555-5555-4555-8555-555555555555' };
+  store.savePortfolioConnection(user, {
+    label: 'IBKR account 1',
+    ibkrFlexToken: 'SYNTHETIC_EXPIRED_ACC1',
+    ibkrFlexQueryId: '1200871',
+  });
+  const acc1Id = store.readPortfolioConnectionStatus(user).accounts[0].id;
+  store.writePortfolioAccountSyncStatuses(user, [
+    { id: acc1Id, queryId: '1200871', ok: false, error: 'IBKR SendRequest: Token has expired. · Error 1012' },
+  ]);
+  const addedZimeng = store.addPortfolioAccount(user, {
+    label: 'Zimeng',
+    ibkrFlexToken: 'SYNTHETIC_VALID_ZIMENG',
+    ibkrFlexQueryId: '1712970',
+  });
+
+  const sentQueries = [];
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('SendRequest')) {
+      sentQueries.push(url.searchParams.get('q'));
+      return {
+        ok: true,
+        text: async () =>
+          '<FlexStatementResponse><Status>Success</Status><ReferenceCode>REF_ZIMENG</ReferenceCode></FlexStatementResponse>',
+      };
+    }
+    return {
+      ok: true,
+      text: async () =>
+        '<FlexQueryResponse><FlexStatements><FlexStatement accountId="U_ZIMENG" fromDate="20261201" toDate="20261224" currency="USD"><AccountInformation currency="USD"/><EquitySummaryByReportDateInBase total="200000" cash="20000" reportDate="20261224"/><OpenPositions><OpenPosition symbol="QQQ" assetCategory="STK" currency="USD" quantity="400" markPrice="450" positionValue="180000"/></OpenPositions></FlexStatement></FlexStatements></FlexQueryResponse>',
+    };
+  };
+  clearPortfolioCache(user);
+  await loadPortfolioDashboard({
+    user,
+    forceRefresh: true,
+    skipCredentialFailedExceptIds: [addedZimeng.addedAccountId],
+  });
+  assert.ok(!sentQueries.includes('1200871'), 'Expired sibling account 1200871 must NOT be sent to IBKR');
+  assert.ok(sentQueries.includes('1712970'), 'Freshly updated Zimeng account 1712970 must be validated');
+  const statusAfter = store.readPortfolioConnectionStatus(user);
+  const zimengStatus = statusAfter.accounts.find(a => a.queryId === '1712970');
+  assert.equal(zimengStatus.syncStatus, 'verified');
+});

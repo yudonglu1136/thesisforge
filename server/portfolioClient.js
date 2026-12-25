@@ -73,6 +73,7 @@ const xmlParser = new XMLParser({
 
 const portfolioCache = new AsyncUserCache();
 let portfolioNavRecorderStarted = false;
+let ibkr1025BackgroundCooldownUntil = 0;
 const productionUserId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 const ibkrFlexEndpointHosts = new Set([
@@ -905,9 +906,12 @@ export async function loadIbkrFlexXml(queryId = ibkrFlexQueryId, connection = {}
   let sendRoot = null;
   let lastSendError = null;
   let maintenanceSendRetries = 0;
+  let triedAlternateGateway = false;
+  let activeSendUrl = sendUrl;
+  let activeBaseUrl = flexBaseUrl;
   for (const delayMs of sendDelays) {
     if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    const sendXml = await fetchXml(sendUrl, "IBKR Flex SendRequest");
+    const sendXml = await fetchXml(activeSendUrl, "IBKR Flex SendRequest");
     const sendParsed = xmlParser.parse(sendXml);
     sendRoot = flexResponseRoot(sendParsed);
     const status = textValue(sendRoot.Status || sendRoot.status).toLowerCase();
@@ -917,6 +921,35 @@ export async function loadIbkrFlexXml(queryId = ibkrFlexQueryId, connection = {}
     }
     const errorCode = textValue(sendRoot.ErrorCode || sendRoot.errorCode);
     lastSendError = new Error(`IBKR SendRequest: ${flexErrorMessage(sendRoot, "Request failed.")}`);
+    if (errorCode === "1025" || /too many failed attempts/i.test(lastSendError.message)) {
+      // IBKR Error 1025 is an anti-spam cooldown (often per egress IP on a gateway).
+      // Never loop repeatedly on 1025 (which extends the lockout); try the alternate
+      // IBKR Flex gateway ONCE, then trip the background cooldown and fail fast.
+      if (!triedAlternateGateway) {
+        try {
+          const parsedUrl = new URL(activeSendUrl.toString());
+          const altHost = parsedUrl.hostname === "ndcdyn.interactivebrokers.com"
+            ? "gdcdyn.interactivebrokers.com"
+            : parsedUrl.hostname === "gdcdyn.interactivebrokers.com"
+              ? "ndcdyn.interactivebrokers.com"
+              : "";
+          if (altHost) {
+            triedAlternateGateway = true;
+            parsedUrl.hostname = altHost;
+            activeSendUrl = parsedUrl;
+            activeBaseUrl = activeBaseUrl.replace(
+              /^(https:\/\/)[^/]+/i,
+              `$1${altHost}`
+            );
+            continue;
+          }
+        } catch {
+          // Fall through to fail fast.
+        }
+      }
+      ibkr1025BackgroundCooldownUntil = Date.now() + 20 * 60_000;
+      throw lastSendError;
+    }
     if (errorCode === "1003" || errorCode === "1004") {
       // IBKR overnight/weekend settlement window: retry once in case of a brief
       // edge blip, then fail fast so the UI stays responsive during multi-hour maintenance.
@@ -946,7 +979,7 @@ export async function loadIbkrFlexXml(queryId = ibkrFlexQueryId, connection = {}
     throw new Error("IBKR Flex response did not include a reference code.");
   }
 
-  const statementUrl = flexStatementUrlFromRoot(sendRoot, flexBaseUrl);
+  const statementUrl = flexStatementUrlFromRoot(sendRoot, activeBaseUrl);
   if (!isAllowedIbkrFlexStatementUrl(statementUrl)) {
     throw new Error(
       `IBKR Flex statement URL host/path is not allowed: ${safeUrlLocation(statementUrl)}`
@@ -2075,7 +2108,11 @@ async function loadIbkrAccountPortfolio(connection, accountConfig, {
   });
 }
 
-async function loadFreshPortfolioDashboard({ user = null, captureNav = true } = {}) {
+async function loadFreshPortfolioDashboard({
+  user = null,
+  captureNav = true,
+  skipCredentialFailedExceptIds = null
+} = {}) {
   let connection = null;
   let connectionStatus = null;
   let connectionRevision = null;
@@ -2102,13 +2139,51 @@ async function loadFreshPortfolioDashboard({ user = null, captureNav = true } = 
       throw new Error("No IBKR/Yodlee accounts are saved for this user.");
     }
     const scopedUser = isRealUser(user) ? user : null;
+    const allowSet = skipCredentialFailedExceptIds
+      ? new Set(
+          (Array.isArray(skipCredentialFailedExceptIds)
+            ? skipCredentialFailedExceptIds
+            : [...skipCredentialFailedExceptIds]
+          ).map((id) => String(id || "").trim()).filter(Boolean)
+        )
+      : null;
+    const priorAccountStatusById = new Map();
+    if (allowSet && scopedUser) {
+      try {
+        const detailedStatus = readPortfolioConnectionStatus(scopedUser);
+        for (const accStatus of detailedStatus?.accounts || []) {
+          if (accStatus?.id) priorAccountStatusById.set(String(accStatus.id), accStatus);
+        }
+      } catch {
+        // Ignore status lookup failures and proceed normally.
+      }
+    }
     const results = [];
+    let ibkrCallsMade = 0;
     for (let idx = 0; idx < accounts.length; idx += 1) {
-      if (idx > 0) {
+      const account = accounts[idx];
+      const prior = priorAccountStatusById.get(String(account?.id || ""));
+      // Never re-send an untouched sibling account whose Flex token already failed
+      // with a credential or 1025 error — hammering IBKR with expired tokens
+      // triggers IP-wide Error 1025 lockouts that block freshly updated accounts!
+      const isUntouchedCredentialFailure =
+        Boolean(allowSet) &&
+        !allowSet.has(String(account?.id || "")) &&
+        prior?.syncStatus === "failed" &&
+        prior?.lastErrorType === "credential";
+      if (isUntouchedCredentialFailure) {
+        results.push({
+          status: "rejected",
+          reason: new Error(prior.lastError || "IBKR Flex token requires renewal before syncing.")
+        });
+        continue;
+      }
+      if (ibkrCallsMade > 0) {
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
+      ibkrCallsMade += 1;
       try {
-        const value = await loadIbkrAccountPortfolio(connection, accounts[idx], {
+        const value = await loadIbkrAccountPortfolio(connection, account, {
           user: scopedUser,
           connectionStatus,
           captureNav
@@ -2235,7 +2310,8 @@ export async function loadPortfolioDashboard({
   user = null,
   captureNav = true,
   preferSaved = true,
-  includeAnalytics = true
+  includeAnalytics = true,
+  skipCredentialFailedExceptIds = null
 } = {}) {
   const cacheKey = portfolioDashboardCacheKey(user, includeAnalytics);
   if (forceRefresh) portfolioCache.delete(portfolioDashboardCacheKey(user, false));
@@ -2244,7 +2320,11 @@ export async function loadPortfolioDashboard({
     const stored = !forceRefresh && preferSaved && isRealUser(user)
       ? currentPortfolioReportPayload(user)
       : null;
-    const report = stored || await loadFreshPortfolioDashboard({ user, captureNav });
+    const report = stored || await loadFreshPortfolioDashboard({
+      user,
+      captureNav,
+      skipCredentialFailedExceptIds
+    });
     const payload = includeAnalytics ? await attachPortfolioAnalytics(report) : report;
     return { value: payload, ttlMs: portfolioCacheTtlMs };
   } catch (error) {
@@ -2294,8 +2374,22 @@ export function clearPortfolioCache(user = null) {
 export async function syncRegisteredPortfolioUsers({
   listUsers = listAdminPortfolioUsers,
   loadDashboard = loadPortfolioDashboard,
-  clearCache = clearPortfolioCache
+  clearCache = clearPortfolioCache,
+  readStatus = null,
+  skipCredentialFailed = false,
+  minReportAgeHours = 0
 } = {}) {
+  if (skipCredentialFailed && ibkr1025BackgroundCooldownUntil > Date.now()) {
+    return {
+      status: "skipped",
+      connected: 0,
+      attempted: 0,
+      synced: 0,
+      degraded: 0,
+      failed: 0,
+      navPoints: 0
+    };
+  }
   const inventory = await listUsers();
   const targets = (inventory?.users || []).filter((row) =>
     productionUserId.test(String(row?.userId || "")) &&
@@ -2312,6 +2406,32 @@ export async function syncRegisteredPortfolioUsers({
   };
   for (const target of targets) {
     const user = { id: target.userId };
+    if (skipCredentialFailed || minReportAgeHours > 0) {
+      let status = null;
+      try {
+        status = (readStatus || readPortfolioConnectionStatus)(user);
+      } catch {
+        status = null;
+      }
+      if (status) {
+        if (minReportAgeHours > 0 && status.latestReport?.retrievedAt && status.status === "linked") {
+          const ageMs = Date.now() - Date.parse(status.latestReport.retrievedAt);
+          if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < minReportAgeHours * 3600_000) {
+            continue;
+          }
+        }
+        if (skipCredentialFailed && Array.isArray(status.accounts) && status.accounts.length > 0) {
+          const allCredFailed = status.accounts.every(
+            (acc) =>
+              acc?.syncStatus === "failed" &&
+              acc?.lastErrorType === "credential"
+          );
+          if (allCredFailed) {
+            continue;
+          }
+        }
+      }
+    }
     result.attempted += 1;
     try {
       clearCache(user);
@@ -2319,7 +2439,8 @@ export async function syncRegisteredPortfolioUsers({
         user,
         forceRefresh: true,
         captureNav: true,
-        includeAnalytics: false
+        includeAnalytics: false,
+        ...(skipCredentialFailed ? { skipCredentialFailedExceptIds: [] } : {})
       });
       const current = ["live", "multi_account_live"].includes(payload?.source?.mode) &&
         payload?.freshness?.status !== "stale" &&
@@ -2482,12 +2603,16 @@ export async function retryTransientPortfolioUsers({
 }
 
 export function startPortfolioNavRecorder({
-  initialDelayMs = finiteNumber(process.env.PORTFOLIO_NAV_CAPTURE_INITIAL_DELAY_MS, 30_000),
+  initialDelayMs = finiteNumber(process.env.PORTFOLIO_NAV_CAPTURE_INITIAL_DELAY_MS, 10 * 60_000),
   intervalMs = finiteNumber(process.env.PORTFOLIO_NAV_CAPTURE_INTERVAL_MS, 24 * 60 * 60 * 1000),
   transientRetryIntervalMs = finiteNumber(process.env.PORTFOLIO_TRANSIENT_RETRY_INTERVAL_MS, 30 * 60 * 1000),
   warmDelayMs = finiteNumber(process.env.PORTFOLIO_ANALYSIS_WARM_DELAY_MS, 8_000),
   warmIntervalMs = finiteNumber(process.env.PORTFOLIO_ANALYSIS_WARM_INTERVAL_MS, 15 * 60 * 1000),
-  syncUsers = syncRegisteredPortfolioUsers,
+  syncUsers = () =>
+    syncRegisteredPortfolioUsers({
+      skipCredentialFailed: true,
+      minReportAgeHours: 12
+    }),
   retryTransient = retryTransientPortfolioUsers
 } = {}) {
   if (portfolioNavRecorderStarted) return;

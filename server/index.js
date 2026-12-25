@@ -36,7 +36,10 @@ import {
   mountPublicTerminalRoutes,
   startPublicTerminalWarmup
 } from "./publicTerminalRoutes.js";
-import { mountPortfolioGoalsRoutes } from "./portfolioGoalsRoutes.js";
+import {
+  invalidateWealthCockpitCache,
+  mountPortfolioGoalsRoutes
+} from "./portfolioGoalsRoutes.js";
 import { mountUserMcpKeyRoutes } from "./mcpApiKeys.js";
 import {
   mountAdminDigestRoutes,
@@ -624,7 +627,14 @@ app.post("/api/portfolio/accounts", async (request, response) => {
     recordPortfolioRequestUser(request);
     const added = addPortfolioAccount(request.user, request.body || {});
     clearPortfolioCache(request.user);
-    const payload = await loadPortfolioDashboard({ forceRefresh: true, user: request.user });
+    invalidateWealthCockpitCache(request.user);
+    // Validate the newly updated account (and healthy accounts) without re-sending
+    // untouched expired sibling tokens to IBKR (which triggers IP-wide Error 1025 lockouts).
+    const payload = await loadPortfolioDashboard({
+      forceRefresh: true,
+      user: request.user,
+      skipCredentialFailedExceptIds: [added.addedAccountId]
+    });
     const connection = readPortfolioConnectionStatus(request.user);
     const addedAccount = (connection.accounts || []).find(
       (account) => account.id === added.addedAccountId || account.queryId === added.addedQueryId
@@ -646,6 +656,7 @@ app.delete("/api/portfolio/accounts/:accountId", async (request, response) => {
     recordPortfolioRequestUser(request);
     removePortfolioAccount(request.user, request.params.accountId);
     clearPortfolioCache(request.user);
+    invalidateWealthCockpitCache(request.user);
     response.json({
       ok: true,
       connection: readPortfolioConnectionStatus(request.user)
@@ -670,6 +681,7 @@ app.post("/api/portfolio/sync", async (request, response) => {
   });
   try {
     recordPortfolioRequestUser(request);
+    invalidateWealthCockpitCache(request.user);
     // Force bypasses completed cache entries, but repeated sync clicks should
     // join the same in-flight work. Only connection changes invalidate it.
     const payload = await loadPortfolioDashboard({ forceRefresh: true, user: request.user });

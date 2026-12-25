@@ -31,7 +31,7 @@ test('portfolio namespace privacy precedes CORS, parsing and authentication', ()
   const source = fs.readFileSync(new URL('./index.js', import.meta.url), 'utf8');
   const privacy = source.indexOf('app.use("/api/portfolio", portfolioResponsePrivacy)');
   assert.ok(privacy >= 0);
-  for (const marker of ['app.use(cors(', 'app.use(express.json())', 'app.use("/api", requireAuth)']) {
+  for (const marker of ['app.use(cors(', 'app.use(express.json(', 'app.use("/api", requireAuth)']) {
     assert.ok(source.indexOf(marker) > privacy, marker);
   }
 });

@@ -893,6 +893,11 @@ String localizeBrokerError(String raw, AppLanguage language) {
         ? 'IBKR 返回 Error 1014：Query ID 无效或与当前 Token 不匹配。请确认 Token 与 Query ID 来自同一账户的同一行（例如 Yodlee 行），并移除旧失效查询。'
         : 'IBKR Error 1014: Query ID is invalid or does not match this Token. Ensure both come from the same row (e.g., Yodlee) and remove stale accounts.';
   }
+  if (lower.contains('error 1025') || lower.contains('too many failed attempts')) {
+    return zh
+        ? 'IBKR 返回 Error 1025：当前云端出口因连续旧 Token 失败触发临时冷却（通常 15–30 分钟自动解除）。你的新凭证已安全加密保存，系统已暂停后台自动重试，冷却结束后点一次「同步」即可生效。'
+        : 'IBKR Error 1025: Temporary anti-spam cooldown triggered by repeated prior expired-token attempts (auto-lifts in 15–30 min). Your new credentials are encrypted and saved; background retries are paused — click Sync once cooldown ends.';
+  }
   if (lower.contains('error 1018') ||
       lower.contains('error 1019') ||
       lower.contains('too many requests') ||
