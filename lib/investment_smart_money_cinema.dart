@@ -2821,12 +2821,12 @@ class _InvestmentSmartMoneyCinemaPageState
                       Text(
                         isActiveScope
                             ? context.tr(
-                                '仅统计 2,223 家纯主动管理基金占总股本比例（已剔除 Vanguard / BlackRock / State Street 等被动指数巨头）。',
-                                'Tracks 2,223 active-only funds as % of total shares (excludes passive giants like Vanguard, BlackRock & State Street).',
+                                '仅统计纯主动管理基金占总股本比例（已剔除 Vanguard / BlackRock / State Street 等被动指数巨头）。',
+                                'Tracks active-only funds as % of total shares (excludes passive giants like Vanguard, BlackRock & State Street).',
                               )
                             : context.tr(
-                                '覆盖全美 8,810 家 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
-                                'Covers all 8,810 SEC 13F filers (passive indexers + active funds) as % of total shares.',
+                                '覆盖全美 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
+                                'Covers all SEC 13F filers (passive indexers + active funds) as % of total shares.',
                               ),
                         style: const TextStyle(
                           color: CinemaColors.faint,

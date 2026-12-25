@@ -1719,12 +1719,15 @@ class _CinemaStockResearchDialogState
                   showCheckboxColumn: false,
                   columns: [
                     DataColumn(
-                      label: Text(
-                        context.tr('财务科目（点击勾选入图）', 'Line Item (Tap to Plot)'),
-                        style: const TextStyle(
-                          color: CinemaColors.muted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+                      label: Padding(
+                        padding: const EdgeInsets.only(right: 14),
+                        child: Text(
+                          context.tr('财务科目（点击勾选）', 'Line Item (Tap)'),
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
@@ -2273,12 +2276,12 @@ class _CinemaStockResearchDialogState
                           Text(
                             isActiveScope
                                 ? context.tr(
-                                    '仅统计 2,223 家纯主动管理基金占总股本比例（不含 Vanguard / BlackRock 等被动指数巨头）。',
-                                    'Tracks 2,223 active-only funds as % of total shares (excludes passive giants).',
+                                    '仅统计纯主动管理基金占总股本比例（不含 Vanguard / BlackRock 等被动指数巨头）。',
+                                    'Tracks active-only funds as % of total shares (excludes passive giants like Vanguard & BlackRock).',
                                   )
                                 : context.tr(
-                                    '覆盖全美 8,810 家 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
-                                    'Covers all 8,810 SEC 13F institutions (passive + active) as % of total shares.',
+                                    '覆盖全美 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
+                                    'Covers all SEC 13F institutions (passive + active) as % of total shares.',
                                   ),
                             style: const TextStyle(
                               color: CinemaColors.faint,
