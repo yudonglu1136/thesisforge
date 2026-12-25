@@ -408,6 +408,47 @@ test("buildWealthCockpitPayload computes live passiveIncome (dividends, options 
   assert.ok(cockpit.passiveIncome.monthly.length >= 2);
 });
 
+test("buildWealthCockpitPayload consolidates identical tickers held across multiple IBKR accounts", async () => {
+  const { buildWealthCockpitPayload } = await import("./portfolioGoalsRoutes.js");
+  const { recordPortfolioUser } = await import("./userPortfolioStore.js");
+
+  const user = { id: "user-merge-acct-1", email: "mergeacct@example.com", name: "Merge User" };
+  recordPortfolioUser(user);
+
+  const cockpit = await buildWealthCockpitPayload({
+    user,
+    loadPortfolioDashboard: async () => ({
+      connection: { status: "linked" },
+      analysisAccounts: [
+        {
+          accountId: "U111",
+          currency: "USD",
+          reportDate: "2026-12-24",
+          reportedNav: 300_000,
+          positions: [
+            { ticker: "QQQ", name: "INVESCO QQQ TRUST SERIES 1", assetCategory: "STK", currency: "USD", quantity: 500, price: 600, localValue: 300_000, costBasisMoney: 250_000, fxRateToBase: 1 }
+          ]
+        },
+        {
+          accountId: "U222",
+          currency: "USD",
+          reportDate: "2026-12-24",
+          reportedNav: 36_000,
+          positions: [
+            { ticker: "QQQ", name: "INVESCO QQQ TRUST SERIES 1", assetCategory: "STK", currency: "USD", quantity: 60, price: 600, localValue: 36_000, costBasisMoney: 30_000, fxRateToBase: 1 }
+          ]
+        }
+      ]
+    })
+  });
+
+  const qqqRows = cockpit.holdings.filter((h) => h.ticker === "QQQ");
+  assert.equal(qqqRows.length, 1);
+  assert.equal(qqqRows[0].quantity, 560);
+  assert.equal(qqqRows[0].marketValueUsd, 336_000);
+  assert.equal(qqqRows[0].accountCount, 2);
+});
+
 test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targets beyond $2.98M / $90k", async () => {
   const { buildWealthCockpitPayload, writeUserWealthGoals } = await import("./portfolioGoalsRoutes.js");
   const { recordPortfolioUser } = await import("./userPortfolioStore.js");

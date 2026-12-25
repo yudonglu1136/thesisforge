@@ -1556,7 +1556,12 @@ class _InvestmentPortfolioCinemaPageState
       Color(0xFFA855F7), // Electric lilac
       Color(0xFFF2BC60), // Amber gold
       Color(0xFFEC7B8A), // Coral
-      Color(0xFF64748B), // Cool slate
+      Color(0xFF38BDF8), // Cyan sky
+      Color(0xFF34D399), // Emerald
+      Color(0xFFF59E0B), // Warm amber
+      Color(0xFFE879F9), // Orchid
+      Color(0xFFFB7185), // Rose
+      Color(0xFF94A3B8), // Cool slate
     ];
 
     final totalUsd = holdings.fold<double>(
@@ -1592,43 +1597,39 @@ class _InvestmentPortfolioCinemaPageState
         );
       }
     } else {
-      final sorted = [...holdings]
-        ..sort((a, b) => number(b['marketValueUsd']).compareTo(number(a['marketValueUsd'])));
-      for (int i = 0; i < math.min(6, sorted.length); i++) {
-        final h = sorted[i];
+      // Consolidate same-ticker rows defensively & show the ENTIRE holdings list (expandable when > 12)
+      final byTicker = <String, ({String label, String name, double valueUsd})>{};
+      for (final h in holdings) {
         final v = math.max(0.0, number(h['marketValueUsd']));
         if (v <= 0) continue;
+        final tkr = text(h['ticker']).toUpperCase();
+        final nm = text(h['name'], tkr);
+        final key = tkr.isNotEmpty ? tkr : nm;
+        final prev = byTicker[key];
+        if (prev == null) {
+          byTicker[key] = (label: tkr.isNotEmpty ? tkr : nm, name: nm, valueUsd: v);
+        } else {
+          byTicker[key] = (
+            label: prev.label,
+            name: prev.name.length >= nm.length ? prev.name : nm,
+            valueUsd: prev.valueUsd + v,
+          );
+        }
+      }
+      final merged = byTicker.values.toList()
+        ..sort((a, b) => b.valueUsd.compareTo(a.valueUsd));
+      for (int i = 0; i < merged.length; i++) {
+        final item = merged[i];
         slices.add(
           CinemaDonutSlice(
-            id: text(h['ticker']),
-            label: text(h['ticker']),
-            subtitle: text(h['name'], text(h['ticker'])),
-            valueUsd: v,
-            pct: totalUsd > 0 ? (v / totalUsd * 100.0) : 0,
+            id: item.label,
+            label: item.label,
+            subtitle: item.name,
+            valueUsd: item.valueUsd,
+            pct: totalUsd > 0 ? (item.valueUsd / totalUsd * 100.0) : 0,
             color: slicePalette[i % slicePalette.length],
           ),
         );
-      }
-      if (sorted.length > 6) {
-        final rest = sorted.skip(6).fold<double>(
-          0,
-          (s, h) => s + math.max(0.0, number(h['marketValueUsd'])),
-        );
-        if (rest > 0) {
-          slices.add(
-            CinemaDonutSlice(
-              id: 'other',
-              label: context.tr('其余', 'OTHER'),
-              subtitle: context.tr(
-                '其余 ${sorted.length - 6} 项持仓',
-                '${sorted.length - 6} other positions',
-              ),
-              valueUsd: rest,
-              pct: totalUsd > 0 ? (rest / totalUsd * 100.0) : 0,
-              color: slicePalette[6],
-            ),
-          );
-        }
       }
     }
 

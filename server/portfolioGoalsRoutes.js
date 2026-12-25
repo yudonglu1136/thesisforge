@@ -413,6 +413,47 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
         });
       }
     }
+
+    // Consolidate identical (ticker, assetClass) holdings held across multiple linked IBKR accounts
+    const mergedByKey = new Map();
+    for (const h of cleanHoldings) {
+      const key = `${h.ticker}::${h.assetClass}`;
+      const prev = mergedByKey.get(key);
+      if (!prev) {
+        mergedByKey.set(key, { ...h, accountCount: 1 });
+      } else {
+        const nextVal = Number((prev.marketValueUsd + h.marketValueUsd).toFixed(2));
+        const nextQty =
+          prev.quantity != null && h.quantity != null
+            ? Number((prev.quantity + h.quantity).toFixed(4))
+            : (prev.quantity ?? h.quantity);
+        const nextCost =
+          prev.costBasisUsd != null || h.costBasisUsd != null
+            ? Number(((prev.costBasisUsd ?? 0) + (h.costBasisUsd ?? 0)).toFixed(2))
+            : null;
+        const nextUnr =
+          prev.unrealizedPnlUsd != null || h.unrealizedPnlUsd != null
+            ? Number(((prev.unrealizedPnlUsd ?? 0) + (h.unrealizedPnlUsd ?? 0)).toFixed(2))
+            : null;
+        const nextUnrPct =
+          nextCost != null && Math.abs(nextCost) > 1 && nextUnr != null
+            ? Number(((nextUnr / Math.abs(nextCost)) * 100).toFixed(2))
+            : prev.unrealizedPct;
+        mergedByKey.set(key, {
+          ...prev,
+          name: prev.name.length >= h.name.length ? prev.name : h.name,
+          quantity: nextQty,
+          marketValueUsd: nextVal,
+          costBasisUsd: nextCost,
+          unrealizedPnlUsd: nextUnr,
+          unrealizedPct: nextUnrPct,
+          isTips: prev.isTips || h.isTips,
+          accountCount: (prev.accountCount || 1) + 1
+        });
+      }
+    }
+    cleanHoldings.length = 0;
+    cleanHoldings.push(...mergedByKey.values());
   } else {
     // Fallback to user's manual ledger / quick-start baseline
     const initNav = Number(goals.quickStartInitialNavUsd || 0);

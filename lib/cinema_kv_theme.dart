@@ -464,6 +464,7 @@ class CinemaDonutAllocationView extends StatefulWidget {
     required this.centerValue,
     required this.formatMoney,
     this.onSliceTap,
+    this.initialVisibleRows = 12,
   });
 
   final List<CinemaDonutSlice> slices;
@@ -471,6 +472,7 @@ class CinemaDonutAllocationView extends StatefulWidget {
   final String centerValue;
   final String Function(double usd) formatMoney;
   final ValueChanged<CinemaDonutSlice>? onSliceTap;
+  final int initialVisibleRows;
 
   @override
   State<CinemaDonutAllocationView> createState() =>
@@ -479,6 +481,7 @@ class CinemaDonutAllocationView extends StatefulWidget {
 
 class _CinemaDonutAllocationViewState extends State<CinemaDonutAllocationView> {
   int? _hoveredIndex;
+  bool _expanded = false;
 
   int? _hitTestSlice(Offset localPos, double boxSize) {
     final center = Offset(boxSize / 2, boxSize / 2);
@@ -606,10 +609,18 @@ class _CinemaDonutAllocationViewState extends State<CinemaDonutAllocationView> {
       ),
     );
 
+    final totalCount = widget.slices.length;
+    final canCollapse = totalCount > widget.initialVisibleRows;
+    final visibleCount = (!canCollapse || _expanded)
+        ? totalCount
+        : widget.initialVisibleRows;
+    final hiddenCount = math.max(0, totalCount - visibleCount);
+    final isZh = context.language == AppLanguage.zh;
+
     final listRows = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (var i = 0; i < widget.slices.length; i++)
+        for (var i = 0; i < visibleCount; i++)
           Builder(
             builder: (_) {
               final s = widget.slices[i];
@@ -752,6 +763,48 @@ class _CinemaDonutAllocationViewState extends State<CinemaDonutAllocationView> {
               );
             },
           ),
+        if (canCollapse) ...[
+          const SizedBox(height: 8),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: CinemaColors.border),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    _expanded
+                        ? (isZh
+                            ? '收起至前 ${widget.initialVisibleRows} 项（共 $totalCount 项）'
+                            : 'Show top ${widget.initialVisibleRows} of $totalCount')
+                        : (isZh
+                            ? '展开其余 $hiddenCount 项持仓（共 $totalCount 项）'
+                            : 'Show $hiddenCount more positions ($totalCount total)'),
+                    style: const TextStyle(
+                      color: CinemaColors.sky,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: CinemaColors.sky,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ],
     );
 
@@ -766,7 +819,9 @@ class _CinemaDonutAllocationViewState extends State<CinemaDonutAllocationView> {
       );
     }
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: visibleCount > 7
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
       children: [
         donut,
         const SizedBox(width: 28),
