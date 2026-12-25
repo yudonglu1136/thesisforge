@@ -4445,22 +4445,30 @@ class _InvestmentFireLifecyclePageState
             ),
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 410, maxWidth: 620),
-              child: Column(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final availW = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : 480.0;
+              final compact = availW < 420;
+              final labelW = compact ? 52.0 : 66.0;
+              final cellMargin = compact ? 1.5 : 2.0;
+              final headerFont = compact ? 9.4 : 10.5;
+              final deltaFont = compact ? 8.2 : 9.2;
+              final valFont = compact ? 10.8 : 11.5;
+              final swrFont = compact ? 7.8 : 8.8;
+              return Column(
                 children: [
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       SizedBox(
-                        width: 72,
+                        width: labelW,
                         child: Text(
-                          context.tr('年花 \\ 本金', 'Spend \\ Cap'),
-                          style: const TextStyle(
+                          context.tr('年花\\本金', 'Spend\\Cap'),
+                          style: TextStyle(
                             color: CinemaColors.faint,
-                            fontSize: 10,
+                            fontSize: compact ? 8.8 : 9.8,
                           ),
                         ),
                       ),
@@ -4478,7 +4486,7 @@ class _InvestmentFireLifecyclePageState
                                     color: c == centerCol
                                         ? CinemaColors.mintGlow
                                         : CinemaColors.faint,
-                                    fontSize: 9.2,
+                                    fontSize: deltaFont,
                                     fontWeight: c == centerCol
                                         ? FontWeight.w800
                                         : FontWeight.w600,
@@ -4498,7 +4506,7 @@ class _InvestmentFireLifecyclePageState
                                   color: c == centerCol
                                       ? CinemaColors.text
                                       : CinemaColors.muted,
-                                  fontSize: 10.5,
+                                  fontSize: headerFont,
                                   fontWeight: c == centerCol
                                       ? FontWeight.w900
                                       : FontWeight.w700,
@@ -4519,7 +4527,7 @@ class _InvestmentFireLifecyclePageState
                       child: Row(
                         children: [
                           SizedBox(
-                            width: 72,
+                            width: labelW,
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -4537,7 +4545,7 @@ class _InvestmentFireLifecyclePageState
                                     color: r == centerRow
                                         ? CinemaColors.text
                                         : CinemaColors.muted,
-                                    fontSize: 10.5,
+                                    fontSize: headerFont,
                                     fontWeight: r == centerRow
                                         ? FontWeight.w900
                                         : FontWeight.w700,
@@ -4554,7 +4562,7 @@ class _InvestmentFireLifecyclePageState
                                       color: r == centerRow
                                           ? CinemaColors.amber
                                           : CinemaColors.faint,
-                                      fontSize: 9.0,
+                                      fontSize: deltaFont,
                                       fontWeight: r == centerRow
                                           ? FontWeight.w800
                                           : FontWeight.w600,
@@ -4602,11 +4610,11 @@ class _InvestmentFireLifecyclePageState
                                         _syncPlanUrl();
                                       },
                                       child: Container(
-                                        margin: const EdgeInsets.symmetric(
-                                          horizontal: 2,
+                                        margin: EdgeInsets.symmetric(
+                                          horizontal: cellMargin,
                                         ),
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 6,
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: compact ? 5.5 : 6.5,
                                         ),
                                         decoration: BoxDecoration(
                                           color: cellColor(pct),
@@ -4632,9 +4640,10 @@ class _InvestmentFireLifecyclePageState
                                                   ? '100%'
                                                   : '${pct.toStringAsFixed(0)}%',
                                               textAlign: TextAlign.center,
+                                              maxLines: 1,
                                               style: TextStyle(
                                                 color: cellText(pct),
-                                                fontSize: 11.5,
+                                                fontSize: valFont,
                                                 fontWeight: FontWeight.w800,
                                                 fontFeatures: const [
                                                   FontFeature.tabularFigures(),
@@ -4643,9 +4652,10 @@ class _InvestmentFireLifecyclePageState
                                             ),
                                             Text(
                                               isTargetCenter
-                                                  ? '★ ${cellSwr.toStringAsFixed(1)}%'
+                                                  ? '★${cellSwr.toStringAsFixed(1)}%'
                                                   : '${cellSwr.toStringAsFixed(1)}%',
                                               textAlign: TextAlign.center,
+                                              maxLines: 1,
                                               style: TextStyle(
                                                 color: isTargetCenter
                                                     ? Colors.white.withValues(
@@ -4654,7 +4664,7 @@ class _InvestmentFireLifecyclePageState
                                                     : Colors.white.withValues(
                                                         alpha: 0.55,
                                                       ),
-                                                fontSize: 8.8,
+                                                fontSize: swrFont,
                                                 fontWeight: isTargetCenter
                                                     ? FontWeight.w800
                                                     : FontWeight.w600,
@@ -4675,8 +4685,8 @@ class _InvestmentFireLifecyclePageState
                       ),
                     ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
         ],
       ),
