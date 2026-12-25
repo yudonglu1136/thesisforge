@@ -26,6 +26,7 @@ void main() {
                 language: spec.$2,
                 child: MaterialApp(
                   home: OpenTerminalShell(
+                    key: ValueKey('${spec.$1.width.round()}-${spec.$2.name}'),
                     api: ApiClient(() => ''),
                     isAuthenticated: false,
                     userEmail: '',
@@ -47,26 +48,31 @@ void main() {
         await tester.pump();
 
         final prefix = spec.$3 ? 'nav-rail' : 'nav-mobile';
+        expect(find.byKey(ValueKey('$prefix-wealth')), findsOneWidget);
+        expect(find.byKey(ValueKey('$prefix-plan')), findsOneWidget);
         expect(find.byKey(ValueKey('$prefix-pulse')), findsOneWidget);
         expect(find.byKey(ValueKey('$prefix-smart_money')), findsOneWidget);
-        expect(find.byKey(ValueKey('$prefix-plan')), findsOneWidget);
-        expect(find.byKey(ValueKey('$prefix-wealth')), findsOneWidget);
+
+        // Default Home ('/') lands directly on Tab 1 (Wealth Home)
+        expect(find.byKey(const ValueKey('portfolio-demo-banner')), findsOneWidget);
+        expect(find.byKey(const ValueKey('portfolio-demo-login-btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('portfolio-demo-plan-btn')), findsOneWidget);
 
         // Toggle currency USD -> CNY
         await tester.tap(find.byKey(const ValueKey('currency-toggle-cny')));
         await tester.pump();
         expect(currency, AppCurrency.cny);
 
-        // Navigate to Tab 4 (My Wealth Demo Preview) without login
-        await tester.tap(find.byKey(ValueKey('$prefix-wealth')));
-        await tester.pump();
-        expect(find.byKey(const ValueKey('portfolio-demo-banner')), findsOneWidget);
-        expect(find.byKey(const ValueKey('portfolio-demo-login-btn')), findsOneWidget);
-
-        // Tap login button from Demo Preview
+        // Tap login button directly from Wealth Home
         await tester.tap(find.byKey(const ValueKey('portfolio-demo-login-btn')));
         await tester.pump();
         expect(loginRequested, isTrue);
+
+        // Switch to Tab 2 (Plan) and Tab 3 (Pulse) with zero overflow
+        await tester.tap(find.byKey(ValueKey('$prefix-plan')));
+        await tester.pump();
+        await tester.tap(find.byKey(ValueKey('$prefix-pulse')));
+        await tester.pump();
 
         expect(tester.takeException(), isNull);
       }

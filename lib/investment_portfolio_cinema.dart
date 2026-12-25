@@ -24,6 +24,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
     required this.onLogout,
     required this.onOpenTickerSnapshot,
     required this.onJumpToFireTab,
+    this.onJumpToPulseTab,
+    this.onJumpToSmartMoneyTab,
     required this.onLanguage,
     this.onSwitchAccount,
     this.onUpdatePassword,
@@ -31,6 +33,7 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
     this.onExploreGuru,
     this.prefillTargetNavUsd,
     this.prefillRetireAge,
+    this.syncedPlan,
   });
 
   final ApiClient api;
@@ -42,6 +45,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
   final VoidCallback onLogout;
   final ValueChanged<String> onOpenTickerSnapshot;
   final VoidCallback onJumpToFireTab;
+  final VoidCallback? onJumpToPulseTab;
+  final VoidCallback? onJumpToSmartMoneyTab;
   final ValueChanged<AppLanguage> onLanguage;
   final VoidCallback? onSwitchAccount;
   final Future<String?> Function(String newPassword)? onUpdatePassword;
@@ -49,6 +54,7 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
   final ValueChanged<String>? onExploreGuru;
   final double? prefillTargetNavUsd;
   final int? prefillRetireAge;
+  final Map<String, dynamic>? syncedPlan;
 
   @override
   State<InvestmentPortfolioCinemaPage> createState() =>
@@ -111,6 +117,17 @@ class _InvestmentPortfolioCinemaPageState
         widget.prefillTargetNavUsd != oldWidget.prefillTargetNavUsd) {
       _qsRetireTargetCtrl.text = widget.prefillTargetNavUsd!.round().toString();
       _syncedPrefillBannerDismissed = false;
+    }
+    if (widget.syncedPlan != null &&
+        widget.syncedPlan?['revision'] != oldWidget.syncedPlan?['revision']) {
+      _syncedPrefillBannerDismissed = true;
+      if (widget.isAuthenticated) {
+        _syncNotice = context.tr(
+          '已从「退休规划」自动同步今年 NAV 达标线与入金计划 ✓',
+          'Synced annual NAV target line & deposit plan from Retirement Plan',
+        );
+        unawaited(_loadPrivateCockpit());
+      }
     }
     if (!oldWidget.isAuthenticated && widget.isAuthenticated) {
       unawaited(_loadPrivateCockpit());
@@ -560,8 +577,34 @@ class _InvestmentPortfolioCinemaPageState
     double usdcny,
   ) {
     final pts = _buildSeries(isDemo: true);
-    const targetNavUsd = 1_500_000.0;
+    final sp = widget.syncedPlan;
     final latest = pts.last;
+    final demoNavUsd = nullableNumber(sp?['currentNavUsd']) ?? latest.nav;
+    final targetRetireUsd =
+        nullableNumber(sp?['targetCapitalUsd']) ??
+        widget.prefillTargetNavUsd ??
+        1_500_000.0;
+    final annualDepPlanUsd = nullableNumber(sp?['annualDepositUsd']) ?? 60_000.0;
+    final annualSpendUsd = nullableNumber(sp?['annualSpendUsd']) ?? 60_000.0;
+    final demoAge = nullableNumber(sp?['age'])?.round() ?? 37;
+    final demoRetireAge =
+        nullableNumber(sp?['retireAge'])?.round() ??
+        widget.prefillRetireAge ??
+        52;
+    final thisYearTargetUsd =
+        nullableNumber(sp?['thisYearNavTargetUsd']) ??
+        math.min(targetRetireUsd, (demoNavUsd * 1.07 + annualDepPlanUsd * 0.25));
+    final demoYtdDepUsd = (annualDepPlanUsd * 0.867).roundToDouble();
+    final annualNavPct = thisYearTargetUsd > 0
+        ? (demoNavUsd / thisYearTargetUsd) * 100.0
+        : 0.0;
+    final annualDepPct = annualDepPlanUsd > 0
+        ? (demoYtdDepUsd / annualDepPlanUsd) * 100.0
+        : 0.0;
+    final retirePct = targetRetireUsd > 0
+        ? (demoNavUsd / targetRetireUsd) * 100.0
+        : 0.0;
+    final isSyncedFromPlan = sp != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -575,54 +618,87 @@ class _InvestmentPortfolioCinemaPageState
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    CinemaStatusBeacon(
+                      label: isSyncedFromPlan
+                          ? context.tr(
+                              '已同步你的退休规划 · 登录后接入真实持仓自动追踪',
+                              'PLAN SYNCED · SIGN IN TO TRACK REAL PORTFOLIO',
+                            )
+                          : context.tr(
+                              '我的财富主页 · 每天一眼看清今年 NAV 达标线与入金进度',
+                              'WEALTH HOME · TRACK ANNUAL NAV LINE & DEPOSIT PACE DAILY',
+                            ),
+                      color: CinemaColors.mintGlow,
+                      compact: true,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      context.tr(
+                        '先去第 2 页「退休规划」设好年龄、年入金与退休花销，组合会自动算好你的今年 NAV 达标线、入金完成度、I/W 状态与加/去杠杆及上盾指令。',
+                        'Set your age, annual savings & retirement spend in Tab 2 (Plan) — Wealth Home auto-tracks your annual NAV target line, deposit pace, I/W, leverage & shield signals.',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 13.2,
+                        fontWeight: FontWeight.w700,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  CinemaStatusBeacon(
-                    label: context.tr(
-                      '注册后专属 · 零估值模型干扰的极简财富驾驶舱',
-                      'REGISTERED WEALTH OS · ZERO MODEL CLUTTER',
+                  FilledButton.icon(
+                    key: const ValueKey('portfolio-demo-login-btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: CinemaColors.mintGlow,
+                      foregroundColor: const Color(0xFF04120D),
+                      minimumSize: const Size(156, 40),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    color: CinemaColors.mintGlow,
-                    compact: true,
+                    onPressed: widget.onRequestLogin,
+                    icon: const Icon(Icons.login_rounded, size: 17),
+                    label: Text(
+                      context.tr('登录追踪我的组合', 'Sign In Free'),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    context.tr(
-                      '只需填 5 项参数（入金计划 / 年龄 / 收入 / 退休目标 / 提取金额），系统自动追踪完成度、I/W 状态、加/去杠杆与上盾指令',
-                      'Set 5 inputs (Deposit Plan, Age, Income, Retire Target, Spend) for automatic completion, I/W, leverage & shield signals',
+                  OutlinedButton.icon(
+                    key: const ValueKey('portfolio-demo-plan-btn'),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: CinemaColors.sky.withValues(alpha: 0.55),
+                      ),
+                      foregroundColor: CinemaColors.sky,
+                      minimumSize: const Size(156, 40),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    style: const TextStyle(
-                      color: CinemaColors.text,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.4,
+                    onPressed: widget.onJumpToFireTab,
+                    icon: const Icon(Icons.explore_outlined, size: 16),
+                    label: Text(
+                      context.tr('去算我的达标线 →', 'Simulate My Plan →'),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ],
-              ),
-              FilledButton.icon(
-                key: const ValueKey('portfolio-demo-login-btn'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: CinemaColors.mintGlow,
-                  foregroundColor: const Color(0xFF04120D),
-                  minimumSize: const Size(176, 42),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: widget.onRequestLogin,
-                icon: const Icon(Icons.login_rounded, size: 17),
-                label: Text(
-                  context.tr('免费登录开启我的财富', 'Sign In Free'),
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        // Demo 4 Automated Signal Cards Preview
+        // Demo 4 Automated Signal Cards Preview (Leading with Annual NAV Target Line & Deposit Completion!)
         LayoutBuilder(
           builder: (_, c) {
             final cols = c.maxWidth >= 820 ? 4 : (c.maxWidth >= 520 ? 2 : 1);
@@ -634,27 +710,29 @@ class _InvestmentPortfolioCinemaPageState
                 SizedBox(
                   width: w,
                   child: _signalPreviewCard(
-                    title: context.tr('目标完成度', 'Goal Completion'),
-                    badge: context.tr('退休进度 29.5%', '29.5% of Target'),
-                    bigValue: '29.5%',
+                    title: context.tr('今年 NAV 达标线', 'Annual NAV Target'),
+                    badge: '${annualNavPct.toStringAsFixed(1)}%',
+                    bigValue:
+                        '${_fmtMoney(demoNavUsd, currency, usdcny)} / ${_fmtMoney(thisYearTargetUsd, currency, usdcny)}',
                     detail: context.tr(
-                      '本年入金完成 86.7% · 目标 \$1.50M · 年提取 \$60k',
-                      'YTD Deposit 86.7% · Target \$1.5M · Spend \$60k/yr',
+                      '退休规划 $demoAge→$demoRetireAge岁 · 目标 ${_fmtMoney(targetRetireUsd, currency, usdcny)}（${retirePct.toStringAsFixed(1)}%）· 退休年花 ${_fmtMoney(annualSpendUsd, currency, usdcny)}',
+                      'Plan $demoAge→$demoRetireAge · Retire ${_fmtMoney(targetRetireUsd, currency, usdcny)} (${retirePct.toStringAsFixed(1)}%) · Spend ${_fmtMoney(annualSpendUsd, currency, usdcny)}/yr',
                     ),
-                    accent: CinemaColors.mintGlow,
+                    accent: CinemaColors.amber,
                   ),
                 ),
                 SizedBox(
                   width: w,
                   child: _signalPreviewCard(
-                    title: context.tr('I/W 储蓄引擎', 'I/W Engine'),
-                    badge: context.tr('Phase 1 · 积累期', 'Phase 1 Accumulation'),
-                    bigValue: '18.1%',
+                    title: context.tr('今年入金达标完成度', 'Annual Deposit Pace'),
+                    badge: '${annualDepPct.toStringAsFixed(1)}%',
+                    bigValue:
+                        '${_fmtMoney(demoYtdDepUsd, currency, usdcny)} / ${_fmtMoney(annualDepPlanUsd, currency, usdcny)}',
                     detail: context.tr(
-                      '强劲造血引擎 · 距退休 15 年 · 抗回撤弹性高',
-                      'Strong cashflow engine · 15 yrs to retire',
+                      '自动统计今年净入金 vs 年度计划 · 联动 I/W 储蓄引擎（${(annualDepPlanUsd / math.max(1, demoNavUsd) * 100).toStringAsFixed(1)}%）',
+                      'Tracks YTD net deposits vs annual plan · I/W engine ${(annualDepPlanUsd / math.max(1, demoNavUsd) * 100).toStringAsFixed(1)}%',
                     ),
-                    accent: CinemaColors.sky,
+                    accent: CinemaColors.mintGlow,
                   ),
                 ),
                 SizedBox(
@@ -664,10 +742,10 @@ class _InvestmentPortfolioCinemaPageState
                     badge: context.tr('保持现状 · 禁新借', 'Hold · No New Debt'),
                     bigValue: '1.08x',
                     detail: context.tr(
-                      'V5 安全上限 1.48x · 因 10Y TIPS 高于 2.5% 暂不加杠杆',
-                      'V5 Cap 1.48x · Dual-gate closed at high real yield',
+                      'V5 安全上限 1.48x · 结合实时 10Y TIPS 与 Cash ERP 双门控自动判断加/去杠杆',
+                      'V5 Cap 1.48x · Live 10Y TIPS & Cash ERP dual-gate',
                     ),
-                    accent: CinemaColors.amber,
+                    accent: CinemaColors.sky,
                   ),
                 ),
                 SizedBox(
@@ -677,8 +755,8 @@ class _InvestmentPortfolioCinemaPageState
                     badge: context.tr('需要补盾 · 配齐 CTA', 'Build CTA Shield'),
                     bigValue: 'CTA 11%',
                     detail: context.tr(
-                      'CTA 仓位低于 20% 上限 · 下次新入金优先补 CTA / TIPS',
-                      'CTA below 20% cap · Direct next deposit to CTA/TIPS',
+                      '自动监控 CTA / TIPS 权重与期权尾盾门控，提示何时上盾或优先抄底',
+                      'Monitors CTA / TIPS weights & options shield gates',
                     ),
                     accent: CinemaColors.coral,
                   ),
@@ -692,16 +770,28 @@ class _InvestmentPortfolioCinemaPageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                context.tr(
-                  '样例净值轨迹 · 累积净投入 vs 家庭总 NAV + 入金柱 + 目标线',
-                  'Demo Trajectory · Cumulative Net Deposits vs Total NAV + Bars',
-                ),
-                style: const TextStyle(
-                  color: CinemaColors.text,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    context.tr(
+                      '样例净值轨迹 · 累积净投入 vs 家庭总 NAV + 今年达标金线',
+                      'Demo Trajectory · Cumulative Net Deposits vs NAV + Annual Target Line',
+                    ),
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  _pillTag(
+                    '${context.tr('今年 NAV 达标线', 'Year Target')} ${_fmtMoney(thisYearTargetUsd, currency, usdcny)}',
+                    CinemaColors.amber,
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               SizedBox(
@@ -709,7 +799,11 @@ class _InvestmentPortfolioCinemaPageState
                 child: CustomPaint(
                   painter: _CinemaWealthLedgerPainter(
                     points: pts,
-                    targetNavUsd: targetNavUsd * 0.35,
+                    targetNavUsd: thisYearTargetUsd <= latest.nav * 2.2
+                        ? thisYearTargetUsd
+                        : latest.nav * 1.15,
+                    targetLabelZh: '今年达标线',
+                    targetLabelEn: 'Year Line',
                     currency: currency,
                     usdcny: usdcny,
                     isZh: context.isChinese,
@@ -728,6 +822,82 @@ class _InvestmentPortfolioCinemaPageState
             ],
           ),
         ),
+        if (widget.onJumpToPulseTab != null ||
+            widget.onJumpToSmartMoneyTab != null) ...[
+          const SizedBox(height: 12),
+          CinemaGlassCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  context.tr(
+                    '全站免登录开放工具：',
+                    'Free Zero-Login Terminal Tools:',
+                  ),
+                  style: const TextStyle(
+                    color: CinemaColors.muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: widget.onJumpToFireTab,
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: CinemaColors.borderBright),
+                        foregroundColor: CinemaColors.mintGlow,
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      icon: const Icon(Icons.explore_outlined, size: 14),
+                      label: Text(
+                        context.tr('退休规划', 'Retirement Plan'),
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    if (widget.onJumpToPulseTab != null)
+                      OutlinedButton.icon(
+                        onPressed: widget.onJumpToPulseTab,
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: CinemaColors.borderBright),
+                          foregroundColor: CinemaColors.sky,
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.show_chart_rounded, size: 14),
+                        label: Text(
+                          context.tr('市场脉搏 · CTA · 期权盾', 'Market Pulse · CTA · Hedge'),
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    if (widget.onJumpToSmartMoneyTab != null)
+                      OutlinedButton.icon(
+                        onPressed: widget.onJumpToSmartMoneyTab,
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: CinemaColors.borderBright),
+                          foregroundColor: CinemaColors.amber,
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.groups_outlined, size: 14),
+                        label: Text(
+                          context.tr('聪明钱 · 30 位大师 13F', 'Smart Money · 13F'),
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1119,6 +1289,17 @@ class _InvestmentPortfolioCinemaPageState
     final annualExp = number(sum['annualExpenseUsd']);
     final retPct = number(comp['retirementProgressPct']);
     final depPct = number(comp['annualDepositProgressPct']);
+    final thisYearTargetUsd = nullableNumber(comp['thisYearNavTargetUsd']) ??
+        math.min(targetRetire, navCons * 1.08 + planDep);
+    final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
+        (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
+    final thisYearNavDelta = nullableNumber(comp['thisYearNavDeltaUsd']) ??
+        (navCons - thisYearTargetUsd);
+    final thisYearNavOnTrack = comp['thisYearNavOnTrack'] == true || thisYearNavDelta >= 0;
+    final ytdStartNav = nullableNumber(comp['ytdStartNavUsd']) ?? navCons;
+    final yearElapsedPct = nullableNumber(comp['yearElapsedPct']) ?? 50.0;
+    final reqCagrPct = nullableNumber(comp['requiredCagrPct']) ?? 7.0;
+    final depOnTrack = comp['annualDepositOnTrack'] == true || depPct >= yearElapsedPct * 0.9;
     final curSwr = number(comp['currentSwrPct']);
     final yrsToRet = number(comp['yearsToRetire']).round();
     final survTarget = nullableNumber(comp['fireSurvivalAtTargetPct']);
@@ -1215,13 +1396,13 @@ class _InvestmentPortfolioCinemaPageState
               spacing: 10,
               runSpacing: 10,
               children: [
-                // CARD 1: Goal Completion & Deposit Pace
+                // CARD 1: This Year's NAV Target Line & Annual Deposit Completion (Auto-Linked from Retirement Plan!)
                 SizedBox(
                   width: w,
                   child: CinemaGlassCard(
                     key: const ValueKey('wealth-card-completion'),
                     padding: const EdgeInsets.all(14),
-                    accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.35),
+                    accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.38),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1232,44 +1413,77 @@ class _InvestmentPortfolioCinemaPageState
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              context.tr('① 目标完成度自动追踪', '1. Goal Completion'),
+                              context.tr(
+                                '① 今年 NAV 达标线 & 入金达标完成度',
+                                '1. Annual NAV Target Line & Deposit Pace',
+                              ),
                               style: const TextStyle(
                                 color: CinemaColors.text,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
-                            if (survTarget != null)
-                              _pillTag(
-                                context.tr(
-                                  '目标 45年存活 ${survTarget.toStringAsFixed(0)}%',
-                                  '45Y Surv ${survTarget.toStringAsFixed(0)}%',
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                _pillTag(
+                                  thisYearNavDelta >= 0
+                                      ? context.tr('今年 NAV 已达标 ✓', 'NAV Target Hit ✓')
+                                      : (thisYearNavOnTrack
+                                            ? context.tr('进度超前', 'Ahead of Pace')
+                                            : context.tr(
+                                                '距今年线差 ${_fmtMoney(thisYearNavDelta.abs(), currency, usdcny)}',
+                                                '${_fmtMoney(thisYearNavDelta.abs(), currency, usdcny)} to line',
+                                              )),
+                                  thisYearNavDelta >= 0
+                                      ? CinemaColors.mintGlow
+                                      : (thisYearNavOnTrack
+                                            ? CinemaColors.sky
+                                            : CinemaColors.amber),
                                 ),
-                                CinemaColors.mintGlow,
-                              ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: widget.onJumpToFireTab,
+                                  child: _pillTag(
+                                    context.tr('调退休规划 →', 'Edit Plan →'),
+                                    CinemaColors.sky,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                         const SizedBox(height: 10),
                         _goalProgressRow(
-                          '${context.tr('退休目标进度', 'Retirement Progress')} (${_fmtMoney(navCons, currency, usdcny)} / ${_fmtMoney(targetRetire, currency, usdcny)})',
-                          retPct,
-                          CinemaColors.mintGlow,
+                          '${context.tr('今年 NAV 达标线', 'Annual NAV Line')} (${_fmtMoney(navCons, currency, usdcny)} / ${_fmtMoney(thisYearTargetUsd, currency, usdcny)})',
+                          thisYearNavPct,
+                          thisYearNavDelta >= 0
+                              ? CinemaColors.mintGlow
+                              : CinemaColors.amber,
                         ),
                         const SizedBox(height: 9),
                         _goalProgressRow(
-                          '${context.tr('当年入金计划完成度', 'YTD Deposit Plan')} (${_fmtMoney(ytdDep, currency, usdcny)} / ${_fmtMoney(planDep, currency, usdcny)})',
+                          '${context.tr('今年入金达标完成度', 'Annual Deposit Goal')} (${_fmtMoney(ytdDep, currency, usdcny)} / ${_fmtMoney(planDep, currency, usdcny)} · ${depOnTrack ? context.tr('超前', 'On Track') : context.tr('今年已过 ${yearElapsedPct.toStringAsFixed(0)}%', '${yearElapsedPct.toStringAsFixed(0)}% yr')})',
                           depPct,
                           CinemaColors.sky,
+                        ),
+                        const SizedBox(height: 9),
+                        _goalProgressRow(
+                          '${context.tr('退休总目标进度', 'Retirement Target')} (${_fmtMoney(navCons, currency, usdcny)} / ${_fmtMoney(targetRetire, currency, usdcny)}${survTarget != null ? ' · ${context.tr('45年存活 ${survTarget.toStringAsFixed(0)}%', '${survTarget.toStringAsFixed(0)}% 45Y')}' : ''})',
+                          retPct,
+                          CinemaColors.mintGlow,
                         ),
                         const SizedBox(height: 8),
                         Text(
                           context.tr(
-                            '若现在直接退休，按年提取 ${_fmtMoney(annualExp, currency, usdcny)} 对应提取率 ${curSwr.toStringAsFixed(2)}%（目标提取率 ${number(comp['targetSwrPct']).toStringAsFixed(2)}%）。',
-                            'Implied SWR today: ${curSwr.toStringAsFixed(2)}% vs target ${number(comp['targetSwrPct']).toStringAsFixed(2)}%.',
+                            '今年达标线由退休规划自动推算（年初 ${_fmtMoney(ytdStartNav, currency, usdcny)} · 需年化 ${reqCagrPct.toStringAsFixed(1)}%）；按退休年花 ${_fmtMoney(annualExp, currency, usdcny)} 算当前提取率 ${curSwr.toStringAsFixed(2)}%。',
+                            'Auto-derived from Retirement Plan (start ${_fmtMoney(ytdStartNav, currency, usdcny)} · ${reqCagrPct.toStringAsFixed(1)}% req CAGR); current SWR ${curSwr.toStringAsFixed(2)}% at ${_fmtMoney(annualExp, currency, usdcny)}/yr.',
                           ),
                           style: const TextStyle(
                             color: CinemaColors.muted,
-                            fontSize: 11.5,
+                            fontSize: 11.2,
+                            height: 1.38,
                           ),
                         ),
                       ],
@@ -1654,9 +1868,10 @@ class _InvestmentPortfolioCinemaPageState
     final profit = latest.nav - latest.cumDeposit;
     final returnPct =
         latest.cumDeposit > 0 ? (profit / latest.cumDeposit * 100) : 0.0;
-    final targetNav = number(
-      _goals['annualNavTargetUsd'] ?? _goals['targetRetirementNavUsd'],
-    );
+    final compMap = asMap(_cockpit?['completion']);
+    final targetNav =
+        nullableNumber(compMap['thisYearNavTargetUsd']) ??
+        number(_goals['annualNavTargetUsd'] ?? _goals['targetRetirementNavUsd']);
 
     return RepaintBoundary(
       key: _anonShareCardKey,
@@ -1795,6 +2010,12 @@ class _InvestmentPortfolioCinemaPageState
                   '${_fmtMoney(profit, currency, usdcny, signed: true)} (${returnPct >= 0 ? '+' : ''}${returnPct.toStringAsFixed(1)}%)',
                   profit >= 0 ? CinemaColors.mintGlow : CinemaColors.coral,
                 ),
+                if (targetNav > 0)
+                  _miniParamBadge(
+                    context.tr('今年达标线', 'Annual Line'),
+                    _fmtMoney(targetNav, currency, usdcny),
+                    CinemaColors.amber,
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -1804,9 +2025,11 @@ class _InvestmentPortfolioCinemaPageState
                 painter: _CinemaWealthLedgerPainter(
                   points: pts,
                   targetNavUsd:
-                      (!_hideAmounts && targetNav > 0 && targetNav <= latest.nav * 2.2)
+                      (!_hideAmounts && targetNav > 0 && targetNav <= latest.nav * 2.5)
                           ? targetNav
                           : null,
+                  targetLabelZh: '今年达标线',
+                  targetLabelEn: 'Year Line',
                   currency: currency,
                   usdcny: usdcny,
                   isZh: context.isChinese,
@@ -2633,6 +2856,8 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     required this.currency,
     required this.usdcny,
     required this.isZh,
+    this.targetLabelZh = '今年达标线',
+    this.targetLabelEn = 'Year Line',
   });
 
   final List<_WealthPoint> points;
@@ -2640,6 +2865,8 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
   final AppCurrency currency;
   final double usdcny;
   final bool isZh;
+  final String targetLabelZh;
+  final String targetLabelEn;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2714,11 +2941,11 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
         terminalDot: false,
       );
       final targetStr =
-          '★ ${isZh ? '目标' : 'Target'} ${formatCinemaMoney(targetNavUsd!, currency, usdcny: usdcny, compact: true)}';
+          '★ ${isZh ? targetLabelZh : targetLabelEn} ${formatCinemaMoney(targetNavUsd!, currency, usdcny: usdcny, compact: true)}';
       paintCinemaRefPill(
         canvas,
         targetStr,
-        Offset(math.max(padL + 6, padL + w - 122), math.max(padT + 2, ty - 18)),
+        Offset(math.max(padL + 6, padL + w - 148), math.max(padT + 2, ty - 18)),
         CinemaColors.amber,
       );
     }

@@ -3,10 +3,10 @@ part of 'main.dart';
 /// Unified 4-Tab Dark-Obsidian Cinema KV v2.0 Open Terminal Shell.
 ///
 /// Desktop (`>= 1100px`) & Mobile (`< 640px`) 100% Unified Navigation Names & Feature Parity:
-///  - Tab 1 (`pulse` / `/`): 市场脉搏 / Pulse (Free, Zero-Login)
-///  - Tab 2 (`smart_money` / `/?view=smart-money`): 聪明钱 / Smart Money (Free, Zero-Login)
-///  - Tab 3 (`plan` / `/?view=plan`): 退休规划 / Plan (Free, Zero-Login)
-///  - Tab 4 (`wealth` / `/?view=wealth`): 我的财富 / Wealth (Demo if guest, Cloud OS if signed in)
+///  - Tab 1 (`wealth` / `/`): 我的财富 / Wealth Home (Demo if guest, Live Wealth OS if signed in)
+///  - Tab 2 (`plan` / `/?view=plan`): 退休规划 / Plan (Age · Annual Deposit · Retire Spend -> auto syncs Annual NAV Line)
+///  - Tab 3 (`pulse` / `/?view=pulse`): 市场脉搏 / Pulse (Macro · CTA · Hedge Lab)
+///  - Tab 4 (`smart_money` / `/?view=smart-money`): 聪明钱 / Smart Money (30 Gurus · 13F Flows)
 class OpenTerminalShell extends StatefulWidget {
   const OpenTerminalShell({
     super.key,
@@ -57,6 +57,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   String _smartMoneyInitialGuruId = '';
   double? _syncedGoalNavUsd;
   int? _syncedGoalRetireAge;
+  Map<String, dynamic>? _syncedPlan;
   double? _urlPlanCapUsd;
   double? _urlPlanSpendUsd;
   String? _urlPlanTaxMode;
@@ -115,12 +116,15 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     final taxQ = (q['tax'] ?? '').trim().toLowerCase();
     final flexQ = (q['flex'] ?? '').trim().toLowerCase();
 
-    var nextTab = 'pulse';
+    var nextTab = 'wealth';
     var nextEngine = 'macro';
     var nextSmartSub = 'gurus';
 
     if (view == 'plan' || view == 'fire' || view == 'lifecycle') {
       nextTab = 'plan';
+    } else if (view == 'pulse' || view == 'macro' || view == 'radar') {
+      nextTab = 'pulse';
+      nextEngine = 'macro';
     } else if (view == 'smart-money' ||
         view == 'smart_money' ||
         view == 'copycat' ||
@@ -155,8 +159,11 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     } else if (discoverTab == 'crisis_observatory' || view == 'crisis') {
       nextTab = 'pulse';
       nextEngine = 'crisis';
-    } else {
+    } else if (discoverTab.isNotEmpty) {
       nextTab = 'pulse';
+      nextEngine = 'macro';
+    } else {
+      nextTab = 'wealth';
       nextEngine = 'macro';
     }
 
@@ -241,7 +248,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       if (smartSub != null) _smartMoneyInitialSubTab = smartSub;
     });
     final urlView = switch (nextTab) {
-      'pulse' => null,
+      'wealth' => null,
       'smart_money' => 'smart-money',
       _ => nextTab,
     };
@@ -270,6 +277,18 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
 
   List<_NavTabSpec> _tabs(BuildContext context) => [
         _NavTabSpec(
+          id: 'wealth',
+          icon: Icons.account_balance_wallet_outlined,
+          label: context.tr('我的财富', 'Wealth'),
+          desktopSubtitle: context.tr('净值 · 今年达标线 · IBKR', 'NAV · Annual Line · IBKR'),
+        ),
+        _NavTabSpec(
+          id: 'plan',
+          icon: Icons.explore_outlined,
+          label: context.tr('退休规划', 'Plan'),
+          desktopSubtitle: context.tr('年龄 · 入金 · 退休开销测算', 'Age · Savings · Spend Plan'),
+        ),
+        _NavTabSpec(
           id: 'pulse',
           icon: Icons.show_chart_rounded,
           label: context.tr('市场脉搏', 'Pulse'),
@@ -280,18 +299,6 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           icon: Icons.groups_outlined,
           label: context.tr('聪明钱', 'Smart Money'),
           desktopSubtitle: context.tr('30 位大师 · 13F 机构流向', '30 Gurus · 13F Flows'),
-        ),
-        _NavTabSpec(
-          id: 'plan',
-          icon: Icons.explore_outlined,
-          label: context.tr('退休规划', 'Plan'),
-          desktopSubtitle: context.tr('45 年测算 · 今日入金分配', '45Y FIRE · Deposit Split'),
-        ),
-        _NavTabSpec(
-          id: 'wealth',
-          icon: Icons.account_balance_wallet_outlined,
-          label: context.tr('我的财富', 'Wealth'),
-          desktopSubtitle: context.tr('净值曲线 · 目标 · IBKR', 'NAV · Goals · IBKR'),
         ),
       ];
 
@@ -1026,10 +1033,28 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         initialSpendUsd: _urlPlanSpendUsd,
         initialTaxMode: _urlPlanTaxMode,
         initialFlexBear: _urlPlanFlexBear,
-        onSyncGoalToWealth: (targetCapitalUsd, _, retireAge) {
+        onSyncGoalToWealth: (targetCapitalUsd, annualSpendUsd, retireAge) {
           setState(() {
             _syncedGoalNavUsd = targetCapitalUsd;
             _syncedGoalRetireAge = retireAge;
+            _syncedPlan = {
+              ...?_syncedPlan,
+              'targetCapitalUsd': targetCapitalUsd,
+              'annualSpendUsd': annualSpendUsd,
+              'retireAge': retireAge,
+              'revision': DateTime.now().millisecondsSinceEpoch,
+            };
+          });
+          _selectTab('wealth');
+        },
+        onSyncPlanToWealth: (planMap) {
+          setState(() {
+            _syncedGoalNavUsd = nullableNumber(planMap['targetCapitalUsd']);
+            _syncedGoalRetireAge = nullableNumber(planMap['retireAge'])?.round();
+            _syncedPlan = {
+              ...planMap,
+              'revision': DateTime.now().millisecondsSinceEpoch,
+            };
           });
           _selectTab('wealth');
         },
@@ -1045,6 +1070,8 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         onLogout: widget.onLogout,
         onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
         onJumpToFireTab: () => _selectTab('plan'),
+        onJumpToPulseTab: () => _selectTab('pulse'),
+        onJumpToSmartMoneyTab: () => _selectTab('smart_money'),
         onLanguage: widget.onLanguage,
         onSwitchAccount: widget.onSwitchAccount,
         onUpdatePassword: widget.onUpdatePassword,
@@ -1055,6 +1082,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         },
         prefillTargetNavUsd: _syncedGoalNavUsd,
         prefillRetireAge: _syncedGoalRetireAge,
+        syncedPlan: _syncedPlan,
       );
     } else if (_tab == 'admin' && _isAdmin) {
       body = _RetentionAdminBoard(api: widget.api, palette: palette);

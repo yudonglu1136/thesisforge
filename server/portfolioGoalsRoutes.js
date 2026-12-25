@@ -193,6 +193,89 @@ function interpolateFireSurvivalQuick(capitalUsd, annualSpendUsd) {
   }
 }
 
+function computeAnnualNavGlidepath({
+  startNavUsd,
+  currentNavUsd,
+  annualDepositUsd,
+  targetRetirementNavUsd,
+  yearsToRetire,
+  asOfIso,
+  explicitAnnualNavTargetUsd = null
+}) {
+  const start = Math.max(0, Number(startNavUsd) || 0);
+  const curr = Math.max(0, Number(currentNavUsd) || 0);
+  const dep = Math.max(0, Number(annualDepositUsd) || 0);
+  const target = Math.max(1000, Number(targetRetirementNavUsd) || 1_500_000);
+  const yrs = Math.max(1, Math.round(Number(yearsToRetire) || 1));
+
+  // Exact day-of-year elapsed percentage
+  const refDate = new Date(`${String(asOfIso || new Date().toISOString().slice(0, 10)).slice(0, 10)}T12:00:00Z`);
+  const yearStart = new Date(Date.UTC(refDate.getUTCFullYear(), 0, 1));
+  const dayOfYear = Math.max(1, Math.min(365, Math.floor((refDate - yearStart) / 86400000) + 1));
+  const yearElapsedPct = Number(((dayOfYear / 365) * 100).toFixed(1));
+
+  const fvAt = (r) => {
+    if (r <= 1e-6) return start + dep * yrs;
+    const g = Math.pow(1 + r, yrs);
+    return start * g + dep * ((g - 1) / r);
+  };
+
+  let requiredCagr = 0;
+  if (start >= target || fvAt(0) >= target) {
+    requiredCagr = 0;
+  } else if (fvAt(0.25) <= target) {
+    requiredCagr = 0.25;
+  } else {
+    let lo = 0;
+    let hi = 0.25;
+    for (let i = 0; i < 32; i += 1) {
+      const mid = (lo + hi) / 2;
+      if (fvAt(mid) >= target) hi = mid;
+      else lo = mid;
+    }
+    requiredCagr = hi;
+  }
+
+  // Planning glidepath uses a realistic [5%, 12%] annual return band (0% if already at goal)
+  const glidepathCagr = start >= target ? 0 : Math.min(0.12, Math.max(0.05, requiredCagr));
+  const autoThisYearTarget =
+    start >= target
+      ? target
+      : yrs <= 1
+        ? target
+        : Math.min(target, Math.round(start * (1 + glidepathCagr) + dep));
+
+  const hasCustomAnnual =
+    Number.isFinite(Number(explicitAnnualNavTargetUsd)) &&
+    Number(explicitAnnualNavTargetUsd) > 0 &&
+    Math.abs(Number(explicitAnnualNavTargetUsd) - target) > 1000 &&
+    Number(explicitAnnualNavTargetUsd) < target;
+
+  const thisYearNavTargetUsd = hasCustomAnnual
+    ? Math.round(Number(explicitAnnualNavTargetUsd))
+    : Math.max(Math.round(start + dep), autoThisYearTarget);
+
+  const thisYearNavProgressPct =
+    thisYearNavTargetUsd > 0 ? Number(((curr / thisYearNavTargetUsd) * 100).toFixed(1)) : 0;
+  const thisYearNavDeltaUsd = Number((curr - thisYearNavTargetUsd).toFixed(2));
+  const paceNavTodayUsd = Number(
+    (start + (thisYearNavTargetUsd - start) * (yearElapsedPct / 100)).toFixed(2)
+  );
+  const thisYearNavOnTrack = curr >= paceNavTodayUsd * 0.985;
+
+  return {
+    ytdStartNavUsd: Number(start.toFixed(2)),
+    thisYearNavTargetUsd,
+    thisYearNavProgressPct,
+    thisYearNavDeltaUsd,
+    paceNavTodayUsd,
+    thisYearNavOnTrack,
+    yearElapsedPct,
+    requiredCagrPct: Number((requiredCagr * 100).toFixed(1)),
+    glidepathCagrPct: Number((glidepathCagr * 100).toFixed(1))
+  };
+}
+
 export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard = null } = {}) {
   const asOf = new Date().toISOString().slice(0, 10);
   const goals = readUserWealthGoals(user);
@@ -387,9 +470,36 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
   const effectiveCap = v5.gates.effectiveLevCap;
   const iwPct = v5.balanceSheet.iwConsPct;
 
-  // 1. Completion Metrics
+  // 1. Completion Metrics (Including Auto-Derived Annual NAV Target Line & Deposit Pace)
+  let ytdStartNavUsd = 0;
+  if (navDates.length) {
+    let priorYearLast = null;
+    let thisYearFirst = null;
+    for (const d of navDates) {
+      if (d < `${currentYear}-01-01`) priorYearLast = navByDate.get(d);
+      else if (d.startsWith(currentYear) && thisYearFirst == null) thisYearFirst = navByDate.get(d);
+    }
+    ytdStartNavUsd = Number(priorYearLast ?? thisYearFirst ?? 0);
+  }
+  if (!(ytdStartNavUsd > 0)) {
+    const inferred = navConsUsd - Math.max(0, ytdDepositsUsd);
+    ytdStartNavUsd = inferred > 1000 ? inferred : Math.max(0, Number(goals.quickStartInitialNavUsd || navConsUsd));
+  }
+
+  const annualGlide = computeAnnualNavGlidepath({
+    startNavUsd: ytdStartNavUsd,
+    currentNavUsd: navConsUsd,
+    annualDepositUsd: annualDepositPlanUsd,
+    targetRetirementNavUsd,
+    yearsToRetire: v5.profile.yearsToRetire,
+    asOfIso: asOf,
+    explicitAnnualNavTargetUsd: goals.annualNavTargetUsd
+  });
+
   const retirementProgressPct = targetRetirementNavUsd > 0 ? Number(((navConsUsd / targetRetirementNavUsd) * 100).toFixed(1)) : 0;
   const annualDepositProgressPct = annualDepositPlanUsd > 0 ? Number(((ytdDepositsUsd / annualDepositPlanUsd) * 100).toFixed(1)) : 0;
+  const annualDepositDeltaUsd = Number((ytdDepositsUsd - annualDepositPlanUsd).toFixed(2));
+  const annualDepositOnTrack = annualDepositProgressPct >= annualGlide.yearElapsedPct * 0.90;
   const currentSwrPct = navConsUsd > 100 ? Number(((annualExpenseUsd / navConsUsd) * 100).toFixed(2)) : 0;
   const targetSwrPct = targetRetirementNavUsd > 100 ? Number(((annualExpenseUsd / targetRetirementNavUsd) * 100).toFixed(2)) : 0;
   const fireSurvivalAtTargetPct = interpolateFireSurvivalQuick(targetRetirementNavUsd, annualExpenseUsd);
@@ -514,6 +624,17 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
     completion: {
       retirementProgressPct,
       annualDepositProgressPct,
+      annualDepositDeltaUsd,
+      annualDepositOnTrack,
+      ytdStartNavUsd: annualGlide.ytdStartNavUsd,
+      thisYearNavTargetUsd: annualGlide.thisYearNavTargetUsd,
+      thisYearNavProgressPct: annualGlide.thisYearNavProgressPct,
+      thisYearNavDeltaUsd: annualGlide.thisYearNavDeltaUsd,
+      paceNavTodayUsd: annualGlide.paceNavTodayUsd,
+      thisYearNavOnTrack: annualGlide.thisYearNavOnTrack,
+      yearElapsedPct: annualGlide.yearElapsedPct,
+      requiredCagrPct: annualGlide.requiredCagrPct,
+      glidepathCagrPct: annualGlide.glidepathCagrPct,
       currentSwrPct,
       targetSwrPct,
       fireSurvivalAtTargetPct,

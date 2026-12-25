@@ -9,6 +9,7 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
     required this.isAuthenticated,
     required this.onRequestLogin,
     this.onSyncGoalToWealth,
+    this.onSyncPlanToWealth,
     this.initialCapitalUsd,
     this.initialSpendUsd,
     this.initialTaxMode,
@@ -20,6 +21,7 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
   final VoidCallback onRequestLogin;
   final void Function(double targetCapitalUsd, double annualSpendUsd, int retireAge)?
   onSyncGoalToWealth;
+  final ValueChanged<Map<String, dynamic>>? onSyncPlanToWealth;
   final double? initialCapitalUsd;
   final double? initialSpendUsd;
   final String? initialTaxMode;
@@ -49,14 +51,16 @@ class _InvestmentFireLifecyclePageState
   bool _showFullGrid = false;
   bool _exportingPng = false;
 
-  // Mode 2: Payday / New Deposit Allocator parameters
+  // Mode 2: Payday / New Deposit Allocator & Unified Life-Stage parameters
   double _age = 37;
   double _retireAge = 52;
+  double _currentWealthUsd = 450_000;
   double _equityUsd = 300_000;
   double _ctaUsd = 40_000;
   double _debtUsd = 30_000;
   double _annualSavingsUsd = 60_000;
   double _depositUsd = 10_000;
+  bool _syncingToWealth = false;
   Map<String, dynamic>? _v5Result;
   bool _evaluatingV5 = false;
   bool _savingCloud = false;
@@ -138,25 +142,176 @@ class _InvestmentFireLifecyclePageState
 
   Future<void> _loadSavedCloudProfile() async {
     try {
-      final res = await widget.api.getJson('/api/user/saved-fire-profile');
+      final results = await Future.wait([
+        widget.api
+            .getJson('/api/user/saved-fire-profile')
+            .catchError((_) => <String, dynamic>{}),
+        widget.api
+            .getJson('/api/portfolio/wealth-cockpit')
+            .catchError((_) => <String, dynamic>{}),
+      ]);
+      final res = results[0];
+      final ck = results[1];
       final p = asMap(res['profile']);
-      if (mounted && res['configured'] == true && p.isNotEmpty) {
+      final goals = asMap(ck['goals']);
+      final sum = asMap(ck['summary']);
+      final liveNav = nullableNumber(sum['navConsolidatedUsd']);
+      if (mounted) {
         setState(() {
-          if (p['capitalUsd'] is num) _capitalUsd = (p['capitalUsd'] as num).toDouble();
-          if (p['annualSpendUsd'] is num) _annualSpendUsd = (p['annualSpendUsd'] as num).toDouble();
+          if (liveNav != null && liveNav >= 5_000) {
+            _currentWealthUsd = liveNav.clamp(10_000, 20_000_000);
+          } else if (p['currentWealthUsd'] is num) {
+            _currentWealthUsd = (p['currentWealthUsd'] as num).toDouble();
+          }
+          if (goals['age'] is num) {
+            _age = (goals['age'] as num).toDouble().clamp(18, 80);
+          } else if (p['age'] is num) {
+            _age = (p['age'] as num).toDouble().clamp(18, 80);
+          }
+          if (goals['targetRetireAge'] is num) {
+            _retireAge = (goals['targetRetireAge'] as num).toDouble().clamp(25, 90);
+          } else if (p['retireAge'] is num) {
+            _retireAge = (p['retireAge'] as num).toDouble().clamp(25, 90);
+          }
+          if (goals['annualDepositTargetUsd'] is num &&
+              (goals['annualDepositTargetUsd'] as num) > 0) {
+            _annualSavingsUsd = (goals['annualDepositTargetUsd'] as num)
+                .toDouble()
+                .clamp(0, 1_000_000);
+          } else if (p['annualSavingsUsd'] is num) {
+            _annualSavingsUsd = (p['annualSavingsUsd'] as num).toDouble();
+          }
+          if (goals['annualExpenseUsd'] is num &&
+              (goals['annualExpenseUsd'] as num) > 0) {
+            _annualSpendUsd = (goals['annualExpenseUsd'] as num)
+                .toDouble()
+                .clamp(15_000, 500_000);
+          } else if (p['annualSpendUsd'] is num) {
+            _annualSpendUsd = (p['annualSpendUsd'] as num).toDouble();
+          }
+          if (goals['targetRetirementNavUsd'] is num &&
+              (goals['targetRetirementNavUsd'] as num) > 0) {
+            _capitalUsd = (goals['targetRetirementNavUsd'] as num)
+                .toDouble()
+                .clamp(200_000, 10_000_000);
+          } else if (p['capitalUsd'] is num) {
+            _capitalUsd = (p['capitalUsd'] as num).toDouble();
+          }
           if (p['taxMode'] is String) _taxMode = p['taxMode'] as String;
           if (p['guardrailsOn'] is bool) _flexBearSpend = p['guardrailsOn'] as bool;
-          if (p['age'] is num) _age = (p['age'] as num).toDouble();
-          if (p['retireAge'] is num) _retireAge = (p['retireAge'] as num).toDouble();
           if (p['equityUsd'] is num) _equityUsd = (p['equityUsd'] as num).toDouble();
           if (p['ctaUsd'] is num) _ctaUsd = (p['ctaUsd'] as num).toDouble();
           if (p['debtUsd'] is num) _debtUsd = (p['debtUsd'] as num).toDouble();
-          if (p['annualSavingsUsd'] is num) _annualSavingsUsd = (p['annualSavingsUsd'] as num).toDouble();
           if (p['depositUsd'] is num) _depositUsd = (p['depositUsd'] as num).toDouble();
         });
       }
     } catch (_) {}
     unawaited(_evaluateV5());
+  }
+
+  ({
+    int yearsToRetire,
+    double requiredCagrPct,
+    double glidepathCagrPct,
+    double thisYearNavTargetUsd,
+  }) _computeAnnualGlidepath() {
+    final yrs = math.max(1, _retireAge.round() - _age.round());
+    final start = math.max(0.0, _currentWealthUsd);
+    final dep = math.max(0.0, _annualSavingsUsd);
+    final target = math.max(10_000.0, _capitalUsd);
+
+    double fvAt(double r) {
+      if (r <= 1e-6) return start + dep * yrs;
+      final g = math.pow(1 + r, yrs).toDouble();
+      return start * g + dep * ((g - 1) / r);
+    }
+
+    double reqR = 0.0;
+    if (start >= target || fvAt(0) >= target) {
+      reqR = 0.0;
+    } else if (fvAt(0.25) <= target) {
+      reqR = 0.25;
+    } else {
+      var lo = 0.0;
+      var hi = 0.25;
+      for (var i = 0; i < 32; i++) {
+        final mid = (lo + hi) / 2;
+        if (fvAt(mid) >= target) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      reqR = hi;
+    }
+    final glideR = start >= target ? 0.0 : reqR.clamp(0.05, 0.12);
+    final thisYearTarget = start >= target
+        ? target
+        : (yrs <= 1
+              ? target
+              : math.min(target, (start * (1 + glideR) + dep).roundToDouble()));
+    return (
+      yearsToRetire: yrs,
+      requiredCagrPct: reqR * 100.0,
+      glidepathCagrPct: glideR * 100.0,
+      thisYearNavTargetUsd: math.max(start + dep, thisYearTarget),
+    );
+  }
+
+  Future<void> _syncPlanToWealthNow() async {
+    final glide = _computeAnnualGlidepath();
+    final planMap = <String, dynamic>{
+      'age': _age.round(),
+      'retireAge': math.max(_age.round() + 1, _retireAge.round()),
+      'currentNavUsd': _currentWealthUsd,
+      'annualDepositUsd': _annualSavingsUsd,
+      'annualSpendUsd': _annualSpendUsd,
+      'targetCapitalUsd': _capitalUsd,
+      'thisYearNavTargetUsd': glide.thisYearNavTargetUsd,
+      'requiredCagrPct': glide.requiredCagrPct,
+      'glidepathCagrPct': glide.glidepathCagrPct,
+    };
+    fireTelemetryEvent('plan_sync_goal', tab: 'plan');
+    if (widget.isAuthenticated) {
+      setState(() => _syncingToWealth = true);
+      try {
+        await Future.wait([
+          widget.api.putJson('/api/portfolio/goals', {
+            'age': _age.round(),
+            'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
+            'annualDepositTargetUsd': _annualSavingsUsd,
+            'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
+            'annualExpenseUsd': _annualSpendUsd,
+            'targetRetirementNavUsd': _capitalUsd,
+            'annualNavTargetUsd': glide.thisYearNavTargetUsd,
+          }),
+          widget.api.putJson('/api/user/saved-fire-profile', {
+            'capitalUsd': _capitalUsd,
+            'annualSpendUsd': _annualSpendUsd,
+            'taxMode': _taxMode,
+            'guardrailsOn': _flexBearSpend,
+            'age': _age,
+            'retireAge': _retireAge,
+            'currentWealthUsd': _currentWealthUsd,
+            'equityUsd': _equityUsd,
+            'ctaUsd': _ctaUsd,
+            'debtUsd': _debtUsd,
+            'annualSavingsUsd': _annualSavingsUsd,
+            'depositUsd': _depositUsd,
+          }),
+        ]);
+      } catch (_) {}
+      if (mounted) setState(() => _syncingToWealth = false);
+    }
+    if (widget.onSyncPlanToWealth != null) {
+      widget.onSyncPlanToWealth!(planMap);
+    } else if (widget.onSyncGoalToWealth != null) {
+      widget.onSyncGoalToWealth!(
+        _capitalUsd,
+        _annualSpendUsd,
+        math.max(_age.round() + 1, _retireAge.round()),
+      );
+    }
   }
 
   Future<void> _saveCloudProfile() async {
@@ -169,19 +324,31 @@ class _InvestmentFireLifecyclePageState
       _cloudNotice = null;
     });
     try {
-      await widget.api.putJson('/api/user/saved-fire-profile', {
-        'capitalUsd': _capitalUsd,
-        'annualSpendUsd': _annualSpendUsd,
-        'taxMode': _taxMode,
-        'guardrailsOn': _flexBearSpend,
-        'age': _age,
-        'retireAge': _retireAge,
-        'equityUsd': _equityUsd,
-        'ctaUsd': _ctaUsd,
-        'debtUsd': _debtUsd,
-        'annualSavingsUsd': _annualSavingsUsd,
-        'depositUsd': _depositUsd,
-      });
+      await Future.wait([
+        widget.api.putJson('/api/user/saved-fire-profile', {
+          'capitalUsd': _capitalUsd,
+          'annualSpendUsd': _annualSpendUsd,
+          'taxMode': _taxMode,
+          'guardrailsOn': _flexBearSpend,
+          'age': _age,
+          'retireAge': _retireAge,
+          'currentWealthUsd': _currentWealthUsd,
+          'equityUsd': _equityUsd,
+          'ctaUsd': _ctaUsd,
+          'debtUsd': _debtUsd,
+          'annualSavingsUsd': _annualSavingsUsd,
+          'depositUsd': _depositUsd,
+        }),
+        widget.api.putJson('/api/portfolio/goals', {
+          'age': _age.round(),
+          'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
+          'annualDepositTargetUsd': _annualSavingsUsd,
+          'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
+          'annualExpenseUsd': _annualSpendUsd,
+          'targetRetirementNavUsd': _capitalUsd,
+          'annualNavTargetUsd': _computeAnnualGlidepath().thisYearNavTargetUsd,
+        }),
+      ]);
       if (!mounted) return;
       setState(() {
         _savingCloud = false;
@@ -658,11 +825,30 @@ class _InvestmentFireLifecyclePageState
     final nightmares = asMap(_fireData!['nightmares']);
     final crisis = asMap(nightmares[_selectedCrisis]);
     final crisisModes = asMap(crisis['modes']);
+    final glide = _computeAnnualGlidepath();
+    final thisYearTargetStr = formatCinemaMoney(
+      glide.thisYearNavTargetUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
+    final annualDepStr = formatCinemaMoney(
+      _annualSavingsUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
+    final curWealthStr = formatCinemaMoney(
+      _currentWealthUsd,
+      currency,
+      usdcny: usdcny,
+      compact: true,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Clean Input Card (Presets + 2 Big Sliders + 2 Human Toggles)
+        // 1. Unified Life-Stage Input Card (Age · Annual Deposit · Retire Age · Retire Spend -> Auto Annual NAV Line!)
         CinemaGlassCard(
           key: const ValueKey('fire-45y-module'),
           child: Column(
@@ -675,7 +861,10 @@ class _InvestmentFireLifecyclePageState
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    context.tr('第一步 · 设定你的退休目标', 'Step 1 · Set Your Retirement Numbers'),
+                    context.tr(
+                      '第一步 · 设定现在年龄、每年入金、退休年龄与退休开销',
+                      'Step 1 · Set Age, Annual Deposit, Retire Age & Annual Spend',
+                    ),
                     style: const TextStyle(
                       color: CinemaColors.text,
                       fontSize: 14.5,
@@ -725,20 +914,286 @@ class _InvestmentFireLifecyclePageState
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              // Row A: Current Age + Target Retire Age + Accumulation Horizon Pill
+              LayoutBuilder(
+                builder: (_, ac) {
+                  final cols = ac.maxWidth >= 620 ? 3 : 1;
+                  final cw = (ac.maxWidth - (cols - 1) * 10) / cols;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      SizedBox(
+                        width: cw,
+                        child: _ageStepper(
+                          context.tr('现在年龄', 'Current Age'),
+                          _age.round(),
+                          20,
+                          75,
+                          (v) => setState(() {
+                            _age = v.toDouble();
+                            if (_retireAge <= _age) _retireAge = _age + 1;
+                          }),
+                        ),
+                      ),
+                      SizedBox(
+                        width: cw,
+                        child: _ageStepper(
+                          context.tr('计划退休年龄', 'Target Retire Age'),
+                          _retireAge.round(),
+                          math.max(25, _age.round() + 1),
+                          85,
+                          (v) => setState(() => _retireAge = v.toDouble()),
+                        ),
+                      ),
+                      SizedBox(
+                        width: cw,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CinemaColors.mintGlow.withValues(alpha: 0.09),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: CinemaColors.mintGlow.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                context.tr('距退休积累期', 'Accumulation'),
+                                style: const TextStyle(
+                                  color: CinemaColors.muted,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                context.tr(
+                                  '${glide.yearsToRetire} 年',
+                                  '${glide.yearsToRetire} yrs',
+                                ),
+                                style: const TextStyle(
+                                  color: CinemaColors.mintGlow,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              // Row B: Current Net Worth + Annual Deposit Plan
               if (wide)
                 Row(
                   children: [
-                    Expanded(child: _capitalSlider(context, currency, usdcny)),
+                    Expanded(
+                      child: _currentWealthSlider(context, currency, usdcny),
+                    ),
                     const SizedBox(width: 22),
-                    Expanded(child: _spendSlider(context, currency, usdcny)),
+                    Expanded(
+                      child: _annualDepositSlider(context, currency, usdcny),
+                    ),
                   ],
                 )
               else ...[
-                _capitalSlider(context, currency, usdcny),
-                const SizedBox(height: 10),
-                _spendSlider(context, currency, usdcny),
+                _currentWealthSlider(context, currency, usdcny),
+                const SizedBox(height: 8),
+                _annualDepositSlider(context, currency, usdcny),
               ],
+              const SizedBox(height: 6),
+              // Row C: Annual Retirement Spend + Target Retirement Capital
+              if (wide)
+                Row(
+                  children: [
+                    Expanded(child: _spendSlider(context, currency, usdcny)),
+                    const SizedBox(width: 22),
+                    Expanded(
+                      child: _capitalSlider(
+                        context,
+                        currency,
+                        usdcny,
+                        autoSafeCapUsd: safeCapShield,
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                _spendSlider(context, currency, usdcny),
+                const SizedBox(height: 8),
+                _capitalSlider(
+                  context,
+                  currency,
+                  usdcny,
+                  autoSafeCapUsd: safeCapShield,
+                ),
+              ],
+              const SizedBox(height: 10),
+              // Live Auto-Derived "This Year's NAV Target Line & Deposit Goal" Bridge Bar
+              Container(
+                key: const ValueKey('fire-annual-target-preview'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: CinemaColors.surface1,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(
+                    color: CinemaColors.mintGlow.withValues(alpha: 0.42),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Wrap(
+                          spacing: 16,
+                          runSpacing: 8,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr('今年年底 NAV 达标线', 'This Year NAV Target'),
+                                  style: const TextStyle(
+                                    color: CinemaColors.muted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  thisYearTargetStr,
+                                  style: const TextStyle(
+                                    color: CinemaColors.amber,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr('今年入金达标目标', 'Annual Deposit Goal'),
+                                  style: const TextStyle(
+                                    color: CinemaColors.muted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '$annualDepStr/${context.tr('年', 'yr')}',
+                                  style: const TextStyle(
+                                    color: CinemaColors.sky,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr('退休路径所需年化', 'Required CAGR'),
+                                  style: const TextStyle(
+                                    color: CinemaColors.muted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${glide.requiredCagrPct.toStringAsFixed(1)}%/${context.tr('年', 'yr')}',
+                                  style: TextStyle(
+                                    color: glide.requiredCagrPct <= 10.0
+                                        ? CinemaColors.mintGlow
+                                        : CinemaColors.coral,
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w900,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        if (widget.onSyncPlanToWealth != null ||
+                            widget.onSyncGoalToWealth != null)
+                          FilledButton.icon(
+                            key: const ValueKey('fire-sync-plan-primary-btn'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: CinemaColors.mintGlow,
+                              foregroundColor: const Color(0xFF04120D),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: _syncingToWealth
+                                ? null
+                                : () => unawaited(_syncPlanToWealthNow()),
+                            icon: _syncingToWealth
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Color(0xFF04120D),
+                                    ),
+                                  )
+                                : const Icon(Icons.sync_alt_rounded, size: 16),
+                            label: Text(
+                              context.tr(
+                                '同步至「我的财富」看达标进度 →',
+                                'Sync to Wealth Home →',
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      context.tr(
+                        '自动推算：从当前净值 $curWealthStr 出发，按年化 ${glide.glidepathCagrPct.toStringAsFixed(1)}% 复利 + 每年入金 $annualDepStr，今年年底需达 $thisYearTargetStr，${glide.yearsToRetire} 年后达标退休本金 $capStr（每年花 $spendStr）。',
+                        'Auto glidepath: starting from $curWealthStr at ${glide.glidepathCagrPct.toStringAsFixed(1)}%/yr + $annualDepStr/yr savings -> $thisYearTargetStr by year-end and $capStr in ${glide.yearsToRetire} yrs.',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 11.2,
+                        height: 1.38,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 10),
               const Divider(height: 1, color: CinemaColors.border),
               const SizedBox(height: 10),
@@ -846,7 +1301,8 @@ class _InvestmentFireLifecyclePageState
                       spacing: 8,
                       runSpacing: 6,
                       children: [
-                        if (widget.onSyncGoalToWealth != null)
+                        if (widget.onSyncPlanToWealth != null ||
+                            widget.onSyncGoalToWealth != null)
                           FilledButton.icon(
                             key: const ValueKey('plan-sync-to-wealth-btn'),
                             style: FilledButton.styleFrom(
@@ -855,14 +1311,9 @@ class _InvestmentFireLifecyclePageState
                               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                               minimumSize: const Size(0, 32),
                             ),
-                            onPressed: () {
-                              fireTelemetryEvent('plan_sync_goal', tab: 'plan');
-                              widget.onSyncGoalToWealth!(
-                                _capitalUsd,
-                                _annualSpendUsd,
-                                _retireAge.round(),
-                              );
-                            },
+                            onPressed: _syncingToWealth
+                                ? null
+                                : () => unawaited(_syncPlanToWealthNow()),
                             icon: const Icon(Icons.sync_alt_rounded, size: 15),
                             label: Text(
                               context.tr('同步至我的财富 →', 'Sync to Wealth →'),
@@ -2384,7 +2835,11 @@ class _InvestmentFireLifecyclePageState
   // =========================================================================
   // SHARED CONTROLS & CLICKABLE HEATMAP
   // =========================================================================
-  Widget _capitalSlider(BuildContext context, AppCurrency currency, double usdcny) {
+  Widget _currentWealthSlider(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2392,8 +2847,195 @@ class _InvestmentFireLifecyclePageState
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              context.tr('退休时准备好的本金', 'Retirement Nest Egg'),
-              style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5, fontWeight: FontWeight.w600),
+              context.tr('当前已有净资产（连 IBKR 自动读）', 'Current Net Worth (Auto-reads IBKR)'),
+              style: const TextStyle(
+                color: CinemaColors.muted,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(7),
+              onTap: () => unawaited(
+                _editNumericDialog(
+                  title: context.tr('输入当前净资产', 'Enter Current Net Worth'),
+                  currentUsd: _currentWealthUsd,
+                  minUsd: 10_000,
+                  maxUsd: 20_000_000,
+                  onApplyUsd: (v) => setState(() => _currentWealthUsd = v),
+                ),
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: CinemaColors.sky.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: CinemaColors.sky.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      formatCinemaMoney(
+                        _currentWealthUsd,
+                        currency,
+                        usdcny: usdcny,
+                        compact: true,
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.sky,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.edit_outlined, size: 12, color: CinemaColors.sky),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          value: _currentWealthUsd.clamp(50_000, 3_000_000),
+          min: 50_000,
+          max: 3_000_000,
+          divisions: 59,
+          activeColor: CinemaColors.sky,
+          onChanged: (v) => setState(() => _currentWealthUsd = v),
+        ),
+      ],
+    );
+  }
+
+  Widget _annualDepositSlider(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              context.tr('今年 / 每年计划入金', 'Annual Deposit Plan'),
+              style: const TextStyle(
+                color: CinemaColors.muted,
+                fontSize: 12.2,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(7),
+              onTap: () => unawaited(
+                _editNumericDialog(
+                  title: context.tr('输入年度入金计划', 'Enter Annual Deposit Plan'),
+                  currentUsd: _annualSavingsUsd,
+                  minUsd: 0,
+                  maxUsd: 1_000_000,
+                  onApplyUsd: (v) => setState(() => _annualSavingsUsd = v),
+                ),
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: CinemaColors.mintGlow.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: CinemaColors.mintGlow.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${formatCinemaMoney(_annualSavingsUsd, currency, usdcny: usdcny, compact: true)}/${context.tr('年', 'yr')}',
+                      style: const TextStyle(
+                        color: CinemaColors.mintGlow,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      Icons.edit_outlined,
+                      size: 12,
+                      color: CinemaColors.mintGlow,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          value: _annualSavingsUsd.clamp(0, 300_000),
+          min: 0,
+          max: 300_000,
+          divisions: 60,
+          activeColor: CinemaColors.mintGlow,
+          onChanged: (v) => setState(() => _annualSavingsUsd = v),
+        ),
+      ],
+    );
+  }
+
+  Widget _capitalSlider(
+    BuildContext context,
+    AppCurrency currency,
+    double usdcny, {
+    double? autoSafeCapUsd,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  context.tr('退休目标本金', 'Retirement Target'),
+                  style: const TextStyle(color: CinemaColors.muted, fontSize: 12.2, fontWeight: FontWeight.w600),
+                ),
+                if (autoSafeCapUsd != null && autoSafeCapUsd > 0) ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => setState(
+                      () => _capitalUsd = autoSafeCapUsd.clamp(200_000, 6_000_000),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: CinemaColors.mintGlow.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: CinemaColors.mintGlow.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        context.tr('95%安全线', '95% Safe'),
+                        style: const TextStyle(
+                          color: CinemaColors.mintGlow,
+                          fontSize: 9.8,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
             InkWell(
               borderRadius: BorderRadius.circular(7),
@@ -2422,7 +3064,7 @@ class _InvestmentFireLifecyclePageState
                       formatCinemaMoney(_capitalUsd, currency, usdcny: usdcny, compact: true),
                       style: const TextStyle(
                         color: CinemaColors.mintGlow,
-                        fontSize: 16,
+                        fontSize: 15.5,
                         fontWeight: FontWeight.w900,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),

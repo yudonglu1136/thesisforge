@@ -366,7 +366,8 @@ export function mountUserEntitlementRoutes(app) {
 export function mountAdminEntitlementRoutes(app) {
   app.get("/api/admin/entitlements", (_request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    const users = listAdminPortfolioUsers();
+    const listed = listAdminPortfolioUsers();
+    const users = Array.isArray(listed) ? listed : Array.isArray(listed?.users) ? listed.users : [];
     const tierCounts = { free: 0, founding_member: 0, pro: 0, team: 0 };
     const rows = users.map((item) => {
       const rec = readUserPreferenceRecordByHash(item.userHash, "entitlements");
