@@ -604,7 +604,17 @@ class _InvestmentPortfolioCinemaPageState
               label: context.tr('目标与同步', 'Sync & Plan'),
             ),
           ],
-          onSelected: (next) => setState(() => _wealthTag = next),
+          onSelected: (next) {
+            setState(() => _wealthTag = next);
+            final ev = switch (next) {
+              'holdings' => 'holdings_view',
+              'allocation' => 'allocation_view',
+              'income' => 'passive_income_view',
+              'reconciliation' => 'reconcile_view',
+              _ => null,
+            };
+            if (ev != null) fireTelemetryEvent(ev, tab: 'wealth');
+          },
         ),
         if (_syncNotice != null) ...[
           const SizedBox(height: 10),
@@ -1312,7 +1322,17 @@ class _InvestmentPortfolioCinemaPageState
               label: context.tr('往期对账', 'Reconcile'),
             ),
           ],
-          onSelected: (next) => setState(() => _wealthTag = next),
+          onSelected: (next) {
+            setState(() => _wealthTag = next);
+            final ev = switch (next) {
+              'holdings' => 'holdings_view',
+              'allocation' => 'allocation_view',
+              'income' => 'passive_income_view',
+              'reconciliation' => 'reconcile_view',
+              _ => null,
+            };
+            if (ev != null) fireTelemetryEvent(ev, tab: 'wealth');
+          },
         ),
         const SizedBox(height: 12),
 

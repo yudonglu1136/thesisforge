@@ -32,13 +32,15 @@ import {
   mountUserEntitlementRoutes
 } from "./auth/entitlements.js";
 import { mountAdminTelemetryRoutes } from "./analytics/retentionTelemetry.js";
+import { mountAdminGrowthConsoleRoutes } from "./analytics/adminGrowthConsole.js";
 import {
   mountPublicTerminalRoutes,
   startPublicTerminalWarmup
 } from "./publicTerminalRoutes.js";
 import {
   invalidateWealthCockpitCache,
-  mountPortfolioGoalsRoutes
+  mountPortfolioGoalsRoutes,
+  readUserWealthGoals
 } from "./portfolioGoalsRoutes.js";
 import { mountUserMcpKeyRoutes } from "./mcpApiKeys.js";
 import {
@@ -520,6 +522,7 @@ mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard });
 app.use("/api/admin", requireAdmin);
 mountAdminEntitlementRoutes(app);
 mountAdminTelemetryRoutes(app);
+mountAdminGrowthConsoleRoutes(app);
 mountAdminDigestRoutes(app, { loadPortfolioDashboard });
 app.get('/api/admin/data-pipeline/status',(_request,response)=>response.json(dataReleaseStatus()??{status:'not_activated'}));
 app.use("/api", recordLoginActivity);
@@ -802,10 +805,12 @@ app.get("/api/admin/portfolio-users/:hash", requireAdmin, async (request, respon
     }
     const forceRefresh = request.query.refresh === "1" || request.query.refresh === "true";
     const portfolio = await loadPortfolioDashboard({ forceRefresh, user: target.user });
+    const goals = readUserWealthGoals(target.user);
     response.setHeader("Cache-Control", "no-store");
     response.json({
       generatedAt: new Date().toISOString(),
       user: target.publicUser,
+      goals,
       portfolio
     });
   } catch (error) {

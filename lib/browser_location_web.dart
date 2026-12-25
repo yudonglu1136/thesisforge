@@ -127,6 +127,45 @@ String readOrCreateVisitorId() {
   }
 }
 
+String readTrafficSource() {
+  const sessionKey = 'thesisforge.traffic.source.v1';
+  try {
+    final cached = web.window.sessionStorage.getItem(sessionKey);
+    if (cached != null && cached.isNotEmpty) return cached;
+  } catch (_) {}
+  String resolved = 'direct';
+  try {
+    final q = Uri.base.queryParameters;
+    final utm = (q['utm_source'] ?? q['ref'] ?? q['source'] ?? '').trim().toLowerCase();
+    final ref = web.document.referrer.trim().toLowerCase();
+    final hay = '$utm $ref';
+    if (RegExp(r'x\.com|twitter\.com|t\.co|\bx\b|twitter').hasMatch(hay)) {
+      resolved = 'x';
+    } else if (RegExp(r'google\.|bing\.|duckduckgo\.|baidu\.|chatgpt\.|perplexity\.|claude\.ai').hasMatch(hay)) {
+      resolved = 'search';
+    } else if (RegExp(r'mcp|smithery|glama|pulsemcp|cursor').hasMatch(hay)) {
+      resolved = 'mcp';
+    } else if (ref.startsWith('http') && !ref.contains('thesisforge.tech') && !ref.contains('127.0.0.1') && !ref.contains('localhost')) {
+      resolved = 'referral';
+    }
+    web.window.sessionStorage.setItem(sessionKey, resolved);
+  } catch (_) {}
+  return resolved;
+}
+
+String readDeviceFormFactor() {
+  try {
+    if (web.window.innerWidth < 768) return 'mobile';
+    final ua = web.window.navigator.userAgent.toLowerCase();
+    if (RegExp(r'iphone|ipad|ipod|android|mobile|harmonyos|micromessenger').hasMatch(ua)) {
+      return 'mobile';
+    }
+    return 'desktop';
+  } catch (_) {
+    return 'desktop';
+  }
+}
+
 Map<String, String> readBrowserQuery() => Uri.base.queryParameters;
 
 String readBrowserPath() => Uri.base.path;

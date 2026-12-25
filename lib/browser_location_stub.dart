@@ -35,6 +35,8 @@ bool writeAppCurrencyPreference(String code) {
 
 String _visitorId = 'test-visitor-stub';
 String readOrCreateVisitorId() => _visitorId;
+String readTrafficSource() => 'direct';
+String readDeviceFormFactor() => 'desktop';
 
 String readBrowserPath() => Uri.base.path;
 

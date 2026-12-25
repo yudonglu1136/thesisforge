@@ -1552,6 +1552,8 @@ void fireTelemetryEvent(
               'event': event,
               'tab': tab,
               'detail': detail,
+              'source': readTrafficSource(),
+              'device': readDeviceFormFactor(),
               if (language != null) 'locale': appLanguageCode(language),
               if (currency != null) 'currency': appCurrencyCode(currency),
             }),

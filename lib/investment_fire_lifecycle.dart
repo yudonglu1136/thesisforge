@@ -1101,6 +1101,11 @@ class _InvestmentFireLifecyclePageState
                 onSelected: (next) {
                   setState(() => _mode = next);
                   fireTelemetryEvent('planner_mode_switch', tab: 'plan', detail: next);
+                  if (next == 'crashes') {
+                    fireTelemetryEvent('crash_replay_open', tab: 'plan');
+                  } else if (next == 'matrix') {
+                    fireTelemetryEvent('safety_matrix_open', tab: 'plan');
+                  }
                 },
               ),
             ),
@@ -5791,9 +5796,12 @@ class _InvestmentFireLifecyclePageState
                 InkWell(
                   key: const ValueKey('fire-deposit-schedule-btn'),
                   borderRadius: BorderRadius.circular(999),
-                  onTap: () => unawaited(
-                    _showDepositScheduleDialog(context, currency, usdcny),
-                  ),
+                  onTap: () {
+                    fireTelemetryEvent('multiyear_schedule_open', tab: 'plan');
+                    unawaited(
+                      _showDepositScheduleDialog(context, currency, usdcny),
+                    );
+                  },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
