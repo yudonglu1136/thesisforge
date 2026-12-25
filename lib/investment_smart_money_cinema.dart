@@ -51,6 +51,9 @@ class _InvestmentSmartMoneyCinemaPageState
   bool _dossierLoading = false;
   String _dossierQuarterAcc = '';
   bool _dossierShowAllHoldings = false;
+  String _dossierBtWindow = '10Y';
+  int? _dossierBtHoverIndex;
+  String _dossierBtRightTab = 'contributors'; // contributors | quarters
 
   // ── 13F Insights State ────────────────────────────────────────────────────
   Map<String, dynamic>? _instData;
@@ -152,6 +155,8 @@ class _InvestmentSmartMoneyCinemaPageState
       _selectedGuruId = guruId;
       _dossierLoading = true;
       _dossierShowAllHoldings = false;
+      _dossierBtHoverIndex = null;
+      _dossierBtRightTab = 'contributors';
       _guruDossier = null;
     });
     fireTelemetryEvent('guru_dossier_open', tab: 'smart_money', detail: guruId);
@@ -160,9 +165,17 @@ class _InvestmentSmartMoneyCinemaPageState
         '/api/public/gurus/${Uri.encodeComponent(guruId)}?asOf=${widget.asOf}',
       );
       if (!mounted || _selectedGuruId != guruId) return;
+      final btWindows = asMap(asMap(res['backtest'])['windows']);
+      final preferredWin = btWindows.containsKey('10Y')
+          ? '10Y'
+          : (btWindows.containsKey('5Y')
+                ? '5Y'
+                : text(asMap(res['backtest'])['defaultWindow'], '5Y'));
       setState(() {
         _guruDossier = res;
         _dossierQuarterAcc = text(asMap(res['latest'])['accessionNumber']);
+        _dossierBtWindow = preferredWin;
+        _dossierBtHoverIndex = null;
         _dossierLoading = false;
       });
     } catch (_) {
@@ -1629,6 +1642,9 @@ class _InvestmentSmartMoneyCinemaPageState
         ),
         const SizedBox(height: 12),
 
+        // Simulated 13F NAV Curve, Sharpe, Max Drawdown, Turnover & Transparent Methodology
+        _buildDossierBacktestCard(compact, palette, guru, style),
+
         // Key Quarterly Moves (Buys vs Sells)
         if (buys.isNotEmpty || sells.isNotEmpty) ...[
           CinemaGlassCard(
@@ -1742,6 +1758,853 @@ class _InvestmentSmartMoneyCinemaPageState
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDossierBacktestCard(
+    bool compact,
+    Palette palette,
+    Map<String, dynamic> guru,
+    Map<String, dynamic> style,
+  ) {
+    final backtest = asMap(_guruDossier?['backtest']);
+    final btStatus = text(backtest['status']);
+    final simNote = text(backtest['simulationNote']);
+    final windows = asMap(backtest['windows']);
+    final availableKeys = [
+      for (final k in const ['1Y', '3Y', '5Y', '10Y'])
+        if (asMap(windows[k]).isNotEmpty &&
+            asList(asMap(windows[k])['curve']).length >= 2)
+          k,
+    ];
+
+    if (btStatus != 'ready' || availableKeys.isEmpty) {
+      if (simNote.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: CinemaGlassCard(
+          padding: const EdgeInsets.all(14),
+          accentBorder: CinemaColors.amber.withValues(alpha: 0.32),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                size: 17,
+                color: CinemaColors.amber,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('13F 模拟净值曲线暂不可用', '13F Simulated NAV Unavailable'),
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      simNote,
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 12,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final activeKey = availableKeys.contains(_dossierBtWindow)
+        ? _dossierBtWindow
+        : (availableKeys.contains('10Y')
+              ? '10Y'
+              : (availableKeys.contains('5Y') ? '5Y' : availableKeys.last));
+    final win = asMap(windows[activeKey]);
+    final curve = asList(win['curve']);
+    final attr = asMap(win['attribution']);
+    final isProxy = win['kind'] == 'proxy' || win['status'] == 'proxy_ready';
+
+    final totalRet = nullableNumber(win['totalReturn']);
+    final benchRet = nullableNumber(win['benchmarkTotalReturn']);
+    final exTotal = nullableNumber(win['excessTotalReturn']);
+    final cagr = nullableNumber(win['cagr']);
+    final benchCagr = nullableNumber(win['benchmarkCagr']);
+    final exCagr = nullableNumber(win['excessCagr']);
+    final vol = nullableNumber(win['volatility']);
+    final sharpe = nullableNumber(win['sharpe']);
+    final benchSharpe = nullableNumber(win['benchmarkSharpe']);
+    final mdd = nullableNumber(win['maxDrawdown']);
+    final benchMdd = nullableNumber(win['benchmarkMaxDrawdown']);
+    final winQ = nullableNumber(attr['winQuarters'])?.round();
+    final totalQ = nullableNumber(attr['totalQuarters'])?.round();
+    final winRate = nullableNumber(attr['quarterlyWinRate']);
+
+    final qtrTurn = nullableNumber(style['avgQuarterlyTurnover']);
+    final annualTurnEst = qtrTurn != null ? qtrTurn * 4.0 : null;
+    final startDate = text(win['startDate']);
+    final endDate = text(win['endDate']);
+    final gShort = guruDisplayName(guru, context.language);
+
+    String pctText(double? v, {bool signed = false, int digits = 1}) {
+      if (v == null || !v.isFinite) return '—';
+      final p = v * 100;
+      final sign = signed && p > 0 ? '+' : '';
+      return '$sign${p.toStringAsFixed(digits)}%';
+    }
+
+    final activeIdx = (_dossierBtHoverIndex ?? (curve.length - 1))
+        .clamp(0, curve.length - 1);
+    final activePt = curve[activeIdx];
+    final activeV = nullableNumber(activePt['v']) ?? 1.0;
+    final activeB = nullableNumber(activePt['b']) ?? 1.0;
+    final activeSpread = activeV - activeB;
+
+    final chartWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Live scrub / terminal readout pill strip
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: CinemaColors.surface2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: CinemaColors.border),
+          ),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                text(activePt['d']),
+                style: const TextStyle(
+                  color: CinemaColors.muted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: CinemaColors.mintGlow,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '$gShort ${activeV.toStringAsFixed(2)}x (${pctText(activeV - 1, signed: true)})',
+                    style: const TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 2,
+                    color: CinemaColors.sky.withValues(alpha: 0.85),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    'SPY ${activeB.toStringAsFixed(2)}x (${pctText(activeB - 1, signed: true)})',
+                    style: const TextStyle(
+                      color: CinemaColors.sky,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                '${context.tr('超额', 'Spread')} ${pctText(activeSpread, signed: true)}',
+                style: TextStyle(
+                  color: activeSpread >= 0
+                      ? CinemaColors.mintGlow
+                      : CinemaColors.coral,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: compact ? 205 : 235,
+          child: LayoutBuilder(
+            builder: (_, cc) {
+              void scrub(double dx) {
+                const leftPad = 50.0;
+                const rightPad = 14.0;
+                final plotW = math.max(1.0, cc.maxWidth - leftPad - rightPad);
+                final frac = ((dx - leftPad) / plotW).clamp(0.0, 1.0);
+                final idx = (frac * (curve.length - 1)).round().clamp(
+                  0,
+                  curve.length - 1,
+                );
+                if (_dossierBtHoverIndex != idx) {
+                  setState(() => _dossierBtHoverIndex = idx);
+                }
+              }
+
+              return MouseRegion(
+                onHover: (e) => scrub(e.localPosition.dx),
+                onExit: (_) => setState(() => _dossierBtHoverIndex = null),
+                child: GestureDetector(
+                  onTapDown: (e) => scrub(e.localPosition.dx),
+                  onHorizontalDragUpdate: (e) => scrub(e.localPosition.dx),
+                  child: CustomPaint(
+                    key: const ValueKey('dossier-nav-curve-canvas'),
+                    painter: _CinemaGuruNavCurvePainter(
+                      curve: curve,
+                      activeIndex: activeIdx,
+                    ),
+                    size: Size.infinite,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+
+    final attributionWidget = _buildDossierAttributionPanel(attr, palette);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: CinemaGlassCard(
+        key: const ValueKey('dossier-backtest-card'),
+        padding: EdgeInsets.all(compact ? 14 : 18),
+        accentBorder: CinemaColors.mintGlow.withValues(alpha: 0.24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header + Window Selector (1Y / 3Y / 5Y / 10Y)
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: CinemaColors.mintGlow,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: CinemaColors.mintGlow.withValues(
+                                      alpha: 0.65,
+                                    ),
+                                    blurRadius: 8,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              context.tr(
+                                '13F 披露模拟净值曲线与风控指标（vs SPY）',
+                                '13F Simulated NAV Curve & Risk Metrics (vs SPY)',
+                              ),
+                              style: TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: compact ? 14 : 15.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                        _pillTag(
+                          isProxy
+                              ? context.tr(
+                                  'Top-60 公开多头代理口径',
+                                  'Top-60 Public-Sleeve Proxy',
+                                )
+                              : context.tr(
+                                  '严格全持仓复权口径',
+                                  'Strict Full-Book Total Return',
+                                ),
+                          isProxy ? CinemaColors.sky : CinemaColors.mintGlow,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      context.tr(
+                        '区间 $startDate 至 $endDate · 按 SEC 13F 公开披露后首个交易日收盘价调仓（零前视）',
+                        'Window $startDate to $endDate · Rebalanced at first US close after SEC 13F acceptance (zero look-ahead)',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: CinemaColors.surface2,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: CinemaColors.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final k in availableKeys)
+                        InkWell(
+                          key: ValueKey('dossier-bt-win-$k'),
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => setState(() {
+                            _dossierBtWindow = k;
+                            _dossierBtHoverIndex = null;
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: activeKey == k
+                                  ? CinemaColors.mintGlow.withValues(alpha: 0.18)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: activeKey == k
+                                    ? CinemaColors.mintGlow.withValues(
+                                        alpha: 0.55,
+                                      )
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Text(
+                              k,
+                              style: TextStyle(
+                                color: activeKey == k
+                                    ? CinemaColors.mintGlow
+                                    : CinemaColors.muted,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // 6 Core Risk/Return KPI Cards (Cumulative, CAGR, Sharpe, Max DD, Turnover, Win Rate)
+            LayoutBuilder(
+              builder: (_, c) {
+                final cols = c.maxWidth >= 900
+                    ? 6
+                    : (c.maxWidth >= 560 ? 3 : 2);
+                final w = (c.maxWidth - (cols - 1) * 8) / cols;
+                final tiles = [
+                  CinemaKpiPill(
+                    label: context.tr('区间累计收益', 'Total Return'),
+                    value: pctText(totalRet, signed: true),
+                    subtext:
+                        'SPY ${pctText(benchRet, signed: true)} · ${pctText(exTotal, signed: true)}',
+                    accent: (totalRet ?? 0) >= 0
+                        ? CinemaColors.mintGlow
+                        : CinemaColors.coral,
+                  ),
+                  CinemaKpiPill(
+                    label: context.tr('模拟年化 (CAGR)', 'Simulated CAGR'),
+                    value: pctText(cagr, signed: true),
+                    subtext:
+                        'SPY ${pctText(benchCagr, signed: true)} · ${context.tr('超额', 'Alpha')} ${pctText(exCagr, signed: true)}',
+                    accent: (exCagr ?? 0) >= 0
+                        ? CinemaColors.mintGlow
+                        : CinemaColors.sky,
+                  ),
+                  CinemaKpiPill(
+                    label: context.tr('模拟夏普 (Sharpe)', 'Simulated Sharpe'),
+                    value: sharpe != null ? sharpe.toStringAsFixed(2) : '—',
+                    subtext:
+                        'SPY ${benchSharpe?.toStringAsFixed(2) ?? '—'} · ${context.tr('波动', 'Vol')} ${pctText(vol)}',
+                    accent: (sharpe ?? 0) >= (benchSharpe ?? 0)
+                        ? CinemaColors.mintGlow
+                        : CinemaColors.text,
+                  ),
+                  CinemaKpiPill(
+                    label: context.tr('最大回撤 (Max DD)', 'Max Drawdown'),
+                    value: pctText(mdd),
+                    subtext: 'SPY ${pctText(benchMdd)}',
+                    accent: CinemaColors.coral,
+                  ),
+                  CinemaKpiPill(
+                    label: context.tr('估算年化换手', 'Est. Annual Turnover'),
+                    value: annualTurnEst != null
+                        ? '${(annualTurnEst * 100).toStringAsFixed(0)}%'
+                        : '—',
+                    subtext: qtrTurn != null
+                        ? context.tr(
+                            '单季中位数 ${(qtrTurn * 100).toStringAsFixed(1)}%',
+                            'Qtr median ${(qtrTurn * 100).toStringAsFixed(1)}%',
+                          )
+                        : context.tr('13F 单边换手', '13F one-way'),
+                    accent: CinemaColors.amber,
+                  ),
+                  CinemaKpiPill(
+                    label: context.tr('季度跑赢 SPY 胜率', 'Quarterly Win Rate'),
+                    value: winRate != null
+                        ? '${(winRate * 100).toStringAsFixed(0)}%'
+                        : '—',
+                    subtext: (winQ != null && totalQ != null)
+                        ? context.tr(
+                            '跑赢 $winQ / $totalQ 个季度',
+                            'Beat SPY $winQ / $totalQ qtrs',
+                          )
+                        : 'vs SPY',
+                    accent: (winRate ?? 0) >= 0.5
+                        ? CinemaColors.mintGlow
+                        : CinemaColors.muted,
+                  ),
+                ];
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: tiles
+                      .map((t) => SizedBox(width: w, child: t))
+                      .toList(),
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+
+            // Chart + Attribution (side-by-side on wide desktop, stacked on mobile)
+            LayoutBuilder(
+              builder: (_, c) {
+                if (c.maxWidth >= 900) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 7, child: chartWidget),
+                      const SizedBox(width: 16),
+                      Container(
+                        width: 1,
+                        height: 270,
+                        color: CinemaColors.border,
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 4, child: attributionWidget),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    chartWidget,
+                    const SizedBox(height: 14),
+                    const Divider(height: 1, color: CinemaColors.border),
+                    const SizedBox(height: 12),
+                    attributionWidget,
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+
+            // Crystal-Clear Methodology Box ("写清楚是怎么做的曲线")
+            _buildDossierMethodologyBox(
+              isProxy: isProxy,
+              startDate: startDate,
+              endDate: endDate,
+              simNote: simNote,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDossierAttributionPanel(
+    Map<String, dynamic> attr,
+    Palette palette,
+  ) {
+    final winners = asList(attr['topContributors']);
+    final losers = asList(attr['bottomContributors']);
+    final quarters = asList(attr['quarters']);
+
+    String signedPct(dynamic v) {
+      final n = nullableNumber(v);
+      if (n == null) return '—';
+      final p = n * 100;
+      return '${p > 0 ? '+' : ''}${p.toStringAsFixed(1)}%';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              context.tr('超额收益归因', 'Return Attribution'),
+              style: const TextStyle(
+                color: CinemaColors.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final tab in [
+                  ('contributors', context.tr('核心贡献股', 'Drivers')),
+                  ('quarters', context.tr('历季胜负', 'Quarters')),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () =>
+                          setState(() => _dossierBtRightTab = tab.$1),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _dossierBtRightTab == tab.$1
+                              ? CinemaColors.mintGlow.withValues(alpha: 0.16)
+                              : CinemaColors.surface2,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: _dossierBtRightTab == tab.$1
+                                ? CinemaColors.mintGlow.withValues(alpha: 0.45)
+                                : CinemaColors.border,
+                          ),
+                        ),
+                        child: Text(
+                          tab.$2,
+                          style: TextStyle(
+                            color: _dossierBtRightTab == tab.$1
+                                ? CinemaColors.mintGlow
+                                : CinemaColors.muted,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_dossierBtRightTab == 'contributors')
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 235),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (winners.isNotEmpty) ...[
+                    Text(
+                      context.tr('主要盈利贡献（点击看财报）', 'Top Wealth Creators'),
+                      style: const TextStyle(
+                        color: CinemaColors.mintGlow,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    for (final c in winners.take(4))
+                      _buildDossierContributorRow(c, true, palette),
+                  ],
+                  if (losers.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      context.tr('主要回撤拖累', 'Main Detractors'),
+                      style: const TextStyle(
+                        color: CinemaColors.coral,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    for (final c in losers.take(3))
+                      _buildDossierContributorRow(c, false, palette),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 235),
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: math.min(quarters.length, 12),
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, color: CinemaColors.border),
+              itemBuilder: (_, i) {
+                final q = quarters[i];
+                final ex = nullableNumber(q['excessReturn']) ?? 0;
+                final lead = asList(q['topWinners']).firstOrNull;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 60,
+                        child: Text(
+                          text(q['label']),
+                          style: const TextStyle(
+                            color: CinemaColors.text,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '${signedPct(q['portfolioReturn'])} vs SPY ${signedPct(q['benchmarkReturn'])}${lead != null ? ' · #1 ${text(lead['ticker'])}' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: CinemaColors.muted,
+                            fontSize: 11,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        signedPct(ex),
+                        style: TextStyle(
+                          color: ex >= 0
+                              ? CinemaColors.mintGlow
+                              : CinemaColors.coral,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDossierContributorRow(
+    Map<String, dynamic> c,
+    bool positive,
+    Palette palette,
+  ) {
+    final sym = text(c['ticker']);
+    final contrib = nullableNumber(c['totalContributionPct']);
+    final qHeld = nullableNumber(c['quartersHeld'])?.round();
+    final tint = positive ? CinemaColors.mintGlow : CinemaColors.coral;
+    return InkWell(
+      borderRadius: BorderRadius.circular(7),
+      onTap: () => _openStock(sym),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: CinemaColors.surface2,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: CinemaColors.border),
+        ),
+        child: Row(
+          children: [
+            StockLogo(ticker: sym, palette: palette, size: 20),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                '$sym${qHeld != null ? ' · ${context.tr('持 $qHeld 季', '${qHeld}Q')}' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Text(
+              contrib != null
+                  ? '${contrib > 0 ? '+' : ''}${(contrib * 100).toStringAsFixed(1)}%'
+                  : '—',
+              style: TextStyle(
+                color: tint,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDossierMethodologyBox({
+    required bool isProxy,
+    required String startDate,
+    required String endDate,
+    required String simNote,
+  }) {
+    final items = [
+      (
+        context.tr('1. 零前视调仓日', '1. Zero Look-Ahead Execution'),
+        context.tr(
+          '严格依据每份 SEC 13F 原始申报公开披露时间戳（acceptanceDateTime）后的首个美股交易日收盘价完成调仓，绝不提前使用季末日价格。',
+          'Rebalanced strictly at the first US market close after each SEC 13F filing acceptance timestamp—never using quarter-end hindsight prices.',
+        ),
+      ),
+      (
+        context.tr('2. 全收益复权 + 权重自然漂移', '2. Drifted Total Return'),
+        context.tr(
+          '两季之间按拆股与股息再投资复权价每日真实漂移，并计入已审计现金并购与换股公司行动；基准同步采用 SPY 全收益复权曲线（起点 $startDate 归一化为 1.00，截至 $endDate）。',
+          'Between filings, weights drift daily using split- and dividend-adjusted total return prices plus audited cash/stock corporate actions, benchmarked to SPY total return rebased to 1.00 on $startDate through $endDate.',
+        ),
+      ),
+      (
+        context.tr('3. 风险指标与换手口径', '3. Sharpe, Drawdown & Turnover Math'),
+        context.tr(
+          '夏普比率 = 区间日频模拟收益年化均值 ÷ 年化波动率（无风险利率按 0% 与同区间 SPY 同口径对比）；最大回撤取日频净值历史最高点至随后谷值；估算年化换手 = 近 8 份有效 13F 季报单边换手中位数 × 4。',
+          'Sharpe = annualized mean daily simulated return divided by annualized daily volatility (Rf = 0%, matching benchmark SPY); Max Drawdown = daily peak-to-trough decline; Est. Annual Turnover = median single-quarter 13F one-way turnover over the last 8 valid filings × 4.',
+        ),
+      ),
+      (
+        context.tr('4. 边界声明与局限', '4. Scope & Limitations'),
+        isProxy
+            ? context.tr(
+                '当前窗口采用 Top-60 公开美股多头代理口径（按 13F 普通股多头重算权重），仅反映 SEC 披露的美股多头组合，不含空头、期权、非美股、未披露现金/杠杆，且未扣除交易佣金、冲击成本与税费，不代表基金实际业绩。',
+                'This window uses the Top-60 US public long-equity sleeve proxy (reweighted across disclosed 13F common stock longs). Excludes shorts, options, non-US equities, cash, leverage, commissions, slippage, and taxes—not actual net fund performance.',
+              )
+            : context.tr(
+                '当前窗口采用严格全持仓复权口径，但仍仅覆盖 SEC 13F 披露的美股公开多头，不含空头、期权、非美股、未披露现金/杠杆，且未扣除交易佣金、冲击成本与税费，不代表基金实际业绩。',
+                'This window uses the strict full-book US 13F long-equity model, which covers disclosed US common longs only and excludes shorts, options, non-US equities, cash, leverage, commissions, slippage, and taxes—not actual net fund performance.',
+              ),
+      ),
+    ];
+
+    return Container(
+      key: const ValueKey('dossier-methodology-box'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: CinemaColors.canvas.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: CinemaColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.architecture_rounded,
+                size: 15,
+                color: CinemaColors.sky,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                context.tr(
+                  '模拟净值曲线构建口径（如何算出这条曲线）',
+                  'Simulation Methodology (How This Curve Is Built)',
+                ),
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(height: 5),
+            RichText(
+              text: TextSpan(
+                style: const TextStyle(
+                  color: CinemaColors.muted,
+                  fontSize: 11.2,
+                  height: 1.45,
+                ),
+                children: [
+                  TextSpan(
+                    text: '${items[i].$1}：',
+                    style: const TextStyle(
+                      color: CinemaColors.text,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  TextSpan(text: items[i].$2),
+                ],
+              ),
+            ),
+          ],
+          if (simNote.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              simNote,
+              style: const TextStyle(
+                color: CinemaColors.amber,
+                fontSize: 11,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -2952,6 +3815,170 @@ class _InvestmentSmartMoneyCinemaPageState
       ),
     ),
   );
+}
+
+class _CinemaGuruNavCurvePainter extends CustomPainter {
+  _CinemaGuruNavCurvePainter({
+    required this.curve,
+    required this.activeIndex,
+  });
+
+  final List<Map<String, dynamic>> curve;
+  final int activeIndex;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (curve.length < 2) return;
+    const leftPad = 50.0;
+    const rightPad = 14.0;
+    const topPad = 10.0;
+    const bottomPad = 24.0;
+    final plotW = math.max(1.0, size.width - leftPad - rightPad);
+    final plotH = math.max(1.0, size.height - topPad - bottomPad);
+
+    var minPct = double.infinity;
+    var maxPct = -double.infinity;
+    for (final pt in curve) {
+      final vp = ((nullableNumber(pt['v']) ?? 1.0) - 1.0) * 100.0;
+      final bp = ((nullableNumber(pt['b']) ?? 1.0) - 1.0) * 100.0;
+      minPct = math.min(minPct, math.min(vp, bp));
+      maxPct = math.max(maxPct, math.max(vp, bp));
+    }
+    if (!minPct.isFinite || !maxPct.isFinite) return;
+    final padSpan = math.max(6.0, (maxPct - minPct) * 0.08);
+    final scale = computeCinemaNiceScale(
+      minPct - padSpan,
+      maxPct + padSpan,
+      targetTicks: 4,
+    );
+    final span = math.max(1e-6, scale.max - scale.min);
+    double xAt(int i) => leftPad + (i / (curve.length - 1)) * plotW;
+    double yAtPct(double pct) =>
+        topPad + plotH * (1.0 - (pct - scale.min) / span);
+
+    // Subtle horizontal grid + Y-axis labels
+    for (final tick in scale.ticks) {
+      final y = yAtPct(tick);
+      final isZero = tick.abs() < 1e-6;
+      canvas.drawLine(
+        Offset(leftPad, y),
+        Offset(leftPad + plotW, y),
+        Paint()
+          ..color = isZero
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.06)
+          ..strokeWidth = isZero ? 1.0 : 0.8,
+      );
+      final lbl = '${tick > 0 ? '+' : ''}${tick.toStringAsFixed(0)}%';
+      final tp = TextPainter(
+        text: TextSpan(
+          text: lbl,
+          style: TextStyle(
+            color: isZero ? CinemaColors.muted : CinemaColors.faint,
+            fontSize: 10,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: leftPad - 6);
+      tp.paint(canvas, Offset(leftPad - tp.width - 6, y - tp.height / 2));
+    }
+
+    final guruOffsets = <Offset>[];
+    final benchOffsets = <Offset>[];
+    for (var i = 0; i < curve.length; i++) {
+      final x = xAt(i);
+      final vp = ((nullableNumber(curve[i]['v']) ?? 1.0) - 1.0) * 100.0;
+      final bp = ((nullableNumber(curve[i]['b']) ?? 1.0) - 1.0) * 100.0;
+      guruOffsets.add(Offset(x, yAtPct(vp)));
+      benchOffsets.add(Offset(x, yAtPct(bp)));
+    }
+
+    // Benchmark SPY clean dashed-feel sky reference curve
+    final benchPath = Path()..moveTo(benchOffsets.first.dx, benchOffsets.first.dy);
+    for (var i = 1; i < benchOffsets.length; i++) {
+      benchPath.lineTo(benchOffsets[i].dx, benchOffsets[i].dy);
+    }
+    canvas.drawPath(
+      benchPath,
+      Paint()
+        ..color = CinemaColors.sky.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    // Guru simulated NAV luminous mint glow curve + vertical gradient fill
+    paintCinemaGlowSeries(
+      canvas,
+      guruOffsets,
+      CinemaColors.mintGlow,
+      strokeWidth: 2.4,
+      fillBottomY: topPad + plotH,
+      fillTopAlpha: 0.20,
+      terminalDot: activeIndex == curve.length - 1,
+    );
+
+    // Interactive crosshair + active dots
+    final idx = activeIndex.clamp(0, curve.length - 1);
+    final ax = xAt(idx);
+    final ayG = guruOffsets[idx].dy;
+    final ayB = benchOffsets[idx].dy;
+    canvas.drawLine(
+      Offset(ax, topPad),
+      Offset(ax, topPad + plotH),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.18)
+        ..strokeWidth = 1.0,
+    );
+    canvas.drawCircle(
+      Offset(ax, ayB),
+      3.5,
+      Paint()..color = CinemaColors.sky,
+    );
+    canvas.drawCircle(
+      Offset(ax, ayG),
+      8.0,
+      Paint()..color = CinemaColors.mintGlow.withValues(alpha: 0.22),
+    );
+    canvas.drawCircle(
+      Offset(ax, ayG),
+      4.2,
+      Paint()..color = CinemaColors.mintGlow,
+    );
+
+    // X-axis date ticks (start, 1/3, 2/3, end)
+    final ticks = <int>{
+      0,
+      curve.length ~/ 3,
+      (curve.length * 2) ~/ 3,
+      curve.length - 1,
+    }.toList()
+      ..sort();
+    for (final tIdx in ticks) {
+      final raw = text(curve[tIdx]['d']);
+      final shortD = raw.length >= 7 ? raw.substring(0, 7) : raw;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: shortD,
+          style: const TextStyle(
+            color: CinemaColors.faint,
+            fontSize: 10,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final x = (xAt(tIdx) - tp.width / 2)
+          .clamp(leftPad, size.width - tp.width - 4);
+      tp.paint(canvas, Offset(x, topPad + plotH + 6));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CinemaGuruNavCurvePainter old) =>
+      old.curve != curve || old.activeIndex != activeIndex;
 }
 
 class _CinemaMarketPulsePainter extends CustomPainter {
