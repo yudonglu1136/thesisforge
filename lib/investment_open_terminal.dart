@@ -23,6 +23,7 @@ class OpenTerminalShell extends StatefulWidget {
     required this.onRequestLogin,
     required this.onLogout,
     this.onSwitchAccount,
+    this.onUpdateDisplayName,
     this.onUpdatePassword,
     this.onCreatePairCode,
   });
@@ -40,6 +41,7 @@ class OpenTerminalShell extends StatefulWidget {
   final VoidCallback onRequestLogin;
   final VoidCallback onLogout;
   final VoidCallback? onSwitchAccount;
+  final Future<String?> Function(String nextName)? onUpdateDisplayName;
   final Future<String?> Function(String newPassword)? onUpdatePassword;
   final Future<Map<String, dynamic>> Function()? onCreatePairCode;
 
@@ -924,7 +926,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
             InkWell(
               key: const ValueKey('topbar-account-pill'),
               borderRadius: BorderRadius.circular(999),
-              onTap: () => _selectTab('wealth'),
+              onTap: widget.onUpdateDisplayName != null
+                  ? () => _openDisplayNameDialog(context)
+                  : () => _selectTab('wealth'),
               child: Container(
                 height: 28,
                 width: compact ? 28 : null,
@@ -971,6 +975,112 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         ],
       ),
     );
+  }
+
+  Future<void> _openDisplayNameDialog(BuildContext context) async {
+    final updater = widget.onUpdateDisplayName;
+    if (updater == null) return;
+    final ctrl = TextEditingController(text: widget.userName);
+    String? errText;
+    bool saving = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: CinemaColors.surface1,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: CinemaColors.borderBright),
+          ),
+          title: Text(
+            context.tr('修改显示昵称', 'Edit Display Name'),
+            style: const TextStyle(
+              color: CinemaColors.text,
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.userEmail,
+                  style: const TextStyle(color: CinemaColors.muted, fontSize: 11.5),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  maxLength: 40,
+                  autofocus: true,
+                  style: const TextStyle(color: CinemaColors.text, fontSize: 13.5),
+                  decoration: InputDecoration(
+                    hintText: context.tr('输入新的显示昵称', 'Enter display name'),
+                    hintStyle: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
+                    filled: true,
+                    fillColor: CinemaColors.canvas,
+                    counterText: '',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: CinemaColors.borderBright),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: CinemaColors.borderBright),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: CinemaColors.mintGlow),
+                    ),
+                  ),
+                ),
+                if (errText != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    errText!,
+                    style: const TextStyle(color: CinemaColors.coral, fontSize: 11.5),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
+              child: Text(context.tr('取消', 'Cancel')),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: CinemaColors.mintGlow,
+                foregroundColor: const Color(0xFF041410),
+              ),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDlgState(() {
+                        saving = true;
+                        errText = null;
+                      });
+                      final err = await updater(ctrl.text);
+                      if (!dialogCtx.mounted) return;
+                      if (err != null) {
+                        setDlgState(() {
+                          saving = false;
+                          errText = err;
+                        });
+                      } else {
+                        Navigator.of(dialogCtx).pop();
+                      }
+                    },
+              child: Text(saving ? context.tr('保存中…', 'Saving…') : context.tr('保存', 'Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
   }
 
   /// Snowball-style floating frosted-glass capsule bottom dock for Mobile.

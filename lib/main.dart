@@ -1465,6 +1465,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   bool _handoffPollInFlight = false;
   bool _googleSignInBusy = false;
   String? _syncedPreferenceOwner;
+  String? _customDisplayName;
   late final String? _returnTo = retiredModuleReturnPath(
     readBrowserQuery()['returnTo'],
     fallbackLanguage: widget.language,
@@ -1515,6 +1516,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       _session = latest;
       if (latest == null) {
         _syncedPreferenceOwner = null;
+        _customDisplayName = null;
       }
     });
     if (latest != null) {
@@ -1561,6 +1563,42 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     }
   }
 
+  Future<String?> _updateDisplayName(String nextName) async {
+    final trimmed = nextName.trim();
+    if (trimmed.isEmpty) {
+      return trFor(widget.language, '昵称不能为空', 'Display name cannot be empty.');
+    }
+    final safeName = trimmed.length > 40 ? trimmed.substring(0, 40) : trimmed;
+    final token = _activeAccessToken();
+    if (token == null || token.isEmpty) {
+      return trFor(widget.language, '请先登录后再修改昵称', 'Please sign in first.');
+    }
+    try {
+      await ApiClient(() => token).postJson('/api/user/preferences', {
+        'displayName': safeName,
+      });
+      if (mounted) {
+        setState(() {
+          _customDisplayName = safeName;
+        });
+      }
+      if (_authConfigured && _supabaseReady && _session != null) {
+        unawaited(
+          Supabase.instance.client.auth
+              .updateUser(
+                UserAttributes(
+                  data: {'full_name': safeName, 'name': safeName},
+                ),
+              )
+              .catchError((_) => UserResponse.fromJson(const {})),
+        );
+      }
+      return null;
+    } catch (error) {
+      return error.toString();
+    }
+  }
+
   Future<void> _syncUserLanguagePreferences(
     ApiClient api, {
     required String ownerKey,
@@ -1573,6 +1611,12 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         explicitQueryLang != null && explicitQueryLang.trim().isNotEmpty;
     try {
       final prefs = await api.getJson('/api/user/preferences');
+      final savedName = text(prefs['displayName']).trim();
+      if (mounted && savedName != (_customDisplayName ?? '')) {
+        setState(() {
+          _customDisplayName = savedName.isNotEmpty ? savedName : null;
+        });
+      }
       final savedLang = text(prefs['language']).trim().toLowerCase();
       if (savedLang == 'zh' || savedLang == 'en') {
         if (hasExplicitQueryLang) {
@@ -2344,6 +2388,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       _localWorkspace = false;
       _session = null;
       _syncedPreferenceOwner = null;
+      _customDisplayName = null;
       if (previousEmail.isNotEmpty) {
         _setAuthMessage(
           '已退出 $previousEmail（本地会话已彻底清除），可使用 6 位验证码或密码直登。',
@@ -2473,9 +2518,11 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
         ? ''
         : (_localWorkspace
             ? trFor(widget.language, '本地工作区', 'Local Workspace')
-            : (_session?.user.userMetadata?['full_name']?.toString() ??
-                _session?.user.email ??
-                trFor(widget.language, '研究用户', 'Research user')));
+            : ((_customDisplayName != null && _customDisplayName!.isNotEmpty)
+                ? _customDisplayName!
+                : (_session?.user.userMetadata?['full_name']?.toString() ??
+                    _session?.user.email ??
+                    trFor(widget.language, '研究用户', 'Research user'))));
     final userEmail = !authenticated
         ? ''
         : (_localWorkspace
@@ -2503,6 +2550,8 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       onRequestLogin: () => unawaited(_openLoginModal(context)),
       onLogout: _logout,
       onSwitchAccount: _authConfigured ? _switchGoogleAccount : null,
+      onUpdateDisplayName:
+          authenticated && !_localWorkspace ? _updateDisplayName : null,
       onUpdatePassword:
           _authConfigured && authenticated && !_localWorkspace
               ? _updateAppPassword

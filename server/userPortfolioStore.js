@@ -1796,20 +1796,26 @@ export function writeUserPreferenceRecordByHash(userHashValue, key, payload) {
   return writeUserPreferenceRecord({ adminPortfolioHash: hash }, key, payload);
 }
 
+function normalizeDisplayNamePref(value) {
+  if (value === null || value === undefined) return null;
+  const clean = cleanString(value).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").slice(0, 40).trim();
+  return clean || null;
+}
+
 export function readUserPreferences(user) {
   const id = userIdFromUser(user);
   const adminHash = cleanPortfolioHash(user?.adminPortfolioHash);
   if (!id && !adminHash) {
-    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, displayName: null, updatedAt: "" };
   }
   const dbPath = userDbPath(user);
   if (!fs.existsSync(dbPath)) {
-    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, displayName: null, updatedAt: "" };
   }
   const db = openUserDb(user);
   const row = db.prepare("SELECT value_json, updated_at FROM user_preferences WHERE key = ?").get("ui");
   if (!row) {
-    return { configured: false, language: null, colorBlind: null, currency: null, updatedAt: "" };
+    return { configured: false, language: null, colorBlind: null, currency: null, displayName: null, updatedAt: "" };
   }
   const parsed = parsePayload(row.value_json) || {};
   return {
@@ -1817,6 +1823,7 @@ export function readUserPreferences(user) {
     language: normalizeLanguagePref(parsed.language),
     colorBlind: typeof parsed.colorBlind === "boolean" ? parsed.colorBlind : null,
     currency: normalizeCurrencyPref(parsed.currency),
+    displayName: normalizeDisplayNamePref(parsed.displayName),
     updatedAt: cleanString(row.updated_at)
   };
 }
@@ -1843,10 +1850,14 @@ export function writeUserPreferences(user, input = {}) {
   const nextColorBlind = typeof input.colorBlind === "boolean"
     ? input.colorBlind
     : current.colorBlind;
+  const nextDisplayName = input.displayName !== undefined
+    ? normalizeDisplayNamePref(input.displayName)
+    : current.displayName;
   const payload = {
     language: nextLanguage,
     colorBlind: nextColorBlind,
-    currency: nextCurrency
+    currency: nextCurrency,
+    displayName: nextDisplayName
   };
   const now = new Date().toISOString();
   const db = openUserDb(user);
@@ -1857,11 +1868,22 @@ export function writeUserPreferences(user, input = {}) {
       value_json = excluded.value_json,
       updated_at = excluded.updated_at
   `).run("ui", JSON.stringify(payload), now);
+  if (input.displayName !== undefined && nextDisplayName) {
+    try {
+      const hash = userHashFromUser(user);
+      openAdminRegistryDb()
+        .prepare("UPDATE portfolio_user_registry SET name = ? WHERE user_hash = ?")
+        .run(nextDisplayName, hash);
+    } catch {
+      // Non-fatal if registry record is not yet present.
+    }
+  }
   return {
     configured: true,
     language: nextLanguage,
     colorBlind: nextColorBlind,
     currency: nextCurrency,
+    displayName: nextDisplayName,
     updatedAt: now
   };
 }
