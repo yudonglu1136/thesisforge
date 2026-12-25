@@ -645,12 +645,12 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
         children: [
           if (!desktop) ...[
             Container(
-              width: 26,
-              height: 26,
-              padding: const EdgeInsets.all(3),
+              width: 24,
+              height: 24,
+              padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
                 color: CinemaColors.bgDeep,
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: CinemaColors.borderBright),
               ),
               child: Image.asset(
@@ -659,21 +659,22 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 semanticLabel: context.tr('ThesisForge 品牌标识', 'ThesisForge logo'),
               ),
             ),
-            const SizedBox(width: 6),
-            Flexible(
+            const SizedBox(width: 5),
+            Expanded(
               child: Text(
                 'ThesisForge',
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                overflow: TextOverflow.fade,
+                softWrap: false,
                 style: TextStyle(
                   color: CinemaColors.text,
-                  fontSize: compact ? 13.5 : 14.5,
+                  fontSize: compact ? 13 : 14.5,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
+                  letterSpacing: -0.4,
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
           ] else ...[
             InkWell(
               key: const ValueKey('topbar-ticker-search'),
@@ -762,18 +763,18 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               borderRadius: BorderRadius.circular(8),
               onTap: () => _openStockSheet(''),
               child: Container(
-                width: 32,
-                height: 32,
+                width: 30,
+                height: 30,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: CinemaColors.surface1,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: CinemaColors.border),
                 ),
-                child: const Icon(Icons.search_rounded, size: 16, color: CinemaColors.mintGlow),
+                child: const Icon(Icons.search_rounded, size: 15, color: CinemaColors.mintGlow),
               ),
             ),
-          if (!desktop) const SizedBox(width: 5),
+          if (!desktop) const SizedBox(width: 4),
           if (!desktop)
             Tooltip(
               message: context.tr('接入 Claude / MCP', 'Connect AI / MCP'),
@@ -782,30 +783,34 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => _openMcpConnector(),
                 child: Container(
-                  width: 32,
-                  height: 32,
+                  height: 30,
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: CinemaColors.mintGlow.withValues(alpha: 0.12),
+                    color: CinemaColors.mintGlow.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: CinemaColors.mintGlow.withValues(alpha: 0.42),
+                      color: CinemaColors.mintGlow.withValues(alpha: 0.45),
                     ),
                   ),
-                  child: const Icon(
-                    Icons.hub_outlined,
-                    size: 16,
-                    color: CinemaColors.mintGlow,
+                  child: const Text(
+                    'AI',
+                    style: TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.2,
+                    ),
                   ),
                 ),
               ),
             ),
-          if (!desktop) const SizedBox(width: 5),
+          if (!desktop) const SizedBox(width: 4),
           CurrencySegment(
             currency: widget.currency,
             onCurrency: widget.onCurrency,
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 4),
           if (compact)
             InkWell(
               key: const ValueKey('mobile-lang-toggle'),
@@ -814,9 +819,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 widget.language == AppLanguage.zh ? AppLanguage.en : AppLanguage.zh,
               ),
               child: Container(
-                height: 32,
+                height: 30,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 7),
                 decoration: BoxDecoration(
                   color: CinemaColors.surface1,
                   borderRadius: BorderRadius.circular(8),
@@ -826,7 +831,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                   widget.language == AppLanguage.zh ? 'EN' : '中文',
                   style: const TextStyle(
                     color: CinemaColors.mintGlow,
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -838,15 +843,15 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               onLanguage: widget.onLanguage,
               palette: Palette(false),
             ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           if (!desktop && _isAdmin) ...[
             InkWell(
               key: const ValueKey('mobile-admin-btn'),
               borderRadius: BorderRadius.circular(8),
               onTap: () => _selectTab('admin'),
               child: Container(
-                width: 32,
-                height: 32,
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 7),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: _tab == 'admin'
@@ -859,14 +864,17 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                         : CinemaColors.border,
                   ),
                 ),
-                child: Icon(
-                  Icons.admin_panel_settings_outlined,
-                  size: 16,
-                  color: _tab == 'admin' ? CinemaColors.amber : CinemaColors.muted,
+                child: Text(
+                  context.tr('管理', 'Adm'),
+                  style: TextStyle(
+                    color: _tab == 'admin' ? CinemaColors.amber : CinemaColors.muted,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 4),
           ],
           if (!widget.isAuthenticated)
             FilledButton.tonal(
@@ -874,15 +882,15 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               style: FilledButton.styleFrom(
                 backgroundColor: CinemaColors.mintGlow.withValues(alpha: 0.16),
                 foregroundColor: CinemaColors.mintGlow,
-                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 13),
-                minimumSize: const Size(0, 32),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 13),
+                minimumSize: const Size(0, 30),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: widget.onRequestLogin,
               child: Text(
                 context.tr('登录', 'Sign In'),
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
               ),
             )
           else
@@ -891,8 +899,8 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               borderRadius: BorderRadius.circular(8),
               onTap: () => _selectTab('wealth'),
               child: Container(
-                height: 32,
-                padding: const EdgeInsets.symmetric(horizontal: 9),
+                height: 30,
+                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 9),
                 decoration: BoxDecoration(
                   color: CinemaColors.mintGlow.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
@@ -901,9 +909,20 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.person_outline_rounded,
-                        size: 14, color: CinemaColors.mintGlow),
-                    if (!compact) ...[
+                    if (compact)
+                      Text(
+                        widget.userName.isNotEmpty
+                            ? widget.userName.substring(0, 1).toUpperCase()
+                            : 'U',
+                        style: const TextStyle(
+                          color: CinemaColors.mintGlow,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      )
+                    else ...[
+                      const Icon(Icons.person_outline_rounded,
+                          size: 14, color: CinemaColors.mintGlow),
                       const SizedBox(width: 5),
                       Text(
                         widget.userName.length > 14

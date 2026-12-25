@@ -4,6 +4,11 @@ import {
   writeUserPreferenceRecord
 } from "./userPortfolioStore.js";
 import { maybeGrantFoundingMember } from "./auth/entitlements.js";
+import { evaluateV5LifecyclePlan, loadFireMatrixData } from "./fireLifecycleService.js";
+import { loadCrisisObservatoryDashboardLive } from "./crisisObservatory.js";
+import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
+import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
+import { isBondAssetCategory } from "./tipsCatalog.js";
 
 function finiteOrNull(value, min = 0, max = 1e10) {
   if (value === null || value === undefined || value === "") return null;
@@ -19,16 +24,26 @@ function cleanDate(value) {
 }
 
 export function normalizeWealthGoals(raw = {}, updatedAt = "") {
+  const annualDep = finiteOrNull(raw.annualDepositTargetUsd, 0, 1e9);
+  const monthlyDep =
+    finiteOrNull(raw.monthlyDepositPlanUsd, 0, 1e8) ??
+    (annualDep != null && annualDep > 0 ? Number((annualDep / 12).toFixed(0)) : null);
   return {
     configured: Boolean(
       raw &&
         (raw.annualNavTargetUsd != null ||
           raw.annualDepositTargetUsd != null ||
           raw.quickStartInitialNavUsd != null ||
-          raw.targetRetirementNavUsd != null)
+          raw.targetRetirementNavUsd != null ||
+          raw.age != null ||
+          raw.annualIncomeUsd != null ||
+          raw.annualExpenseUsd != null)
     ),
+    age: finiteOrNull(raw.age, 18, 85),
+    annualIncomeUsd: finiteOrNull(raw.annualIncomeUsd, 0, 1e9),
+    monthlyDepositPlanUsd: monthlyDep,
     annualNavTargetUsd: finiteOrNull(raw.annualNavTargetUsd, 0, 1e10),
-    annualDepositTargetUsd: finiteOrNull(raw.annualDepositTargetUsd, 0, 1e9),
+    annualDepositTargetUsd: annualDep,
     targetRetireAge: finiteOrNull(raw.targetRetireAge, 25, 95),
     targetRetirementNavUsd: finiteOrNull(raw.targetRetirementNavUsd, 0, 1e10),
     annualExpenseUsd: finiteOrNull(raw.annualExpenseUsd, 0, 1e8),
@@ -51,6 +66,9 @@ export function writeUserWealthGoals(user, patch = {}) {
   const current = readUserWealthGoals(user);
   const next = normalizeWealthGoals({
     ...current,
+    ...(patch.age !== undefined ? { age: patch.age } : {}),
+    ...(patch.annualIncomeUsd !== undefined ? { annualIncomeUsd: patch.annualIncomeUsd } : {}),
+    ...(patch.monthlyDepositPlanUsd !== undefined ? { monthlyDepositPlanUsd: patch.monthlyDepositPlanUsd } : {}),
     ...(patch.annualNavTargetUsd !== undefined ? { annualNavTargetUsd: patch.annualNavTargetUsd } : {}),
     ...(patch.annualDepositTargetUsd !== undefined ? { annualDepositTargetUsd: patch.annualDepositTargetUsd } : {}),
     ...(patch.targetRetireAge !== undefined ? { targetRetireAge: patch.targetRetireAge } : {}),
@@ -131,7 +149,441 @@ export function deleteUserManualCashflow(user, entryId) {
   return { deleted: true, deposits: nextDeposits, updatedAt };
 }
 
-export function mountPortfolioGoalsRoutes(app) {
+const CTA_TICKER_RE = /^(DBMF|KMLM|CTA|WTMF|DBMF\.L|KMLM\.L|DBMF\.PA|KMLM\.PA|DBMFX)$/i;
+const TIPS_BOND_TICKER_RE = /^(TIP|TIPS|SCHP|VTIP|STIP|LTPZ|TLT|IEF|SGOV|SHV|BIL|IB01|DTLA|IDTP|ITPS)$/i;
+
+function classifyWealthAsset(pos = {}) {
+  const cat = String(pos.assetCategory || pos.kind || "").trim().toUpperCase();
+  const sym = String(pos.ticker || pos.symbol || "").trim().toUpperCase();
+  const name = String(pos.name || pos.description || "").trim().toUpperCase();
+  if (cat === "CASH" || cat === "ACCRUAL" || sym === "CASH" || sym.startsWith("CASH.")) return "cash";
+  if (cat === "OPT" || cat === "FOP" || cat === "OPTION") return "options";
+  if (isBondAssetCategory(cat) || pos.isTips === true || pos.bond || TIPS_BOND_TICKER_RE.test(sym) || /\bTIPS\b|\bTREASURY\b|\bT-NOTE\b|\bT-BOND\b/.test(name)) {
+    return "tips";
+  }
+  if (CTA_TICKER_RE.test(sym) || /MANAGED FUTURES|DBI MANAGED|IMGP DBI|MOUNT LUCAS/.test(name)) {
+    return "cta";
+  }
+  return "equity";
+}
+
+function interpolateFireSurvivalQuick(capitalUsd, annualSpendUsd) {
+  try {
+    const fire = loadFireMatrixData();
+    const hm = fire?.heatmap_5x4;
+    if (!hm?.m4_cons || !hm?.nw_usd_m?.length || !hm?.spend_usd_k?.length) return null;
+    const cols = hm.nw_usd_m.map((v) => Number(v) * 1e6);
+    const rows = hm.spend_usd_k.map((v) => Number(v) * 1e3);
+    const cap = Math.min(cols[cols.length - 1], Math.max(cols[0], capitalUsd));
+    const spd = Math.min(rows[rows.length - 1], Math.max(rows[0], annualSpendUsd));
+    let c0 = 0;
+    for (let i = 0; i < cols.length - 1; i += 1) if (cap >= cols[i]) c0 = i;
+    const c1 = Math.min(cols.length - 1, c0 + 1);
+    const tx = cols[c1] === cols[c0] ? 0 : (cap - cols[c0]) / (cols[c1] - cols[c0]);
+    let r0 = 0;
+    for (let i = 0; i < rows.length - 1; i += 1) if (spd >= rows[i]) r0 = i;
+    const r1 = Math.min(rows.length - 1, r0 + 1);
+    const ty = rows[r1] === rows[r0] ? 0 : (spd - rows[r0]) / (rows[r1] - rows[r0]);
+    const m = hm.m4_cons;
+    const top = m[r0][c0] + (m[r0][c1] - m[r0][c0]) * tx;
+    const bot = m[r1][c0] + (m[r1][c1] - m[r1][c0]) * tx;
+    return Number((top + (bot - top) * ty).toFixed(1));
+  } catch {
+    return null;
+  }
+}
+
+export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard = null } = {}) {
+  const asOf = new Date().toISOString().slice(0, 10);
+  const goals = readUserWealthGoals(user);
+  const cashflows = readUserManualCashflows(user);
+
+  const [portfolioRaw, crisis, dbmf] = await Promise.all([
+    typeof loadPortfolioDashboard === "function"
+      ? Promise.resolve(loadPortfolioDashboard({ user, includeAnalytics: false })).catch(() => null)
+      : Promise.resolve(null),
+    loadCrisisObservatoryDashboardLive({ asOf }).catch(() => null),
+    loadDbmfKmlmDaily().catch(() => null)
+  ]);
+  const macro = loadUsMarketQualityDashboard();
+
+  // Extract real IBKR consolidated holdings & balance sheet (zero valuation models!)
+  const analysisAccounts = Array.isArray(portfolioRaw?.analysisAccounts) ? portfolioRaw.analysisAccounts : [];
+  const hasIbkr = analysisAccounts.length > 0 && analysisAccounts.some((a) => Number(a?.reportedNav) > 0 || (a?.positions || []).length > 0);
+
+  let equityUsd = 0;
+  let ctaUsd = 0;
+  let tipsUsd = 0;
+  let optionsUsd = 0;
+  let cashUsd = 0;
+  let ibkrMarginUsd = 0;
+  let ibkrNavUsd = 0;
+  let ibkrYtdDepositsUsd = 0;
+  const currentYear = asOf.slice(0, 4);
+  const cleanHoldings = [];
+  const navByDate = new Map();
+  const depByDate = new Map();
+
+  if (hasIbkr) {
+    for (const acc of analysisAccounts) {
+      const accNav = Number(acc.reportedNav);
+      if (Number.isFinite(accNav) && accNav > 0) ibkrNavUsd += accNav;
+
+      for (const pt of acc.navHistory || []) {
+        const d = String(pt?.date || "").slice(0, 10);
+        const v = Number(pt?.nav);
+        if (d && Number.isFinite(v) && v > 0) {
+          navByDate.set(d, (navByDate.get(d) || 0) + v);
+        }
+      }
+      for (const cf of acc.historyEvidence?.cashFlows || []) {
+        const d = String(cf?.date || "").slice(0, 10);
+        const amt = Number(cf?.amount);
+        if (!d || !Number.isFinite(amt)) continue;
+        depByDate.set(d, (depByDate.get(d) || 0) + amt);
+        if (d.startsWith(currentYear)) ibkrYtdDepositsUsd += amt;
+      }
+
+      for (const pos of acc.positions || []) {
+        const fx = Number.isFinite(Number(pos.fxRateToBase)) && Number(pos.fxRateToBase) > 0 ? Number(pos.fxRateToBase) : 1;
+        const localVal = Number(pos.localValue);
+        if (!Number.isFinite(localVal)) continue;
+        const valUsd = localVal * fx;
+        const assetClass = classifyWealthAsset(pos);
+        if (assetClass === "cash") {
+          if (String(pos.ticker || "").toUpperCase() === "CASH") {
+            if (valUsd >= 0) cashUsd += valUsd;
+            else ibkrMarginUsd += Math.abs(valUsd);
+          }
+          continue;
+        }
+        if (assetClass === "cta") ctaUsd += Math.max(0, valUsd);
+        else if (assetClass === "tips") tipsUsd += Math.max(0, valUsd);
+        else if (assetClass === "options") optionsUsd += valUsd;
+        else equityUsd += Math.max(0, valUsd);
+
+        const costBase = Number.isFinite(Number(pos.costBasisMoney)) ? Number(pos.costBasisMoney) * fx : null;
+        const unrPnl = Number.isFinite(Number(pos.fifoPnlUnrealized)) ? Number(pos.fifoPnlUnrealized) * fx : (costBase != null ? valUsd - costBase : null);
+        const unrPct = costBase && Math.abs(costBase) > 1 && unrPnl != null ? (unrPnl / Math.abs(costBase)) * 100 : null;
+        cleanHoldings.push({
+          ticker: String(pos.ticker || "").toUpperCase(),
+          name: String(pos.name || pos.ticker || ""),
+          assetClass,
+          currency: String(pos.currency || acc.currency || "USD"),
+          quantity: Number.isFinite(Number(pos.quantity)) ? Number(pos.quantity) : null,
+          price: Number.isFinite(Number(pos.price)) ? Number(pos.price) : null,
+          marketValueUsd: Number(valUsd.toFixed(2)),
+          costBasisUsd: costBase != null ? Number(costBase.toFixed(2)) : null,
+          unrealizedPnlUsd: unrPnl != null ? Number(unrPnl.toFixed(2)) : null,
+          unrealizedPct: unrPct != null ? Number(unrPct.toFixed(2)) : null,
+          isTips: assetClass === "tips" && /TIPS|INFLATION/i.test(`${pos.name || ""} ${pos.subCategory || ""}`),
+          couponRate: Number.isFinite(Number(pos.couponRate)) ? Number(pos.couponRate) : null,
+          maturity: pos.maturity || null
+        });
+      }
+    }
+  } else {
+    // Fallback to user's manual ledger / quick-start baseline
+    const initNav = Number(goals.quickStartInitialNavUsd || 0);
+    let runningNav = initNav;
+    for (const row of cashflows.deposits || []) {
+      const amt = Number(row.amountUsd || 0);
+      const navAfter = Number(row.navAfterUsd || 0);
+      runningNav = navAfter > 0 ? navAfter : Math.max(0, runningNav + amt);
+    }
+    equityUsd = runningNav;
+    ibkrNavUsd = runningNav;
+  }
+
+  const totalAssetsBasis = Math.max(1, ibkrNavUsd || equityUsd + ctaUsd + tipsUsd + cashUsd);
+  for (const h of cleanHoldings) {
+    h.weightPct = Number(((h.marketValueUsd / totalAssetsBasis) * 100).toFixed(2));
+  }
+  cleanHoldings.sort((a, b) => Math.abs(b.marketValueUsd) - Math.abs(a.marketValueUsd));
+
+  // Manual deposits YTD
+  const manualYtdDepositsUsd = (cashflows.deposits || [])
+    .filter((r) => String(r.date || "").startsWith(currentYear) && String(r.kind || "") !== "snapshot")
+    .reduce((sum, r) => sum + Number(r.amountUsd || 0), 0);
+  const ytdDepositsUsd = hasIbkr && Math.abs(ibkrYtdDepositsUsd) > 1 ? ibkrYtdDepositsUsd : manualYtdDepositsUsd;
+
+  // Build clean sampled NAV history series
+  const navDates = [...navByDate.keys()].sort();
+  const navSeries = [];
+  if (navDates.length >= 2) {
+    const step = navDates.length > 40 ? Math.ceil(navDates.length / 40) : 1;
+    const picked = [];
+    for (let i = 0; i < navDates.length; i += step) picked.push(navDates[i]);
+    if (picked[picked.length - 1] !== navDates[navDates.length - 1]) picked.push(navDates[navDates.length - 1]);
+
+    const firstNav = navByDate.get(picked[0]) || 0;
+    let cumDep = Number(goals.quickStartCumulativeDepositUsd || 0) > 0
+      ? Number(goals.quickStartCumulativeDepositUsd)
+      : firstNav * 0.90;
+    for (let i = 0; i < picked.length; i += 1) {
+      const d = picked[i];
+      const prevD = i > 0 ? picked[i - 1] : "";
+      let bar = 0;
+      for (const [cfDate, cfAmt] of depByDate.entries()) {
+        if (cfDate <= d && (!prevD || cfDate > prevD)) bar += cfAmt;
+      }
+      if (i > 0 && Math.abs(bar) > 1) cumDep += bar;
+      navSeries.push({
+        date: d,
+        nav: Number((navByDate.get(d) || 0).toFixed(2)),
+        cumDeposit: Number(cumDep.toFixed(2)),
+        depositBar: Number(bar.toFixed(2))
+      });
+    }
+  }
+
+  // Personal 5-setting parameters with sensible defaults
+  const age = Number(goals.age ?? 36);
+  const targetRetireAge = Number(goals.targetRetireAge ?? Math.max(age + 5, 52));
+  const annualIncomeUsd = Number(goals.annualIncomeUsd ?? 120_000);
+  const annualDepositPlanUsd = Number(goals.annualDepositTargetUsd ?? (annualIncomeUsd > 0 ? annualIncomeUsd * 0.40 : 60_000));
+  const targetRetirementNavUsd = Number(goals.targetRetirementNavUsd ?? goals.annualNavTargetUsd ?? 1_500_000);
+  const annualExpenseUsd = Number(goals.annualExpenseUsd ?? 60_000);
+  const offBrokerDebtUsd = Number(goals.offBrokerDebtUsd ?? 0);
+  const nextDepositUsd = Number(goals.monthlyDepositPlanUsd ?? Math.max(1000, annualDepositPlanUsd / 12));
+
+  // Live market telemetry for V5 + Plan D Shield
+  const liveMkt = crisis?.live_cockpit?.market || {};
+  const ndxKpi = macro?.scopes?.nasdaq100?.kpis || {};
+  const dbmfEqPct = Number(dbmf?.jointDiagnosis?.metrics?.dbmfEquityNetPct ?? 0);
+  const vixLive = Number(liveMkt.vix ?? 16.5);
+  const vixRatio = Number(liveMkt.vix_ratio ?? 0.85);
+  const qqqDdPct = Number(liveMkt.qqq_dd252_pct ?? -2.5);
+  const crisisPillars = crisis?.live_cockpit?.pillars || {};
+  const activeCrisisPillarsCount = Object.values(crisisPillars).filter(
+    (p) => p && (p.active === true || p.triggered === true || p.state === "ON")
+  ).length;
+
+  const v5 = evaluateV5LifecyclePlan({
+    age,
+    targetRetireAge,
+    equityUsd: Math.max(0, equityUsd + Math.max(0, optionsUsd)),
+    ctaUsd,
+    tipsUsd,
+    cashUsd,
+    ibkrMarginUsd,
+    offBrokerDebtUsd,
+    annualSavingsUsd: annualDepositPlanUsd,
+    depositAmount: nextDepositUsd,
+    depositCurrency: "USD",
+    qqqPrice: Number(liveMkt.qqq_price || 515),
+    qqqSma200: Number(liveMkt.qqq_sma200 || 480),
+    dd3yPct: qqqDdPct,
+    vol1yPct: Number(liveMkt.vol1y_pct ?? 21.0),
+    dfii10Pct: Number(macro?.dfii10?.valuePct ?? 2.45),
+    dfii30Pct: Number(macro?.dfii30?.valuePct ?? (Number(macro?.dfii10?.valuePct ?? 2.45) + 0.35)),
+    qqqCashErpPct: Number(ndxKpi?.cashErpPct ?? 1.1),
+    capeLive: Number(liveMkt.cape ?? 36.0),
+    qqqPeLive: Number(ndxKpi?.pe ?? 34.0)
+  });
+
+  const navConsUsd = v5.balanceSheet.navConsolidatedUsd;
+  const currentLev = v5.balanceSheet.levTotal;
+  const effectiveCap = v5.gates.effectiveLevCap;
+  const iwPct = v5.balanceSheet.iwConsPct;
+
+  // 1. Completion Metrics
+  const retirementProgressPct = targetRetirementNavUsd > 0 ? Number(((navConsUsd / targetRetirementNavUsd) * 100).toFixed(1)) : 0;
+  const annualDepositProgressPct = annualDepositPlanUsd > 0 ? Number(((ytdDepositsUsd / annualDepositPlanUsd) * 100).toFixed(1)) : 0;
+  const currentSwrPct = navConsUsd > 100 ? Number(((annualExpenseUsd / navConsUsd) * 100).toFixed(2)) : 0;
+  const targetSwrPct = targetRetirementNavUsd > 100 ? Number(((annualExpenseUsd / targetRetirementNavUsd) * 100).toFixed(2)) : 0;
+  const fireSurvivalAtTargetPct = interpolateFireSurvivalQuick(targetRetirementNavUsd, annualExpenseUsd);
+  const fireSurvivalNowPct = navConsUsd >= 100_000 ? interpolateFireSurvivalQuick(navConsUsd, annualExpenseUsd) : null;
+
+  // 2. I/W Status
+  let iwTier = "healthy";
+  let iwLabelZh = "稳健积累期 · 现金流护航";
+  let iwLabelEn = "Healthy Accumulation Engine";
+  if (v5.gates.phase2Active) {
+    iwTier = "phase2";
+    iwLabelZh = "Phase 2 成熟期 · 永久锁定无杠杆";
+    iwLabelEn = "Phase 2 Maturity · Unlevered Lock";
+  } else if (iwPct >= 15.0) {
+    iwTier = "strong";
+    iwLabelZh = "强劲造血引擎 · 抗回撤弹性极高";
+    iwLabelEn = "Strong I/W Engine · High Buffer";
+  } else if (iwPct < 8.0) {
+    iwTier = "transition";
+    iwLabelZh = "增速过渡区 · 逐步收敛风险敞口";
+    iwLabelEn = "Transition Zone · Converge Risk";
+  }
+
+  // 3. Leverage Action Engine (提升杠杆 / 保持现状 / 去杠杆)
+  let levAction = "HOLD";
+  let levTone = "amber";
+  let levHeadlineZh = "保持现状 · 严禁新借杠杆";
+  let levHeadlineEn = "Hold Leverage · No New Borrowing";
+  let levDetailZh = `当前合并杠杆 ${currentLev.toFixed(2)}x（安全上限 ${effectiveCap.toFixed(2)}x）。`;
+  let levDetailEn = `Consolidated leverage ${currentLev.toFixed(2)}x (cap ${effectiveCap.toFixed(2)}x).`;
+
+  if (currentLev > effectiveCap + 0.03 || (v5.gates.inCrash && currentLev > 1.40)) {
+    levAction = "DELEVERAGE";
+    levTone = "coral";
+    levHeadlineZh = "必须去杠杆 · 优先降债";
+    levHeadlineEn = "Deleverage Required · Repay Debt";
+    levDetailZh = `当前杠杆 ${currentLev.toFixed(2)}x 超出 V5 安全上限 ${effectiveCap.toFixed(2)}x，新入金优先偿还融资/场外债。`;
+    levDetailEn = `Current ${currentLev.toFixed(2)}x exceeds ${effectiveCap.toFixed(2)}x V5 safety cap; direct new cash to debt reduction.`;
+  } else if (v5.gates.phase2Active) {
+    levAction = currentLev > 1.02 ? "DELEVERAGE" : "HOLD";
+    levTone = currentLev > 1.02 ? "coral" : "mint";
+    levHeadlineZh = currentLev > 1.02 ? "Phase 2 去杠杆至 1.00x" : "已锁定 1.00x 无杠杆安全态";
+    levHeadlineEn = currentLev > 1.02 ? "Deleverage to 1.00x (Phase 2)" : "Locked Unlevered (1.00x Safe)";
+    levDetailZh = `I/W ${iwPct.toFixed(1)}% 或距退休 ≤ 8 年：严禁新增融资，守住零强平底线。`;
+    levDetailEn = `I/W ${iwPct.toFixed(1)}% or ≤ 8 yrs to retire: zero new margin permitted.`;
+  } else if (v5.gates.dualGateOk && currentLev < effectiveCap - 0.12) {
+    levAction = "INCREASE_OK";
+    levTone = "mint";
+    levHeadlineZh = `可适度提升杠杆（上限 ${effectiveCap.toFixed(2)}x）`;
+    levHeadlineEn = `Room to Add Leverage (Cap ${effectiveCap.toFixed(2)}x)`;
+    levDetailZh = `双门全绿（10Y TIPS ${v5.market.dfii10Pct.toFixed(2)}% < 2.5%、Cash ERP ${v5.market.qqqCashErpPct.toFixed(2)}% ≥ 1.0%）且 I/W ${iwPct.toFixed(1)}% 充沛，可逢回撤提升至 ${effectiveCap.toFixed(2)}x。`;
+    levDetailEn = `Dual-Gate green (DFII10 ${v5.market.dfii10Pct.toFixed(2)}%, Cash ERP ${v5.market.qqqCashErpPct.toFixed(2)}%) & strong I/W ${iwPct.toFixed(1)}%.`;
+  } else {
+    const blockedReasons = [];
+    if (!v5.gates.dfii10Ok) blockedReasons.push(`10Y TIPS ${v5.market.dfii10Pct.toFixed(2)}% ≥ 2.5%`);
+    if (!v5.gates.cashErpOk) blockedReasons.push(`Cash ERP ${v5.market.qqqCashErpPct.toFixed(2)}% < 1.0%`);
+    if (v5.gates.inCrash) blockedReasons.push("大盘回调期");
+    if (v5.gates.volCapActive) blockedReasons.push("高波动限帽");
+    levDetailZh = `双门未开（${blockedReasons.join(" · ") || "杠杆已近上限"}）：保持 ${currentLev.toFixed(2)}x，不新增融资，用新入金自然降杠杆。`;
+    levDetailEn = `Borrow gate closed (${blockedReasons.length ? blockedReasons.join(" / ") : "near cap"}): hold ${currentLev.toFixed(2)}x, no new debt.`;
+  }
+
+  // 4. Shield Action Engine (上盾与否：CTA + Plan D 危机护盾 + TIPS)
+  const ctaWeightPct = v5.balanceSheet.ctaWeightPct;
+  const ctaCapPct = v5.gates.ctaCapPct;
+  const tipsWeightPct = v5.balanceSheet.tipsWeightPct;
+  const needBuildCta = ctaWeightPct < (v5.gates.phase2Active ? 20 : 12) && !v5.gates.inCrash && !v5.gates.inLockup;
+  const crisisShieldOn = activeCrisisPillarsCount >= 1 || vixLive >= 24 || vixRatio >= 1.0 || dbmfEqPct < 0;
+
+  let shieldAction = "HOLD_SHIELD";
+  let shieldTone = "mint";
+  let shieldHeadlineZh = "保持现有护盾 · 稳态运行";
+  let shieldHeadlineEn = "Hold Existing Shield · Balanced";
+  let shieldDetailZh = `当前 CTA ${ctaWeightPct.toFixed(1)}%（上限 ${ctaCapPct}%）、TIPS ${tipsWeightPct.toFixed(1)}%，市场 VIX ${vixLive.toFixed(1)}，维持常态护盾即可。`;
+  let shieldDetailEn = `CTA ${ctaWeightPct.toFixed(1)}% (cap ${ctaCapPct}%), TIPS ${tipsWeightPct.toFixed(1)}%, VIX ${vixLive.toFixed(1)}.`;
+
+  if (v5.gates.inCrash) {
+    shieldAction = "PAUSE_SHIELD";
+    shieldTone = "sky";
+    shieldHeadlineZh = "暂不上新盾 · 抄底权益优先";
+    shieldHeadlineEn = "Pause New Hedges · Buy Equities";
+    shieldDetailZh = `大盘已回调（QQQ ${qqqDdPct.toFixed(1)}%），暂停追高买对冲，新资金 100% 逢低吸纳核心成长权益或还债。`;
+    shieldDetailEn = `Market already pulled back (${qqqDdPct.toFixed(1)}%); pause buying hedges and deploy cash into discounted equities.`;
+  } else if (crisisShieldOn || v5.gates.extremeValveActive || needBuildCta) {
+    shieldAction = "ACTIVATE_SHIELD";
+    shieldTone = crisisShieldOn ? "coral" : "amber";
+    const triggers = [];
+    if (activeCrisisPillarsCount >= 1) triggers.push(`Plan D 危机支柱触发 ${activeCrisisPillarsCount}/3`);
+    if (dbmfEqPct < 0) triggers.push(`DBMF 股指转空 (${dbmfEqPct.toFixed(0)}%)`);
+    if (v5.gates.extremeValveActive) triggers.push("极端估值 3%/月 CTA 阀门开启");
+    if (needBuildCta) triggers.push(`CTA 仓位仅 ${ctaWeightPct.toFixed(1)}% 偏薄`);
+    shieldHeadlineZh = crisisShieldOn ? "需要上盾 · 防守对冲开启" : "需要补盾 · 新入金配齐 CTA/TIPS";
+    shieldHeadlineEn = crisisShieldOn ? "Activate Shield · Defensive Mode" : "Build Shield · Add CTA/TIPS";
+    shieldDetailZh = `${triggers.join("；")}。建议通过新入金补足 CTA（DBMF/KMLM）至 ${Math.min(ctaCapPct, 20)}%${v5.gates.tipsBuyEligible ? " 并逢高锁 30Y TIPS" : ""}，不盲目追高。`;
+    shieldDetailEn = `${triggers.join("; ")}. Direct new cash into CTA (DBMF/KMLM) ballast${v5.gates.tipsBuyEligible ? " and 30Y TIPS" : ""}.`;
+  }
+
+  return {
+    ok: true,
+    asOf,
+    hasIbkr,
+    ibkrStatus: portfolioRaw?.connection?.status || (hasIbkr ? "linked" : "not_connected"),
+    goals,
+    manualDeposits: cashflows.deposits,
+    summary: {
+      navIbkrUsd: v5.balanceSheet.navIbkrUsd,
+      navConsolidatedUsd: navConsUsd,
+      equityUsd: Number(equityUsd.toFixed(2)),
+      ctaUsd: Number(ctaUsd.toFixed(2)),
+      tipsUsd: Number(tipsUsd.toFixed(2)),
+      optionsUsd: Number(optionsUsd.toFixed(2)),
+      cashUsd: Number(cashUsd.toFixed(2)),
+      ibkrMarginUsd: Number(ibkrMarginUsd.toFixed(2)),
+      offBrokerDebtUsd: Number(offBrokerDebtUsd.toFixed(2)),
+      totalDebtUsd: v5.balanceSheet.totalDebtUsd,
+      ytdDepositsUsd: Number(ytdDepositsUsd.toFixed(2)),
+      annualIncomeUsd,
+      annualDepositPlanUsd,
+      targetRetirementNavUsd,
+      annualExpenseUsd
+    },
+    completion: {
+      retirementProgressPct,
+      annualDepositProgressPct,
+      currentSwrPct,
+      targetSwrPct,
+      fireSurvivalAtTargetPct,
+      fireSurvivalNowPct,
+      age,
+      targetRetireAge,
+      yearsToRetire: v5.profile.yearsToRetire
+    },
+    iwStatus: {
+      iwConsPct: iwPct,
+      tier: iwTier,
+      labelZh: iwLabelZh,
+      labelEn: iwLabelEn,
+      phaseCode: v5.gates.phaseCode,
+      phaseLabelZh: v5.gates.phaseLabelZh,
+      phaseLabelEn: v5.gates.phaseLabelEn
+    },
+    leverageSignal: {
+      action: levAction,
+      tone: levTone,
+      currentLev,
+      effectiveCap,
+      dualGateOk: v5.gates.dualGateOk,
+      dfii10Pct: v5.market.dfii10Pct,
+      qqqCashErpPct: v5.market.qqqCashErpPct,
+      headlineZh: levHeadlineZh,
+      headlineEn: levHeadlineEn,
+      detailZh: levDetailZh,
+      detailEn: levDetailEn
+    },
+    shieldSignal: {
+      action: shieldAction,
+      tone: shieldTone,
+      ctaWeightPct,
+      ctaCapPct,
+      tipsWeightPct,
+      tipsBuyEligible: v5.gates.tipsBuyEligible,
+      extremeValveActive: v5.gates.extremeValveActive,
+      crisisPillarsActive: activeCrisisPillarsCount,
+      vix: vixLive,
+      dbmfEquityNetPct: dbmfEqPct,
+      headlineZh: shieldHeadlineZh,
+      headlineEn: shieldHeadlineEn,
+      detailZh: shieldDetailZh,
+      detailEn: shieldDetailEn
+    },
+    depositPlan: {
+      nextDepositUsd,
+      ...v5.plan
+    },
+    navSeries,
+    holdings: cleanHoldings,
+    passiveIncome: portfolioRaw?.passiveIncome || null
+  };
+}
+
+export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null } = {}) {
+  app.get("/api/portfolio/wealth-cockpit", async (request, response) => {
+    response.setHeader("Cache-Control", "private, no-store");
+    try {
+      const payload = await buildWealthCockpitPayload({
+        user: request.user,
+        loadPortfolioDashboard
+      });
+      response.json(payload);
+    } catch (error) {
+      response.status(500).json({ ok: false, error: "wealth_cockpit_failed", message: error.message });
+    }
+  });
+
   app.get("/api/portfolio/goals", (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     const goals = readUserWealthGoals(request.user);

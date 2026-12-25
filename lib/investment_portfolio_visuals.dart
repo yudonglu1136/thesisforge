@@ -1010,13 +1010,6 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     };
   }
 
-  String portfolioPointDifference(dynamic value) {
-    final n = nullableNumber(value);
-    if (n == null) return '—';
-    final points = n * 100;
-    return '${points >= 0 ? '+' : ''}${points.toStringAsFixed(1)} pp';
-  }
-
   String? _optionUnderlyingTicker(Map<String, dynamic> row) {
     if (String.fromCharCodes(text(row['assetCategory']).codeUnits) != 'OPT') {
       return null;
@@ -1411,18 +1404,7 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
           onSort: portfolioSort,
         ),
         DataColumn(
-          label: Text(w('Model architecture', '模型架构')),
-          onSort: portfolioSort,
-        ),
-        DataColumn(
-          label: Text(w('Model output', '模型输出')),
-          numeric: true,
-          onSort: portfolioSort,
-        ),
-        DataColumn(
-          label: Text(w('Current → model', '当前 → 模型')),
-          numeric: true,
-          onSort: portfolioSort,
+          label: Text(w('Asset Sleeve', '资产类别')),
         ),
         DataColumn(label: Text(w('Research', '研究'))),
       ],
@@ -1436,17 +1418,9 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
   });
 
   DataRow portfolioDataRow(Map<String, dynamic> g, Map<String, dynamic> row) {
-    final model = asMap(row['model']);
-    final covered = row['modelStatus'] == 'covered';
     final isBond = row['kind'] == 'bond';
     final bondMap = isBond ? asMap(row['bond']) : const <String, dynamic>{};
     final isTips = row['isTips'] == true || bondMap['isTips'] == true;
-    final structureGap = nullableNumber(row['_structureGap']);
-    final architecture = isBond
-        ? (isTips
-              ? w('US Treasury TIPS', '美国通胀保值国债 (TIPS)')
-              : w('Fixed Income Bond', '固定收益债券'))
-        : portfolioModelArchitecture(row);
     final optionUnderlying = _optionUnderlyingTicker(row);
     final targetSymbol = row['kind'] == 'equity'
         ? text(row['ticker'])
@@ -1455,7 +1429,6 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     final unrPct = nullableNumber(row['unrealizedPct']);
     final avgCost = nullableNumber(row['avgCost']);
     final bondYtm = nullableNumber(bondMap['realYieldToMaturity']);
-    final bondCpn = nullableNumber(bondMap['couponRate']);
     final bondAnn = nullableNumber(bondMap['annualEstimatedCoupon']);
     final bondIdx = nullableNumber(bondMap['indexRatio']);
     return DataRow(
@@ -1580,87 +1553,21 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
           ),
         ),
         DataCell(
-          Tooltip(
-            message: isBond
-                ? architecture
-                : localizeValuationFormula(
-                    text(model['formula'], architecture),
-                    context.language,
-                  ),
-            child: SizedBox(
-              width: 180,
-              child: _portfolioStackedValue(
-                architecture,
-                isBond
-                    ? (bondCpn != null
-                          ? '${w('Coupon', '票息')} ${(bondCpn * 100).toStringAsFixed(3)}%'
-                          : text(bondMap['securityTerm'], '—'))
-                    : (covered
-                          ? w(
-                              'Published ${model['date'] ?? '—'}',
-                              '发布于 ${model['date'] ?? '—'}',
-                            )
-                          : statusLabel(text(row['modelStatus']))),
-              ),
+          SizedBox(
+            width: 170,
+            child: _portfolioStackedValue(
+              isBond
+                  ? (isTips ? w('US TIPS Bond', '抗通胀美债 TIPS') : w('Fixed Income', '固定收益债券'))
+                  : (row['kind'] == 'option' ? w('Option Contract', '期权合约') : w('Equity / ETF', '核心权益 / ETF')),
+              isBond && bondYtm != null
+                  ? (isTips
+                      ? 'CPI ${bondYtm >= 0 ? '+' : ''}${(bondYtm * 100).toStringAsFixed(2)}%'
+                      : 'YTM ${(bondYtm * 100).toStringAsFixed(2)}%')
+                  : (isBond && bondAnn != null && bondAnn > 0 && !hideAmounts
+                      ? w('${amount(bondAnn)}/yr', '年息 ${amount(bondAnn)}')
+                      : text(row['currency'], 'USD')),
+              color: isBond ? const Color(0xFFE2B466) : null,
             ),
-          ),
-        ),
-        DataCell(
-          _portfolioStackedValue(
-            isBond
-                ? (bondYtm != null
-                      ? (isTips
-                            ? 'CPI ${bondYtm >= 0 ? '+' : ''}${(bondYtm * 100).toStringAsFixed(2)}%'
-                            : 'YTM ${(bondYtm * 100).toStringAsFixed(2)}%')
-                      : '—')
-                : (covered ? amount(model['fairValue'], text(model['currency'])) : '—'),
-            isBond
-                ? (text(bondMap['nextCouponDate']).isNotEmpty
-                      ? '${w('Next', '下次')} ${text(bondMap['nextCouponDate'])}'
-                      : '—')
-                : (covered
-                      ? percent(row['modelGap'])
-                      : statusLabel(text(row['modelStatus']))),
-            color: isBond
-                ? const Color(0xFFE2B466)
-                : (!covered || nullableNumber(row['modelGap']) == null
-                      ? null
-                      : number(row['modelGap']) >= 0
-                      ? p.accent
-                      : p.negative),
-            alignEnd: true,
-          ),
-        ),
-        DataCell(
-          _portfolioStackedValue(
-            isBond
-                ? (hideAmounts
-                      ? '••••'
-                      : (bondAnn != null && bondAnn > 0
-                            ? w('${amount(bondAnn)}/yr', '年息 ${amount(bondAnn)}')
-                            : '—'))
-                : (covered
-                      ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])}'
-                      : '—'),
-            isBond
-                ? (hideAmounts
-                      ? w('Coupon hidden', '票息已隐藏')
-                      : (nullableNumber(bondMap['semiannualCoupon']) != null &&
-                                number(bondMap['semiannualCoupon']) > 0
-                            ? w(
-                                '${amount(bondMap['semiannualCoupon'])} / 6m',
-                                '半年 ${amount(bondMap['semiannualCoupon'])}',
-                              )
-                            : '—'))
-                : portfolioPointDifference(structureGap),
-            color: isBond
-                ? const Color(0xFFE2B466)
-                : (structureGap == null
-                      ? null
-                      : structureGap >= 0
-                      ? p.accent
-                      : p.negative),
-            alignEnd: true,
           ),
         ),
         DataCell(
@@ -1672,17 +1579,10 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                 onPressed: isBond
                     ? () => _showBondPositionDetailSheet(row)
                     : (row['kind'] == 'equity'
-                          ? () => widget.onCompany(
-                              covered
-                                  ? portfolioValuationTicker(g, text(row['ticker']))
-                                  : text(row['ticker']),
-                              covered ? 'value' : 'overview',
-                            )
+                          ? () => widget.onCompany(text(row['ticker']), 'overview')
                           : null),
                 child: Text(
-                  isBond
-                      ? w('Bond details →', '债券详情 →')
-                      : (covered ? w('Valuation →', '估值 →') : w('Research →', '研究 →')),
+                  isBond ? w('Bond details →', '债券详情 →') : w('Financials & 13F →', '财报与 13F →'),
                 ),
               ),
             ],
@@ -1727,12 +1627,9 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
     Map<String, dynamic> g,
     Map<String, dynamic> row,
   ) {
-    final covered = row['modelStatus'] == 'covered';
     final isBond = row['kind'] == 'bond';
     final bondMap = isBond ? asMap(row['bond']) : const <String, dynamic>{};
     final isTips = row['isTips'] == true || bondMap['isTips'] == true;
-    final model = asMap(row['model']);
-    final structureGap = nullableNumber(row['_structureGap']);
     final unrPnl = nullableNumber(row['unrealizedPnl']);
     final unrPct = nullableNumber(row['unrealizedPct']);
     final bondYtm = nullableNumber(bondMap['realYieldToMaturity']);
@@ -1850,24 +1747,18 @@ extension _PortfolioVisualDashboard on _PortfolioResearchPanelState {
                       text(bondMap['nextCouponDate']),
                     ),
                 ] else ...[
+                  if (nullableNumber(row['avgCost']) != null && !hideAmounts)
+                    smallMetric(
+                      'Avg Cost',
+                      '持仓均价',
+                      amount(row['avgCost'], text(row['currency'])),
+                    ),
                   smallMetric(
-                    'Model architecture',
-                    '模型架构',
-                    portfolioModelArchitecture(row),
-                  ),
-                  smallMetric(
-                    'Model output',
-                    '模型输出',
-                    covered
-                        ? '${amount(model['fairValue'], text(model['currency']))} · ${percent(row['modelGap'])}'
-                        : '—',
-                  ),
-                  smallMetric(
-                    'Current → model',
-                    '当前 → 模型',
-                    covered
-                        ? '${percent(row['_currentCoveredWeight'])} → ${percent(row['_modelCoveredWeight'])} (${portfolioPointDifference(structureGap)})'
-                        : '—',
+                    'Asset Class',
+                    '资产分类',
+                    row['kind'] == 'option'
+                        ? w('Option', '期权')
+                        : w('Equity / ETF', '权益 / ETF'),
                   ),
                 ],
               ],

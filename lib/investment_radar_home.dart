@@ -236,6 +236,7 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                         '已复制今日大盘脉搏与提示词，直接发给 Claude！',
                         'Copied live market pulse & prompt for Claude!',
                       );
+                      final messenger = ScaffoldMessenger.maybeOf(context);
                       await Clipboard.setData(
                         ClipboardData(text: brief.toString()),
                       );
@@ -245,7 +246,7 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                         detail: 'verdict_bar',
                       );
                       if (!mounted) return;
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      messenger?.showSnackBar(
                         SnackBar(
                           duration: const Duration(seconds: 2),
                           content: Text(toast),

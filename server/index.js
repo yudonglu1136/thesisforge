@@ -498,7 +498,7 @@ mountPublicTerminalRoutes(app, {
 app.use("/api", requireAuth);
 mountProtectedAuthHandoffRoutes(app);
 mountUserEntitlementRoutes(app);
-mountPortfolioGoalsRoutes(app);
+mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard });
 // Apply the owner gate to every current and future Admin route, before reads.
 app.use("/api/admin", requireAdmin);
 mountAdminEntitlementRoutes(app);

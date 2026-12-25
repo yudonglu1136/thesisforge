@@ -85,6 +85,14 @@
       "continue": true
     },
     {
+      "src": "^/assets/(?:AssetManifest|FontManifest|fonts/).*$",
+      "headers": {
+        "Cache-Control": "public, max-age=0, must-revalidate",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
       "src": "^/guru-avatars/[^/]+\\.png$",
       "headers": {
         "Cache-Control": "public, max-age=31536000, immutable"
