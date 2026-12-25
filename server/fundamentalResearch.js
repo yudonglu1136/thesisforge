@@ -11,7 +11,7 @@ const LENSES = Object.freeze([
   'growth_profit_sync', 'slowing_growth_margin_up', 'profit_cash_weakening',
   'per_share_dilution', 'capital_return_pending', 'operating_pricing_divergence',
 ]);
-const UNIVERSE_CACHE_MS = 5 * 60 * 1000;
+const UNIVERSE_CACHE_MS = 60 * 60 * 1000;
 let universeCache = null;
 let universeFlight = null;
 const n = value => finite(value) ? value : null;
@@ -204,17 +204,52 @@ async function loadFundamentalUniverse(asOf) {
   }
   const now = Date.now();
   const generation=await factGeneration();
-  if (universeCache?.asOf === asOf && universeCache.generation===generation && universeCache.expiresAt > now) return universeCache.raw;
+  if (universeCache?.asOf === asOf && universeCache.generation === generation) {
+    if (universeCache.expiresAt <= now && !universeFlight) {
+      // Stale-while-revalidate: serve immediately and refresh in background.
+      const bg = queryFacts('get_fundamental_change_universe', [asOf], { limit: 6000 })
+        .then(raw => {
+          universeCache = { asOf, generation, expiresAt: Date.now() + UNIVERSE_CACHE_MS, raw };
+          return raw;
+        })
+        .catch(() => universeCache?.raw)
+        .finally(() => { if (universeFlight?.promise === bg) universeFlight = null; });
+      universeFlight = { asOf, generation, promise: bg };
+    }
+    return universeCache.raw;
+  }
   if (universeFlight?.asOf === asOf && universeFlight.generation === generation) return universeFlight.promise;
   const promise = queryFacts('get_fundamental_change_universe', [asOf], { limit: 6000 }).then(raw => {
     // Keep exactly one full-universe payload. FactRepository already owns the durable
     // generation-aware cache; this short-lived reference avoids cloning ~13 MB for
     // every lens/search request while preserving bounded memory and refresh cadence.
-    universeCache = { asOf, generation, expiresAt: now + UNIVERSE_CACHE_MS, raw };
+    universeCache = { asOf, generation, expiresAt: Date.now() + UNIVERSE_CACHE_MS, raw };
     return raw;
   }).finally(() => { if (universeFlight?.promise === promise) universeFlight = null; });
   universeFlight = { asOf, generation, promise };
   return promise;
+}
+
+function peekWarmFundamentalUniverse(asOf) {
+  try {
+    const precomputed = publicAnalysisArtifacts.get('fundamentals', { asOf }, { clone: false });
+    if (precomputed?.exact && precomputed.value?.version === 'fact-fundamental-universe-v1') {
+      return precomputed.value;
+    }
+  } catch {
+    // Ignore unconfigured artifact root.
+  }
+  if (universeCache?.asOf === asOf && universeCache.raw) {
+    return universeCache.raw;
+  }
+  // Kick off background warmup without blocking this single-ticker response for 10+ seconds.
+  loadFundamentalUniverse(asOf).catch(() => {});
+  return null;
+}
+
+export async function warmFundamentalUniverse(asOf) {
+  isoDate(asOf);
+  return loadFundamentalUniverse(asOf);
 }
 
 function latestReported(rows) {
@@ -374,7 +409,7 @@ function startDate(asOf, days) {
 
 const companyFundamentalCaches = new WeakMap();
 const fallbackCompanySource = {};
-const COMPANY_FUNDAMENTAL_TTL_MS = 10 * 60_000;
+const COMPANY_FUNDAMENTAL_TTL_MS = 60 * 60_000;
 
 function getCompanyFundamentalStore(source) {
   const key = source && typeof source === 'object' ? source : fallbackCompanySource;
@@ -435,7 +470,7 @@ export async function buildFundamentalCompany(source, ticker, asOf, options = {}
   try {
     const result = await compute;
     if (factGen !== 'none') {
-      if (store.entries.size >= 128) {
+      if (store.entries.size >= 256) {
         store.entries.delete(store.entries.keys().next().value);
       }
       store.entries.set(cacheKey, { value: result, expiresAt: Date.now() + COMPANY_FUNDAMENTAL_TTL_MS });
@@ -478,7 +513,16 @@ async function buildFundamentalCompanyUncached(source, ticker, asOf, options = {
     valuation.breakdown=opportunityValuationBreakdown(source,ticker,asOf);
   } catch { valuation = { valuationStatus: 'not_modeled', modelGap: null, breakdown:null }; }
   let peerContext = { status: 'unavailable', count: 0 };
-  try { peerContext = buildPeerContext(rawCompany, await loadFundamentalUniverse(asOf)); } catch { /* peer context is an optional comparison layer */ }
+  try {
+    const universeRaw = options.fastPeer
+      ? peekWarmFundamentalUniverse(asOf)
+      : await loadFundamentalUniverse(asOf);
+    if (universeRaw) {
+      peerContext = buildPeerContext(rawCompany, universeRaw);
+    } else if (options.fastPeer) {
+      peerContext = { status: 'warming', count: 0 };
+    }
+  } catch { /* peer context is an optional comparison layer */ }
   const focused = LENSES.includes(options.lens) ? signals.find(signal => signal.id === options.lens) : null;
   const primary = focused ?? signals[0] ?? { id: 'insufficient_comparable_history', priority: 0,
     summary: text('The latest reported facts are available, but comparable evidence is incomplete.', '最新披露事实可用，但可比证据尚不完整。'),

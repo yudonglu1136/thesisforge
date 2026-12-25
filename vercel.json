@@ -85,7 +85,15 @@
       "continue": true
     },
     {
-      "src": "^/assets/(?:AssetManifest|FontManifest|fonts/).*$",
+      "src": "^/assets/fonts/.*\\.[a-f0-9]{8,}\\.(?:otf|ttf|woff2)$",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/assets/(?:AssetManifest|FontManifest|fonts/MaterialIcons-Regular\\.otf).*$",
       "headers": {
         "Cache-Control": "public, max-age=0, must-revalidate",
         "X-Content-Type-Options": "nosniff"

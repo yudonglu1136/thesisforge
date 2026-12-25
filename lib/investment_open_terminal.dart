@@ -50,7 +50,14 @@ class OpenTerminalShell extends StatefulWidget {
 class _OpenTerminalShellState extends State<OpenTerminalShell> {
   static const String _ownerAdminEmail = 'luyudong1136@gmail.com';
 
-  final ScrollController _scrollCtrl = ScrollController();
+  final Map<String, ScrollController> _tabScrollCtrls = {
+    'wealth': ScrollController(),
+    'plan': ScrollController(),
+    'pulse': ScrollController(),
+    'smart_money': ScrollController(),
+    'admin': ScrollController(),
+  };
+  final Set<String> _mountedTabs = {};
   late String _tab;
   late String _radarInitialEngine;
   late String _smartMoneyInitialSubTab;
@@ -66,6 +73,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   Map<String, dynamic> _crisisSelection = const {};
   Map<String, dynamic> _ctaSelection = const {};
   Map<String, dynamic>? _sidebarPulse;
+  Timer? _prefetchTimer;
   late final String _asOf = DateTime.now().toIso8601String().substring(0, 10);
 
   bool get _isAdmin =>
@@ -76,7 +84,14 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   void initState() {
     super.initState();
     _syncFromUri(widget.routeUri, initial: true);
+    _mountedTabs.add(_tab);
     unawaited(_loadSidebarPulse());
+    // Quietly pre-warm Plan & Pulse public JSONs after initial paint so first tab taps are instant
+    _prefetchTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (!mounted) return;
+      unawaited(widget.api.getJson('/api/public/fire-matrix').catchError((_) => <String, dynamic>{}));
+      unawaited(widget.api.getJson('/api/public/us-market-quality').catchError((_) => <String, dynamic>{}));
+    });
   }
 
   @override
@@ -90,7 +105,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
 
   @override
   void dispose() {
-    _scrollCtrl.dispose();
+    _prefetchTimer?.cancel();
+    for (final ctrl in _tabScrollCtrls.values) {
+      ctrl.dispose();
+    }
     super.dispose();
   }
 
@@ -215,6 +233,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     } else {
       setState(() {
         _tab = nextTab;
+        _mountedTabs.add(nextTab);
         _radarInitialEngine = nextEngine;
         _smartMoneyInitialSubTab = nextSmartSub;
         if (guruParam.isNotEmpty) _smartMoneyInitialGuruId = guruParam;
@@ -252,8 +271,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   }
 
   void _selectTab(String nextTab, {String? radarEngine, String? smartSub}) {
+    final alreadyOnTab = _tab == nextTab;
     setState(() {
       _tab = nextTab;
+      _mountedTabs.add(nextTab);
       if (radarEngine != null) _radarInitialEngine = radarEngine;
       if (smartSub != null) _smartMoneyInitialSubTab = smartSub;
     });
@@ -276,8 +297,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       language: widget.language,
       currency: widget.currency,
     );
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.animateTo(
+    final ctrl = _tabScrollCtrls[nextTab];
+    if (alreadyOnTab && ctrl != null && ctrl.hasClients) {
+      ctrl.animateTo(
         0,
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
@@ -1023,118 +1045,9 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     );
   }
 
-  Widget _buildScrollableBody(
-    BuildContext context,
-    Palette palette, {
-    required bool compact,
-  }) {
-    Widget body;
-    if (_tab == 'smart_money') {
-      body = InvestmentSmartMoneyCinemaPage(
-        api: widget.api,
-        asOf: _asOf,
-        isAuthenticated: widget.isAuthenticated,
-        initialSubTab: _smartMoneyInitialSubTab,
-        initialGuruId: _smartMoneyInitialGuruId,
-        onOpenStockResearch: _openStockSheet,
-        onOpenPortfolioOrLogin: () {
-          if (widget.isAuthenticated) {
-            _selectTab('wealth');
-          } else {
-            widget.onRequestLogin();
-          }
-        },
-      );
-    } else if (_tab == 'plan') {
-      body = InvestmentFireLifecyclePage(
-        api: widget.api,
-        isAuthenticated: widget.isAuthenticated,
-        onRequestLogin: widget.onRequestLogin,
-        initialCapitalUsd: _urlPlanCapUsd,
-        initialSpendUsd: _urlPlanSpendUsd,
-        initialTaxMode: _urlPlanTaxMode,
-        initialFlexBear: _urlPlanFlexBear,
-        onSyncGoalToWealth: (targetCapitalUsd, annualSpendUsd, retireAge) {
-          setState(() {
-            _syncedGoalNavUsd = targetCapitalUsd;
-            _syncedGoalRetireAge = retireAge;
-            _syncedPlan = {
-              ...?_syncedPlan,
-              'targetCapitalUsd': targetCapitalUsd,
-              'annualSpendUsd': annualSpendUsd,
-              'retireAge': retireAge,
-              'revision': DateTime.now().millisecondsSinceEpoch,
-            };
-          });
-          _selectTab('wealth');
-        },
-        onSyncPlanToWealth: (planMap) {
-          setState(() {
-            _syncedGoalNavUsd = nullableNumber(planMap['targetCapitalUsd']);
-            _syncedGoalRetireAge = nullableNumber(planMap['retireAge'])?.round();
-            _syncedPlan = {
-              ...planMap,
-              'revision': DateTime.now().millisecondsSinceEpoch,
-            };
-          });
-          _selectTab('wealth');
-        },
-      );
-    } else if (_tab == 'wealth') {
-      body = InvestmentPortfolioCinemaPage(
-        api: widget.api,
-        palette: palette,
-        asOf: _asOf,
-        isAuthenticated: widget.isAuthenticated,
-        userEmail: widget.userEmail,
-        onRequestLogin: widget.onRequestLogin,
-        onLogout: widget.onLogout,
-        onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
-        onJumpToFireTab: () => _selectTab('plan'),
-        onJumpToPulseTab: () => _selectTab('pulse'),
-        onJumpToSmartMoneyTab: () => _selectTab('smart_money'),
-        onOpenMcpConnector: () => _openMcpConnector(
-          initialTab: widget.isAuthenticated ? 'private_key' : 'claude',
-        ),
-        onLanguage: widget.onLanguage,
-        onSwitchAccount: widget.onSwitchAccount,
-        onUpdatePassword: widget.onUpdatePassword,
-        onCreatePairCode: widget.onCreatePairCode,
-        onExploreGuru: (gid) {
-          setState(() => _smartMoneyInitialGuruId = gid);
-          _selectTab('smart_money', smartSub: 'gurus');
-        },
-        prefillTargetNavUsd: _syncedGoalNavUsd,
-        prefillRetireAge: _syncedGoalRetireAge,
-        syncedPlan: _syncedPlan,
-      );
-    } else if (_tab == 'admin' && _isAdmin) {
-      body = _RetentionAdminBoard(api: widget.api, palette: palette);
-    } else {
-      body = InvestmentRadarHomePage(
-        api: widget.api,
-        palette: palette,
-        asOf: _asOf,
-        isAuthenticated: widget.isAuthenticated,
-        initialEngine: _radarInitialEngine,
-        onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
-        onJumpToFireTab: () => _selectTab('plan'),
-        onOpenPortfolioOrLogin: () {
-          if (widget.isAuthenticated) {
-            _selectTab('wealth');
-          } else {
-            widget.onRequestLogin();
-          }
-        },
-        crisisSelection: _crisisSelection,
-        ctaSelection: _ctaSelection,
-        onCrisisSelection: (sel) => _crisisSelection = sel,
-        onCtaSelection: (sel) => _ctaSelection = sel,
-      );
-    }
-
+  Widget _wrapTabScroll(String tabId, Widget child, bool compact) {
     return SingleChildScrollView(
-      controller: _scrollCtrl,
+      controller: _tabScrollCtrls[tabId],
       padding: EdgeInsets.fromLTRB(
         compact ? 14 : 20,
         compact ? 6 : 16,
@@ -1144,9 +1057,141 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1320),
-          child: body,
+          child: child,
         ),
       ),
+    );
+  }
+
+  Widget _buildScrollableBody(
+    BuildContext context,
+    Palette palette, {
+    required bool compact,
+  }) {
+    final tabOrder = <String>['wealth', 'plan', 'pulse', 'smart_money', 'admin'];
+    final activeIndex = switch (_tab) {
+      'wealth' => 0,
+      'plan' => 1,
+      'pulse' => 2,
+      'smart_money' => 3,
+      'admin' => _isAdmin ? 4 : 0,
+      _ => 2,
+    };
+    _mountedTabs.add(tabOrder[activeIndex]);
+
+    Widget buildSlot(String id) {
+      if (!_mountedTabs.contains(id)) return const SizedBox.shrink();
+      final Widget page = switch (id) {
+        'wealth' => InvestmentPortfolioCinemaPage(
+          key: ValueKey('wealth-tab-${widget.isAuthenticated}-${widget.userEmail}'),
+          api: widget.api,
+          palette: palette,
+          asOf: _asOf,
+          isAuthenticated: widget.isAuthenticated,
+          userEmail: widget.userEmail,
+          onRequestLogin: widget.onRequestLogin,
+          onLogout: widget.onLogout,
+          onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
+          onJumpToFireTab: () => _selectTab('plan'),
+          onJumpToPulseTab: () => _selectTab('pulse'),
+          onJumpToSmartMoneyTab: () => _selectTab('smart_money'),
+          onOpenMcpConnector: () => _openMcpConnector(
+            initialTab: widget.isAuthenticated ? 'private_key' : 'claude',
+          ),
+          onLanguage: widget.onLanguage,
+          onSwitchAccount: widget.onSwitchAccount,
+          onUpdatePassword: widget.onUpdatePassword,
+          onCreatePairCode: widget.onCreatePairCode,
+          onExploreGuru: (gid) {
+            setState(() => _smartMoneyInitialGuruId = gid);
+            _selectTab('smart_money', smartSub: 'gurus');
+          },
+          prefillTargetNavUsd: _syncedGoalNavUsd,
+          prefillRetireAge: _syncedGoalRetireAge,
+          syncedPlan: _syncedPlan,
+        ),
+        'plan' => InvestmentFireLifecyclePage(
+          key: const ValueKey('plan-tab'),
+          api: widget.api,
+          isAuthenticated: widget.isAuthenticated,
+          onRequestLogin: widget.onRequestLogin,
+          initialCapitalUsd: _urlPlanCapUsd,
+          initialSpendUsd: _urlPlanSpendUsd,
+          initialTaxMode: _urlPlanTaxMode,
+          initialFlexBear: _urlPlanFlexBear,
+          onSyncGoalToWealth: (targetCapitalUsd, annualSpendUsd, retireAge) {
+            setState(() {
+              _syncedGoalNavUsd = targetCapitalUsd;
+              _syncedGoalRetireAge = retireAge;
+              _syncedPlan = {
+                ...?_syncedPlan,
+                'targetCapitalUsd': targetCapitalUsd,
+                'annualSpendUsd': annualSpendUsd,
+                'retireAge': retireAge,
+                'revision': DateTime.now().millisecondsSinceEpoch,
+              };
+            });
+            _selectTab('wealth');
+          },
+          onSyncPlanToWealth: (planMap) {
+            setState(() {
+              _syncedGoalNavUsd = nullableNumber(planMap['targetCapitalUsd']);
+              _syncedGoalRetireAge = nullableNumber(planMap['retireAge'])?.round();
+              _syncedPlan = {
+                ...planMap,
+                'revision': DateTime.now().millisecondsSinceEpoch,
+              };
+            });
+            _selectTab('wealth');
+          },
+        ),
+        'smart_money' => InvestmentSmartMoneyCinemaPage(
+          key: const ValueKey('smart-money-tab'),
+          api: widget.api,
+          asOf: _asOf,
+          isAuthenticated: widget.isAuthenticated,
+          initialSubTab: _smartMoneyInitialSubTab,
+          initialGuruId: _smartMoneyInitialGuruId,
+          onOpenStockResearch: _openStockSheet,
+          onOpenPortfolioOrLogin: () {
+            if (widget.isAuthenticated) {
+              _selectTab('wealth');
+            } else {
+              widget.onRequestLogin();
+            }
+          },
+        ),
+        'admin' => _isAdmin
+            ? _RetentionAdminBoard(api: widget.api, palette: palette)
+            : const SizedBox.shrink(),
+        _ => InvestmentRadarHomePage(
+          key: const ValueKey('pulse-tab'),
+          api: widget.api,
+          palette: palette,
+          asOf: _asOf,
+          isAuthenticated: widget.isAuthenticated,
+          initialEngine: _radarInitialEngine,
+          onOpenTickerSnapshot: (sym) => _openStockSheet(sym),
+          onJumpToFireTab: () => _selectTab('plan'),
+          onOpenPortfolioOrLogin: () {
+            if (widget.isAuthenticated) {
+              _selectTab('wealth');
+            } else {
+              widget.onRequestLogin();
+            }
+          },
+          crisisSelection: _crisisSelection,
+          ctaSelection: _ctaSelection,
+          onCrisisSelection: (sel) => _crisisSelection = sel,
+          onCtaSelection: (sel) => _ctaSelection = sel,
+        ),
+      };
+      return _wrapTabScroll(id, page, compact);
+    }
+
+    return IndexedStack(
+      index: activeIndex,
+      children: tabOrder.map(buildSlot).toList(),
     );
   }
 }

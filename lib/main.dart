@@ -28175,6 +28175,12 @@ class ApiClient {
 
   static const Duration _requestTimeout = Duration(seconds: 95);
   static const Duration _retryDelay = Duration(milliseconds: 450);
+  static const Duration _publicCacheTtl = Duration(seconds: 120);
+  static const int _publicCacheMaxEntries = 160;
+
+  final Map<String, ({Map<String, dynamic> data, DateTime expiresAt})>
+  _publicGetCache = {};
+  final Map<String, Future<Map<String, dynamic>>> _publicInFlight = {};
 
   final String Function() _accessTokenProvider;
   final String sessionUserId;
@@ -28296,6 +28302,44 @@ class ApiClient {
     final resolvedPath = _resolvePublicReadPath(path);
     final uri = apiUri(resolvedPath);
     final isPublic = resolvedPath.startsWith('/api/public/');
+    final bypassCache =
+        resolvedPath.contains('refresh=1') ||
+        resolvedPath.contains('refresh=true') ||
+        resolvedPath.contains('force=1');
+
+    if (isPublic && !bypassCache) {
+      final cached = _publicGetCache[resolvedPath];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.data;
+      }
+      final inflight = _publicInFlight[resolvedPath];
+      if (inflight != null) {
+        return inflight;
+      }
+      final future = _sendWithAuthRetry(
+        (token) => http.get(uri, headers: _getHeadersFor('')),
+        retryTransient: true,
+      ).then((response) {
+        final decoded = _decodeObject(response);
+        if (_publicGetCache.length >= _publicCacheMaxEntries) {
+          _publicGetCache.remove(_publicGetCache.keys.first);
+        }
+        _publicGetCache[resolvedPath] = (
+          data: decoded,
+          expiresAt: DateTime.now().add(_publicCacheTtl),
+        );
+        return decoded;
+      });
+      _publicInFlight[resolvedPath] = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_publicInFlight[resolvedPath], future)) {
+          _publicInFlight.remove(resolvedPath);
+        }
+      }
+    }
+
     final response = await _sendWithAuthRetry(
       (token) => http.get(uri, headers: _getHeadersFor(isPublic ? '' : token)),
       retryTransient: true,

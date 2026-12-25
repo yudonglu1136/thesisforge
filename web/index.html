@@ -54,6 +54,7 @@
 
   <title>ThesisForge</title>
   <link rel="manifest" href="manifest.json?v=20261119">
+  <link rel="preload" href="flutter_bootstrap.js?v=flutter-cache-migration-v9" as="script">
   <style>
     html,
     body {
@@ -414,7 +415,7 @@
         return;
       }
 
-      const release = 'flutter-cache-migration-v8';
+      const release = 'flutter-cache-migration-v9';
       const migrationKey = `guru-cache-migration:${release}`;
       const loadingShell = document.getElementById('app-loading-shell');
       let loadingShellRemoved = false;

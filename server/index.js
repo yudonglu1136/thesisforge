@@ -32,7 +32,10 @@ import {
   mountUserEntitlementRoutes
 } from "./auth/entitlements.js";
 import { mountAdminTelemetryRoutes } from "./analytics/retentionTelemetry.js";
-import { mountPublicTerminalRoutes } from "./publicTerminalRoutes.js";
+import {
+  mountPublicTerminalRoutes,
+  startPublicTerminalWarmup
+} from "./publicTerminalRoutes.js";
 import { mountPortfolioGoalsRoutes } from "./portfolioGoalsRoutes.js";
 import { mountUserMcpKeyRoutes } from "./mcpApiKeys.js";
 import {
@@ -1040,4 +1043,8 @@ if (process.env.SUPABASE_KEEPALIVE_ENABLED !== "false") {
 
 if (process.env.ENABLE_WEEKLY_DIGEST_CRON !== "false") {
   startWeeklyDigestScheduler({ loadPortfolioDashboard });
+}
+
+if (process.env.PUBLIC_TERMINAL_WARMUP !== "false" && process.env.NODE_ENV !== "test") {
+  startPublicTerminalWarmup({ getInvestmentService: () => activeInvestmentService });
 }

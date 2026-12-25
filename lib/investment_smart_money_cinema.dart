@@ -2468,16 +2468,31 @@ class _InvestmentSmartMoneyCinemaPageState
                 ),
               ),
               SizedBox(
-                width: 72,
-                child: Text(
-                  _usdM(row['netChangeValueM']),
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: deltaColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                width: 78,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _usdM(row['netChangeValueM']),
+                      textAlign: TextAlign.right,
+                      style: TextStyle(
+                        color: deltaColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (compact && ownPct != null)
+                      Text(
+                        '${_mode == 'inst_active' ? context.tr('主动', 'Act') : context.tr('机构', 'All')} ${ownPct.toStringAsFixed(1)}%',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          color: CinemaColors.faint,
+                          fontSize: 10,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
                 ),
               ),
               if (!compact) ...[
@@ -2494,7 +2509,7 @@ class _InvestmentSmartMoneyCinemaPageState
                   ),
                 ),
                 SizedBox(
-                  width: 58,
+                  width: 62,
                   child: Text(
                     ownPct != null ? '${ownPct.toStringAsFixed(1)}%' : '—',
                     textAlign: TextAlign.right,
@@ -2536,7 +2551,7 @@ class _InvestmentSmartMoneyCinemaPageState
                   ),
                 ),
                 SizedBox(
-                  width: 72,
+                  width: 78,
                   child: Text(
                     context.tr('净变动额', 'Net Δ'),
                     textAlign: TextAlign.right,
@@ -2561,9 +2576,11 @@ class _InvestmentSmartMoneyCinemaPageState
                     ),
                   ),
                   SizedBox(
-                    width: 58,
+                    width: 62,
                     child: Text(
-                      context.tr('持股比', 'Held %'),
+                      _mode == 'inst_active'
+                          ? context.tr('主动占比', 'Active %')
+                          : context.tr('全量持股', 'All Held %'),
                       textAlign: TextAlign.right,
                       style: const TextStyle(
                         color: CinemaColors.muted,
@@ -2712,13 +2729,114 @@ class _InvestmentSmartMoneyCinemaPageState
             )
           else ...[
             if (history.length >= 2) ...[
-              Text(
-                context.tr('历季机构持股占比 (%)', 'Quarterly Institutional Ownership (%)'),
-                style: const TextStyle(
-                  color: CinemaColors.muted,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                ),
+              Builder(
+                builder: (_) {
+                  final isActiveScope = _mode == 'inst_active';
+                  final latestOwn =
+                      nullableNumber(row['institutionalOwnershipPct']) ??
+                      nullableNumber(history.last['institutionalOwnershipPct']);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                isActiveScope
+                                    ? context.tr(
+                                        '主动机构持股占比 (%)',
+                                        'Active Managers Ownership (%)',
+                                      )
+                                    : context.tr(
+                                        '全市场 13F 持股占比 (%)',
+                                        'All 13F Institutional Ownership (%)',
+                                      ),
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              if (latestOwn != null) ...[
+                                const SizedBox(width: 7),
+                                _pillTag(
+                                  '${latestOwn.toStringAsFixed(1)}%',
+                                  isActiveScope
+                                      ? CinemaColors.sky
+                                      : CinemaColors.mintGlow,
+                                ),
+                              ],
+                            ],
+                          ),
+                          InkWell(
+                            key: ValueKey('smart-13f-scope-switch-$sym'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () {
+                              setState(() {
+                                _mode = isActiveScope
+                                    ? 'inst_all'
+                                    : 'inst_active';
+                              });
+                              unawaited(_load13fData());
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                ),
+                              ),
+                              child: Text(
+                                isActiveScope
+                                    ? context.tr(
+                                        '看全市场 13F (含被动) →',
+                                        'Switch to All 13F →',
+                                      )
+                                    : context.tr(
+                                        '看纯主动基金口径 →',
+                                        'Switch to Active Only →',
+                                      ),
+                                style: const TextStyle(
+                                  color: CinemaColors.sky,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        isActiveScope
+                            ? context.tr(
+                                '仅统计 2,223 家纯主动管理基金占总股本比例（已剔除 Vanguard / BlackRock / State Street 等被动指数巨头）。',
+                                'Tracks 2,223 active-only funds as % of total shares (excludes passive giants like Vanguard, BlackRock & State Street).',
+                              )
+                            : context.tr(
+                                '覆盖全美 8,810 家 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
+                                'Covers all 8,810 SEC 13F filers (passive indexers + active funds) as % of total shares.',
+                              ),
+                        style: const TextStyle(
+                          color: CinemaColors.faint,
+                          fontSize: 10.5,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 8),
               SizedBox(

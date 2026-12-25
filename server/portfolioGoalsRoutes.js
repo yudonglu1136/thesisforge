@@ -691,15 +691,64 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
   };
 }
 
+const WEALTH_COCKPIT_CACHE_TTL_MS = 30_000;
+const wealthCockpitCache = new Map();
+const wealthCockpitInFlight = new Map();
+
+function wealthCacheKeyFor(user) {
+  return String(user?.id || user?.email || "").trim().toLowerCase();
+}
+
+export function invalidateWealthCockpitCache(user) {
+  const key = wealthCacheKeyFor(user);
+  if (key) {
+    wealthCockpitCache.delete(key);
+    wealthCockpitInFlight.delete(key);
+  }
+}
+
 export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null } = {}) {
   app.get("/api/portfolio/wealth-cockpit", async (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     try {
-      const payload = await buildWealthCockpitPayload({
+      const force =
+        request.query.refresh === "1" ||
+        request.query.refresh === "true" ||
+        request.query.force === "1";
+      const key = wealthCacheKeyFor(request.user);
+      if (!force && key) {
+        const hit = wealthCockpitCache.get(key);
+        if (hit && hit.expiresAt > Date.now()) {
+          response.json(hit.value);
+          return;
+        }
+        if (wealthCockpitInFlight.has(key)) {
+          response.json(await wealthCockpitInFlight.get(key));
+          return;
+        }
+      }
+      const flight = buildWealthCockpitPayload({
         user: request.user,
         loadPortfolioDashboard
       });
-      response.json(payload);
+      if (key) wealthCockpitInFlight.set(key, flight);
+      try {
+        const payload = await flight;
+        if (key) {
+          if (wealthCockpitCache.size >= 120) {
+            wealthCockpitCache.delete(wealthCockpitCache.keys().next().value);
+          }
+          wealthCockpitCache.set(key, {
+            value: payload,
+            expiresAt: Date.now() + WEALTH_COCKPIT_CACHE_TTL_MS
+          });
+        }
+        response.json(payload);
+      } finally {
+        if (key && wealthCockpitInFlight.get(key) === flight) {
+          wealthCockpitInFlight.delete(key);
+        }
+      }
     } catch (error) {
       response.status(500).json({ ok: false, error: "wealth_cockpit_failed", message: error.message });
     }
@@ -720,6 +769,7 @@ export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null }
     response.setHeader("Cache-Control", "private, no-store");
     try {
       const { goals, entitlements } = writeUserWealthGoals(request.user, request.body || {});
+      invalidateWealthCockpitCache(request.user);
       response.json({ ok: true, goals, entitlements });
     } catch (error) {
       response.status(400).json({ ok: false, error: "invalid_goals", message: error.message });
@@ -730,6 +780,7 @@ export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null }
     response.setHeader("Cache-Control", "private, no-store");
     try {
       const { goals, entitlements } = writeUserWealthGoals(request.user, request.body || {});
+      invalidateWealthCockpitCache(request.user);
       response.json({ ok: true, goals, entitlements });
     } catch (error) {
       response.status(400).json({ ok: false, error: "invalid_goals", message: error.message });
@@ -746,6 +797,7 @@ export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null }
     response.setHeader("Cache-Control", "private, no-store");
     try {
       const result = appendUserManualCashflow(request.user, request.body || {});
+      invalidateWealthCockpitCache(request.user);
       response.status(201).json({ ok: true, ...result });
     } catch (error) {
       response.status(400).json({ ok: false, error: "invalid_cashflow", message: error.message });
@@ -759,6 +811,7 @@ export function mountPortfolioGoalsRoutes(app, { loadPortfolioDashboard = null }
       response.status(404).json({ ok: false, error: "cashflow_not_found" });
       return;
     }
+    invalidateWealthCockpitCache(request.user);
     response.json({ ok: true, ...result });
   });
 

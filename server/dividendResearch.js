@@ -5,7 +5,7 @@ import { peekCachedFundamentalCompany } from './fundamentalResearch.js';
 
 export const DIVIDEND_RESEARCH_VERSION = 'dividend-research-v1';
 
-const DIVIDEND_CACHE_TTL_MS = 10 * 60_000;
+const DIVIDEND_CACHE_TTL_MS = 60 * 60_000;
 const dividendCaches = new WeakMap();
 const fallbackSourceKey = {};
 

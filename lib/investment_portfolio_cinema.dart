@@ -1024,7 +1024,7 @@ class _InvestmentPortfolioCinemaPageState
       (t: 'MSFT', n: 'Microsoft Corporation', c: 'equity', w: 14.5, pnlPct: 14.8, sh: 150),
       (t: 'DBMF', n: 'iMGP DBi Managed Futures', c: 'cta', w: 11.0, pnlPct: 6.4, sh: 1820),
       (t: 'TIP', n: 'US Treasury TIPS 2034 (2.1%)', c: 'tips', w: 8.5, pnlPct: 3.1, sh: 350),
-      (t: 'XNAS', n: 'Xtrackers Nasdaq 100 UCITS', c: 'equity', w: 3.5, pnlPct: 12.6, sh: 260),
+      (t: 'GOOGL', n: 'Alphabet Inc', c: 'equity', w: 3.5, pnlPct: 12.6, sh: 105),
     ];
     return specs.map((s) {
       final val = navUsd * (s.w / 100.0);

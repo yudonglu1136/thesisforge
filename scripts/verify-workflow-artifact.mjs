@@ -38,6 +38,29 @@ export function verifyWorkflowArtifact(output, expected) {
       fs.writeFileSync(bootstrapPath, stampedBootstrap);
     }
   }
+  // Content-hash tree-shaken MaterialIcons font & rewrite FontManifest.json so iOS/Safari/WeChat
+  // browsers NEVER hold stale icon subsets across deploys while enabling immutable 1-year caching.
+  const miFontPath = path.join(output, 'assets', 'fonts', 'MaterialIcons-Regular.otf');
+  const fontManifestPath = path.join(output, 'assets', 'FontManifest.json');
+  if (fs.existsSync(miFontPath) && fs.existsSync(fontManifestPath)) {
+    const fontHash = createHash('sha256')
+      .update(fs.readFileSync(miFontPath))
+      .digest('hex')
+      .slice(0, 10);
+    const hashedFile = `MaterialIcons-Regular.${fontHash}.otf`;
+    const hashedPath = path.join(output, 'assets', 'fonts', hashedFile);
+    if (!fs.existsSync(hashedPath)) {
+      fs.copyFileSync(miFontPath, hashedPath);
+    }
+    const rawManifest = fs.readFileSync(fontManifestPath, 'utf8');
+    const stampedManifest = rawManifest.replace(
+      /"fonts\/MaterialIcons-Regular\.otf"/g,
+      `"fonts/${hashedFile}"`,
+    );
+    if (stampedManifest !== rawManifest) {
+      fs.writeFileSync(fontManifestPath, stampedManifest);
+    }
+  }
   return metadata;
 }
 

@@ -64,13 +64,16 @@ class _CinemaStockResearchDialogState
   );
   final TextEditingController _alertEmailCtrl = TextEditingController();
   Timer? _suggestDebounce;
+  Timer? _secondaryWarmTimer;
 
   String _symbol = '';
   String _activeTab = 'financials'; // financials | dividends | institutions
-  String _statement = 'income'; // income | cashflow | balance
+  String _statement = 'income'; // income | cashflow | balance | ratios
+  String _chartStyle = 'bar'; // bar | line
   String _freq = 'annual'; // annual | quarterly
   String _instScope = 'all'; // all | active
   String _instAction = 'increased'; // increased | new | reduced | exited
+  final Map<String, Set<String>> _selectedMetricsByStmt = {};
 
   List<Map<String, dynamic>> _suggestions = const [];
   Map<String, dynamic>? _snapshot;
@@ -104,6 +107,7 @@ class _CinemaStockResearchDialogState
   @override
   void dispose() {
     _suggestDebounce?.cancel();
+    _secondaryWarmTimer?.cancel();
     _searchCtrl.dispose();
     _alertEmailCtrl.dispose();
     super.dispose();
@@ -134,13 +138,14 @@ class _CinemaStockResearchDialogState
     final sym = raw.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9.-]'), '');
     if (sym.isEmpty) return;
     final serial = ++_lookupSerial;
+    _secondaryWarmTimer?.cancel();
     _searchCtrl.text = sym;
     setState(() {
       _symbol = sym;
       _suggestions = const [];
       _loadingCore = true;
-      _loadingDiv = true;
-      _loadingInst = true;
+      _loadingDiv = false;
+      _loadingInst = false;
       _error = null;
       _snapshot = null;
       _fundamentals = null;
@@ -152,64 +157,122 @@ class _CinemaStockResearchDialogState
     });
     fireTelemetryEvent('stock_financials_open', tab: 'smart_money', detail: sym);
 
-    // Fetch snapshot + dynamic fundamentals in parallel first for instant render
-    final snapFuture = widget.api
-        .getJson('/api/public/ticker-snapshot/$sym')
-        .catchError((_) => <String, dynamic>{});
-    final fundFuture = widget.api
-        .getJson('/api/public/research/$sym/fundamentals')
-        .catchError((_) => <String, dynamic>{});
-    final divFuture = widget.api
-        .getJson('/api/public/research/$sym/dividends')
-        .catchError((_) => <String, dynamic>{});
-    final instAllFuture = widget.api
-        .getJson('/api/public/13f-insights/$sym?scope=all')
-        .catchError((_) => <String, dynamic>{});
-
-    final core = await Future.wait([snapFuture, fundFuture]);
-    if (!mounted || serial != _lookupSerial) return;
-    final snap = core[0];
-    final fund = core[1];
-    setState(() {
-      _snapshot = snap.isNotEmpty ? snap : null;
-      _fundamentals = fund.isNotEmpty && fund['ok'] != false ? fund : null;
-      _loadingCore = false;
-      if (_snapshot == null && _fundamentals == null) {
-        _error = context.tr(
-          '暂未收录 $sym 的美股财务数据，请尝试输入 NVDA / AAPL / MSFT 等美股代码。',
-          'No US equity facts found for $sym. Try NVDA, AAPL, MSFT, or COST.',
-        );
+    // Progressive fast-path: fire fundamentals + ticker-snapshot in parallel and
+    // unlock the UI the instant EITHER arrives, deferring dividends & 13F detail
+    // until core paints or the user clicks those tabs.
+    var coreSettled = 0;
+    void checkBothDone() {
+      coreSettled += 1;
+      if (coreSettled >= 2 && mounted && serial == _lookupSerial) {
+        setState(() {
+          _loadingCore = false;
+          if (_snapshot == null && _fundamentals == null) {
+            _error = context.tr(
+              '暂未收录 $sym 的美股财务数据，请尝试输入 NVDA / AAPL / MSFT 等美股代码。',
+              'No US equity facts found for $sym. Try NVDA, AAPL, MSFT, or COST.',
+            );
+          }
+        });
+        if (_activeTab == 'dividends') {
+          unawaited(_ensureDividendsLoaded(serial: serial));
+        } else if (_activeTab == 'institutions') {
+          unawaited(_ensureAllInstLoaded(serial: serial));
+        } else {
+          // Quietly warm secondary tabs after core paints without competing with first paint
+          _secondaryWarmTimer?.cancel();
+          _secondaryWarmTimer = Timer(const Duration(milliseconds: 550), () {
+            if (!mounted || serial != _lookupSerial) return;
+            unawaited(_ensureDividendsLoaded(serial: serial));
+            unawaited(_ensureAllInstLoaded(serial: serial));
+          });
+        }
       }
-    });
+    }
 
-    final secondary = await Future.wait([divFuture, instAllFuture]);
-    if (!mounted || serial != _lookupSerial) return;
-    setState(() {
-      _dividends = secondary[0].isNotEmpty && secondary[0]['ok'] != false
-          ? secondary[0]
-          : null;
-      _instDetailAll = secondary[1].isNotEmpty && secondary[1]['ok'] != false
-          ? secondary[1]
-          : null;
-      _loadingDiv = false;
-      _loadingInst = false;
-    });
+    unawaited(
+      widget.api
+          .getJson('/api/public/research/$sym/fundamentals')
+          .catchError((_) => <String, dynamic>{})
+          .then((fund) {
+            if (!mounted || serial != _lookupSerial) return;
+            if (fund.isNotEmpty && fund['ok'] != false) {
+              setState(() {
+                _fundamentals = fund;
+                _loadingCore = false;
+              });
+            }
+            checkBothDone();
+          }),
+    );
+
+    unawaited(
+      widget.api
+          .getJson('/api/public/ticker-snapshot/$sym')
+          .catchError((_) => <String, dynamic>{})
+          .then((snap) {
+            if (!mounted || serial != _lookupSerial) return;
+            if (snap.isNotEmpty && snap['ok'] != false) {
+              setState(() {
+                _snapshot = snap;
+                _loadingCore = false;
+              });
+            }
+            checkBothDone();
+          }),
+    );
+  }
+
+  Future<void> _ensureDividendsLoaded({int? serial}) async {
+    final s = serial ?? _lookupSerial;
+    if (_dividends != null || _loadingDiv || _symbol.isEmpty) return;
+    if (mounted) setState(() => _loadingDiv = true);
+    try {
+      final res = await widget.api.getJson(
+        '/api/public/research/$_symbol/dividends',
+      );
+      if (!mounted || s != _lookupSerial) return;
+      setState(() {
+        _dividends = res.isNotEmpty && res['ok'] != false ? res : null;
+        _loadingDiv = false;
+      });
+    } catch (_) {
+      if (mounted && s == _lookupSerial) setState(() => _loadingDiv = false);
+    }
+  }
+
+  Future<void> _ensureAllInstLoaded({int? serial}) async {
+    final s = serial ?? _lookupSerial;
+    if (_instDetailAll != null || _loadingInst || _symbol.isEmpty) return;
+    if (mounted) setState(() => _loadingInst = true);
+    try {
+      final res = await widget.api.getJson(
+        '/api/public/13f-insights/$_symbol?scope=all',
+      );
+      if (!mounted || s != _lookupSerial) return;
+      setState(() {
+        _instDetailAll = res.isNotEmpty && res['ok'] != false ? res : null;
+        _loadingInst = false;
+      });
+    } catch (_) {
+      if (mounted && s == _lookupSerial) setState(() => _loadingInst = false);
+    }
   }
 
   Future<void> _ensureActiveInstLoaded() async {
+    final s = _lookupSerial;
     if (_instDetailActive != null || _symbol.isEmpty) return;
     setState(() => _loadingInst = true);
     try {
       final res = await widget.api.getJson(
         '/api/public/13f-insights/$_symbol?scope=active',
       );
-      if (!mounted) return;
+      if (!mounted || s != _lookupSerial) return;
       setState(() {
         _instDetailActive = res.isNotEmpty && res['ok'] != false ? res : null;
         _loadingInst = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingInst = false);
+      if (mounted && s == _lookupSerial) setState(() => _loadingInst = false);
     }
   }
 
@@ -386,8 +449,13 @@ class _CinemaStockResearchDialogState
                             ],
                             onSelected: (tab) {
                               setState(() => _activeTab = tab);
-                              if (tab == 'institutions' && _instScope == 'active') {
-                                unawaited(_ensureActiveInstLoaded());
+                              if (tab == 'dividends') {
+                                unawaited(_ensureDividendsLoaded());
+                              } else if (tab == 'institutions') {
+                                unawaited(_ensureAllInstLoaded());
+                                if (_instScope == 'active') {
+                                  unawaited(_ensureActiveInstLoaded());
+                                }
                               }
                             },
                           ),
@@ -1123,26 +1191,126 @@ class _CinemaStockResearchDialogState
     return raw.take(maxCount).toList().reversed.toList();
   }
 
-  List<({String key, String zh, String en, Color color})> _statementSeriesDefs() {
-    return switch (_statement) {
+  List<_FinMetricDef> _statementSeriesDefs([String? stmtOverride]) {
+    final stmt = stmtOverride ?? _statement;
+    return switch (stmt) {
       'cashflow' => const [
-        (key: 'ncfo', zh: '经营现金流', en: 'Operating CF', color: CinemaColors.sky),
-        (key: 'fcf', zh: '自由现金流', en: 'Free Cash Flow', color: CinemaColors.mintGlow),
-        (key: 'capex', zh: '资本开支', en: 'CapEx', color: CinemaColors.amber),
-        (key: 'sbcomp', zh: '股权激励 SBC', en: 'SBC', color: CinemaColors.lilac),
+        (key: 'ncfo', zh: '经营现金流', en: 'Operating CF', color: CinemaColors.sky, isPercent: false, defaultOn: true),
+        (key: 'fcf', zh: '自由现金流', en: 'Free Cash Flow', color: CinemaColors.mintGlow, isPercent: false, defaultOn: true),
+        (key: 'capex', zh: '资本开支', en: 'CapEx', color: CinemaColors.amber, isPercent: false, defaultOn: true),
+        (key: 'sbcomp', zh: '股权激励 SBC', en: 'SBC', color: CinemaColors.lilac, isPercent: false, defaultOn: true),
+        (key: 'buyback_abs', zh: '净股份回购', en: 'Net Buybacks', color: Color(0xFF2DD4BF), isPercent: false, defaultOn: false),
+        (key: 'div_abs', zh: '现金分红', en: 'Cash Dividends', color: Color(0xFFF472B6), isPercent: false, defaultOn: false),
+        (key: 'depamor', zh: '折旧与摊销', en: 'D&A', color: Color(0xFF94A3B8), isPercent: false, defaultOn: false),
       ],
       'balance' => const [
-        (key: 'cashneq', zh: '现金与等价物', en: 'Cash & Equiv', color: CinemaColors.mintGlow),
-        (key: 'debt', zh: '总有息负债', en: 'Total Debt', color: CinemaColors.coral),
-        (key: 'equity', zh: '股东权益', en: 'Equity', color: CinemaColors.sky),
+        (key: 'cashneq', zh: '现金与等价物', en: 'Cash & Equiv', color: CinemaColors.mintGlow, isPercent: false, defaultOn: true),
+        (key: 'debt', zh: '总有息负债', en: 'Total Debt', color: CinemaColors.coral, isPercent: false, defaultOn: true),
+        (key: 'equity', zh: '股东权益', en: 'Equity', color: CinemaColors.sky, isPercent: false, defaultOn: true),
+        (key: 'assets', zh: '总资产', en: 'Total Assets', color: Color(0xFF60A5FA), isPercent: false, defaultOn: false),
+        (key: 'liabilities', zh: '总负债', en: 'Total Liabilities', color: Color(0xFFFB923C), isPercent: false, defaultOn: false),
+        (key: 'workingcapital', zh: '营运资本', en: 'Working Cap', color: CinemaColors.amber, isPercent: false, defaultOn: false),
+        (key: 'invcap', zh: '投入资本', en: 'Invested Cap', color: CinemaColors.lilac, isPercent: false, defaultOn: false),
+      ],
+      'ratios' => const [
+        (key: 'grossmargin', zh: '毛利率', en: 'Gross Margin', color: CinemaColors.amber, isPercent: true, defaultOn: true),
+        (key: 'opmargin', zh: '营业利润率', en: 'Op Margin', color: CinemaColors.lilac, isPercent: true, defaultOn: true),
+        (key: 'netmargin', zh: '净利率', en: 'Net Margin', color: CinemaColors.mintGlow, isPercent: true, defaultOn: true),
+        (key: 'fcfmargin', zh: 'FCF 利润率', en: 'FCF Margin', color: CinemaColors.sky, isPercent: true, defaultOn: true),
+        (key: 'roic', zh: '资本回报 ROIC', en: 'ROIC', color: Color(0xFF2DD4BF), isPercent: true, defaultOn: false),
+        (key: 'roe', zh: '净资产回报 ROE', en: 'ROE', color: Color(0xFFF472B6), isPercent: true, defaultOn: false),
       ],
       _ => const [
-        (key: 'revenue', zh: '营业收入', en: 'Revenue', color: CinemaColors.sky),
-        (key: 'gp', zh: '毛利润', en: 'Gross Profit', color: CinemaColors.amber),
-        (key: 'opinc', zh: '营业利润', en: 'Op Income', color: CinemaColors.lilac),
-        (key: 'netinccmn', zh: '归母净利润', en: 'Net Income', color: CinemaColors.mintGlow),
+        (key: 'revenue', zh: '营业收入', en: 'Revenue', color: CinemaColors.sky, isPercent: false, defaultOn: true),
+        (key: 'gp', zh: '毛利润', en: 'Gross Profit', color: CinemaColors.amber, isPercent: false, defaultOn: true),
+        (key: 'opinc', zh: '营业利润', en: 'Op Income', color: CinemaColors.lilac, isPercent: false, defaultOn: true),
+        (key: 'netinccmn', zh: '归母净利润', en: 'Net Income', color: CinemaColors.mintGlow, isPercent: false, defaultOn: true),
+        (key: 'ebitda', zh: 'EBITDA', en: 'EBITDA', color: Color(0xFF2DD4BF), isPercent: false, defaultOn: false),
+        (key: 'rnd', zh: '研发费用 R&D', en: 'R&D Expense', color: Color(0xFF38BDF8), isPercent: false, defaultOn: false),
+        (key: 'sgna', zh: '销售与管理费', en: 'SG&A', color: Color(0xFFFB923C), isPercent: false, defaultOn: false),
+        (key: 'opex', zh: '总营业费用', en: 'Total OpEx', color: Color(0xFFF472B6), isPercent: false, defaultOn: false),
+        (key: 'cor', zh: '营业成本', en: 'Cost of Rev', color: Color(0xFF94A3B8), isPercent: false, defaultOn: false),
       ],
     };
+  }
+
+  Set<String> _selectedKeysFor(String stmt) {
+    return _selectedMetricsByStmt.putIfAbsent(
+      stmt,
+      () => _statementSeriesDefs(stmt)
+          .where((d) => d.defaultOn)
+          .map((d) => d.key)
+          .toSet(),
+    );
+  }
+
+  void _toggleMetric(String key) {
+    setState(() {
+      final selected = _selectedKeysFor(_statement);
+      if (selected.contains(key)) {
+        if (selected.length > 1) {
+          selected.remove(key);
+        }
+      } else {
+        selected.add(key);
+      }
+    });
+  }
+
+  void _resetStatementMetrics() {
+    setState(() {
+      _selectedMetricsByStmt[_statement] = _statementSeriesDefs(_statement)
+          .where((d) => d.defaultOn)
+          .map((d) => d.key)
+          .toSet();
+    });
+  }
+
+  void _selectAllStatementMetrics(List<_FinMetricDef> availableDefs) {
+    setState(() {
+      _selectedMetricsByStmt[_statement] =
+          availableDefs.map((d) => d.key).toSet();
+    });
+  }
+
+  double? _metricValue(Map<String, dynamic> row, String key) {
+    switch (key) {
+      case 'capex':
+        final v = nullableNumber(row['capex']);
+        return v?.abs();
+      case 'buyback_abs':
+        final v = nullableNumber(row['ncfcommon']);
+        return v != null ? -v : null;
+      case 'div_abs':
+        final v = nullableNumber(row['ncfdiv']);
+        return v != null ? -v : null;
+      case 'opmargin':
+        final rev = nullableNumber(row['revenue']);
+        final op = nullableNumber(row['opinc']);
+        if (rev == null || op == null || rev.abs() < 1) return null;
+        return (op / rev) * 100.0;
+      case 'fcfmargin':
+        final rev = nullableNumber(row['revenue']);
+        final fcf = nullableNumber(row['fcf']);
+        if (rev == null || fcf == null || rev.abs() < 1) return null;
+        return (fcf / rev) * 100.0;
+      case 'grossmargin':
+      case 'ebitdamargin':
+      case 'netmargin':
+      case 'roic':
+      case 'roe':
+      case 'roa':
+        final v = nullableNumber(row[key]);
+        return v != null ? v * 100.0 : null;
+      default:
+        return nullableNumber(row[key]);
+    }
+  }
+
+  String _formatFinValue(double? v, bool isPercent) {
+    if (v == null || !v.isFinite) return '—';
+    if (isPercent) return '${v.toStringAsFixed(1)}%';
+    return formatCinemaStatementUsd(v);
   }
 
   String _periodLabel(Map<String, dynamic> row) {
@@ -1159,7 +1327,8 @@ class _CinemaStockResearchDialogState
 
   Widget _buildDynamicFinancialsSection(bool compact) {
     final rows = _financialRowsChrono();
-    final defs = _statementSeriesDefs();
+    final allDefs = _statementSeriesDefs();
+    final isPercentStmt = _statement == 'ratios';
 
     if (rows.isEmpty) {
       return CinemaGlassCard(
@@ -1175,17 +1344,31 @@ class _CinemaStockResearchDialogState
       );
     }
 
+    // Keep only metrics that have at least one non-null data point in the displayed window
+    final availableDefs = allDefs
+        .where((d) => rows.any((r) => _metricValue(r, d.key) != null))
+        .toList();
+    final usableDefs = availableDefs.isNotEmpty ? availableDefs : allDefs;
+    final selectedKeys = _selectedKeysFor(_statement);
+    var activeDefs = usableDefs
+        .where((d) => selectedKeys.contains(d.key))
+        .toList();
+    if (activeDefs.isEmpty) {
+      activeDefs = [usableDefs.first];
+    }
+
     final activeIdx = (_hoveredFinIdx != null && _hoveredFinIdx! < rows.length)
         ? _hoveredFinIdx!
         : rows.length - 1;
     final activeRow = rows[activeIdx];
     final prevRow = activeIdx > 0 ? rows[activeIdx - 1] : null;
+    final effectiveStyle = _chartStyle;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
-          spacing: 10,
+          spacing: 8,
           runSpacing: 8,
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -1206,36 +1389,196 @@ class _CinemaStockResearchDialogState
                 (
                   id: 'balance',
                   icon: Icons.account_balance_outlined,
-                  label: context.tr('资产负债表', 'Balance Sheet'),
+                  label: context.tr('资产负债', 'Balance'),
+                ),
+                (
+                  id: 'ratios',
+                  icon: Icons.percent_rounded,
+                  label: context.tr('利润率%', 'Margins %'),
                 ),
               ],
               onSelected: (v) => setState(() {
                 _statement = v;
+                _chartStyle = v == 'ratios' ? 'line' : 'bar';
                 _hoveredFinIdx = null;
               }),
             ),
-            CinemaSegmentedTabs(
-              selected: _freq,
-              items: [
-                (
-                  id: 'annual',
-                  icon: Icons.calendar_today_outlined,
-                  label: context.tr('年报 (10Y)', 'Annual'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CinemaSegmentedTabs(
+                  selected: _freq,
+                  items: [
+                    (
+                      id: 'annual',
+                      icon: Icons.calendar_today_outlined,
+                      label: context.tr('年报', 'Annual'),
+                    ),
+                    (
+                      id: 'quarterly',
+                      icon: Icons.grid_view_rounded,
+                      label: context.tr('季报', 'Quarterly'),
+                    ),
+                  ],
+                  onSelected: (v) => setState(() {
+                    _freq = v;
+                    _hoveredFinIdx = null;
+                  }),
                 ),
-                (
-                  id: 'quarterly',
-                  icon: Icons.grid_view_rounded,
-                  label: context.tr('季报 (12Q)', 'Quarterly'),
+                CinemaSegmentedTabs(
+                  selected: effectiveStyle,
+                  items: [
+                    (
+                      id: 'bar',
+                      icon: Icons.bar_chart_rounded,
+                      label: context.tr('柱图', 'Bar'),
+                    ),
+                    (
+                      id: 'line',
+                      icon: Icons.show_chart_rounded,
+                      label: context.tr('折线', 'Line'),
+                    ),
+                  ],
+                  onSelected: (v) => setState(() => _chartStyle = v),
                 ),
               ],
-              onSelected: (v) => setState(() {
-                _freq = v;
-                _hoveredFinIdx = null;
-              }),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        // Interactive Free Multi-Metric Selector Bar (Tap chips OR table rows below!)
+        CinemaGlassCard(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 10 : 14,
+            vertical: 10,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        '自由勾选对比科目（已选 ${activeDefs.length}/${usableDefs.length} 项 · 点下方表格行亦可切换）',
+                        'Select Metrics to Compare (${activeDefs.length}/${usableDefs.length} active · tap chips or table rows)',
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.muted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    key: const ValueKey('fin-metrics-reset'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: _resetStatementMetrics,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        context.tr('默认', 'Reset'),
+                        style: const TextStyle(
+                          color: CinemaColors.sky,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    key: const ValueKey('fin-metrics-all'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => _selectAllStatementMetrics(usableDefs),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      child: Text(
+                        context.tr('全选', 'All'),
+                        style: const TextStyle(
+                          color: CinemaColors.mintGlow,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: usableDefs.map((def) {
+                  final on = activeDefs.any((d) => d.key == def.key);
+                  return InkWell(
+                    key: ValueKey('fin-metric-chip-${def.key}'),
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => _toggleMetric(def.key),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: on
+                            ? def.color.withValues(alpha: 0.16)
+                            : Colors.white.withValues(alpha: 0.03),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: on
+                              ? def.color.withValues(alpha: 0.65)
+                              : CinemaColors.border,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: on
+                                  ? def.color
+                                  : def.color.withValues(alpha: 0.30),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            context.tr(def.zh, def.en),
+                            style: TextStyle(
+                              color: on ? CinemaColors.text : CinemaColors.muted,
+                              fontSize: 11.5,
+                              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                            ),
+                          ),
+                          if (on) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.check_rounded,
+                              size: 12,
+                              color: def.color,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
         CinemaGlassCard(
           padding: EdgeInsets.all(compact ? 12 : 16),
           child: Column(
@@ -1265,25 +1608,27 @@ class _CinemaStockResearchDialogState
                       ),
                     ),
                   ),
-                  for (final def in defs)
+                  for (final def in activeDefs)
                     Builder(
                       builder: (_) {
-                        final rawVal = nullableNumber(activeRow[def.key]);
-                        final val = def.key == 'capex' && rawVal != null
-                            ? rawVal.abs()
-                            : rawVal;
-                        final prevRaw = prevRow == null
+                        final val = _metricValue(activeRow, def.key);
+                        final prevVal = prevRow == null
                             ? null
-                            : nullableNumber(prevRow[def.key]);
-                        final prevVal = def.key == 'capex' && prevRaw != null
-                            ? prevRaw.abs()
-                            : prevRaw;
-                        final yoy = (val != null &&
-                                prevVal != null &&
-                                prevVal.abs() > 1e-6 &&
-                                _freq == 'annual')
-                            ? (val - prevVal) / prevVal.abs() * 100
-                            : null;
+                            : _metricValue(prevRow, def.key);
+                        String deltaStr = '';
+                        if (val != null &&
+                            prevVal != null &&
+                            _freq == 'annual') {
+                          if (def.isPercent) {
+                            final pp = val - prevVal;
+                            deltaStr =
+                                ' (${pp >= 0 ? '+' : ''}${pp.toStringAsFixed(1)}pp)';
+                          } else if (prevVal.abs() > 1e-6) {
+                            final yoy = (val - prevVal) / prevVal.abs() * 100;
+                            deltaStr =
+                                ' (${yoy >= 0 ? '+' : ''}${yoy.toStringAsFixed(0)}%)';
+                          }
+                        }
                         return Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1297,7 +1642,7 @@ class _CinemaStockResearchDialogState
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              '${context.tr(def.zh, def.en)}: ${formatCinemaStatementUsd(val)}${yoy != null ? ' (${yoy >= 0 ? '+' : ''}${yoy.toStringAsFixed(0)}%)' : ''}',
+                              '${context.tr(def.zh, def.en)}: ${_formatFinValue(val, def.isPercent)}$deltaStr',
                               style: const TextStyle(
                                 color: CinemaColors.text,
                                 fontSize: 11.5,
@@ -1313,7 +1658,7 @@ class _CinemaStockResearchDialogState
               ),
               const SizedBox(height: 12),
               SizedBox(
-                height: compact ? 200 : 230,
+                height: compact ? 204 : 234,
                 child: LayoutBuilder(
                   builder: (_, cc) {
                     void handleX(double dx) {
@@ -1339,9 +1684,12 @@ class _CinemaStockResearchDialogState
                         child: CustomPaint(
                           painter: _CinemaGroupedStatementPainter(
                             rows: rows,
-                            defs: defs,
+                            defs: activeDefs,
                             periodLabel: _periodLabel,
+                            valueOf: _metricValue,
                             activeIdx: activeIdx,
+                            isPercent: isPercentStmt,
+                            chartStyle: effectiveStyle,
                           ),
                           size: Size.infinite,
                         ),
@@ -1354,7 +1702,7 @@ class _CinemaStockResearchDialogState
           ),
         ),
         const SizedBox(height: 12),
-        // Statement Summary Table (newest first for reading)
+        // Full Interactive Statement Table (tap ANY row to toggle on/off in the chart above!)
         CinemaGlassCard(
           padding: const EdgeInsets.all(12),
           child: SingleChildScrollView(
@@ -1365,13 +1713,14 @@ class _CinemaStockResearchDialogState
                 return DataTable(
                   headingRowHeight: 34,
                   dataRowMinHeight: 34,
-                  dataRowMaxHeight: 38,
-                  columnSpacing: 20,
+                  dataRowMaxHeight: 40,
+                  columnSpacing: 18,
                   horizontalMargin: 8,
+                  showCheckboxColumn: false,
                   columns: [
                     DataColumn(
                       label: Text(
-                        context.tr('财务科目', 'Line Item'),
+                        context.tr('财务科目（点击勾选入图）', 'Line Item (Tap to Plot)'),
                         style: const TextStyle(
                           color: CinemaColors.muted,
                           fontSize: 11.5,
@@ -1393,28 +1742,52 @@ class _CinemaStockResearchDialogState
                         ),
                       ),
                   ],
-                  rows: defs.map((def) {
+                  rows: usableDefs.map((def) {
+                    final on = activeDefs.any((d) => d.key == def.key);
                     return DataRow(
+                      selected: on,
+                      color: WidgetStateProperty.resolveWith((states) {
+                        if (on) return def.color.withValues(alpha: 0.07);
+                        return Colors.transparent;
+                      }),
+                      onSelectChanged: (_) => _toggleMetric(def.key),
                       cells: [
                         DataCell(
                           Row(
+                            key: ValueKey('fin-table-row-${def.key}'),
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Container(
-                                width: 6,
-                                height: 6,
+                                width: 15,
+                                height: 15,
+                                alignment: Alignment.center,
                                 decoration: BoxDecoration(
-                                  color: def.color,
-                                  shape: BoxShape.circle,
+                                  color: on
+                                      ? def.color.withValues(alpha: 0.22)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: on ? def.color : CinemaColors.borderBright,
+                                    width: 1.2,
+                                  ),
                                 ),
+                                child: on
+                                    ? Icon(
+                                        Icons.check_rounded,
+                                        size: 11,
+                                        color: def.color,
+                                      )
+                                    : null,
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 7),
                               Text(
                                 context.tr(def.zh, def.en),
-                                style: const TextStyle(
-                                  color: CinemaColors.text,
+                                style: TextStyle(
+                                  color: on
+                                      ? CinemaColors.text
+                                      : CinemaColors.muted,
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
                                 ),
                               ),
                             ],
@@ -1423,16 +1796,15 @@ class _CinemaStockResearchDialogState
                         for (final r in tableRows)
                           DataCell(
                             Text(
-                              formatCinemaStatementUsd(
-                                def.key == 'capex' &&
-                                        nullableNumber(r[def.key]) != null
-                                    ? nullableNumber(r[def.key])!.abs()
-                                    : nullableNumber(r[def.key]),
+                              _formatFinValue(
+                                _metricValue(r, def.key),
+                                def.isPercent,
                               ),
-                              style: const TextStyle(
-                                color: CinemaColors.text,
+                              style: TextStyle(
+                                color: on ? CinemaColors.text : CinemaColors.muted,
                                 fontSize: 12,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                                fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                           ),
@@ -1854,16 +2226,68 @@ class _CinemaStockResearchDialogState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    context.tr(
-                      '历季机构持股比例趋势 (%)',
-                      'Quarterly Institutional Ownership Trend (%)',
-                    ),
-                    style: const TextStyle(
-                      color: CinemaColors.text,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  Builder(
+                    builder: (_) {
+                      final isActiveScope = _instScope == 'active';
+                      final latestOwn =
+                          nullableNumber(row['institutionalOwnershipPct']) ??
+                          nullableNumber(
+                            history.last['institutionalOwnershipPct'],
+                          );
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  isActiveScope
+                                      ? context.tr(
+                                          '主动机构持股比例趋势 (%)',
+                                          'Active Managers Ownership Trend (%)',
+                                        )
+                                      : context.tr(
+                                          '全市场 13F 机构持股比例趋势 (%)',
+                                          'All 13F Institutional Ownership Trend (%)',
+                                        ),
+                                  style: const TextStyle(
+                                    color: CinemaColors.text,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              if (latestOwn != null)
+                                _miniStatChip(
+                                  isActiveScope
+                                      ? context.tr('主动', 'Active')
+                                      : context.tr('全市场', 'All 13F'),
+                                  '${latestOwn.toStringAsFixed(1)}%',
+                                  isActiveScope
+                                      ? CinemaColors.sky
+                                      : CinemaColors.mintGlow,
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            isActiveScope
+                                ? context.tr(
+                                    '仅统计 2,223 家纯主动管理基金占总股本比例（不含 Vanguard / BlackRock 等被动指数巨头）。',
+                                    'Tracks 2,223 active-only funds as % of total shares (excludes passive giants).',
+                                  )
+                                : context.tr(
+                                    '覆盖全美 8,810 家 SEC 13F 机构（含被动 ETF 与主动基金）合计占总股本比例。',
+                                    'Covers all 8,810 SEC 13F institutions (passive + active) as % of total shares.',
+                                  ),
+                            style: const TextStyle(
+                              color: CinemaColors.faint,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
                   SizedBox(
@@ -2040,41 +2464,63 @@ class _CinemaStockResearchDialogState
 
 // ── CUSTOM PAINTERS FOR STOCK SHEET ────────────────────────────────────────────
 
+typedef _FinMetricDef = ({
+  String key,
+  String zh,
+  String en,
+  Color color,
+  bool isPercent,
+  bool defaultOn,
+});
+
 class _CinemaGroupedStatementPainter extends CustomPainter {
   _CinemaGroupedStatementPainter({
     required this.rows,
     required this.defs,
     required this.periodLabel,
+    required this.valueOf,
     required this.activeIdx,
+    this.isPercent = false,
+    this.chartStyle = 'bar',
   });
 
   final List<Map<String, dynamic>> rows;
-  final List<({String key, String zh, String en, Color color})> defs;
+  final List<_FinMetricDef> defs;
   final String Function(Map<String, dynamic>) periodLabel;
+  final double? Function(Map<String, dynamic>, String) valueOf;
   final int activeIdx;
+  final bool isPercent;
+  final String chartStyle;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (rows.isEmpty || defs.isEmpty) return;
-    const leftPad = 56.0;
-    const rightPad = 12.0;
-    const topPad = 10.0;
+    final leftPad = isPercent ? 48.0 : 56.0;
+    const rightPad = 14.0;
+    const topPad = 12.0;
     const bottomPad = 26.0;
     final plotW = math.max(1.0, size.width - leftPad - rightPad);
     final plotH = math.max(1.0, size.height - topPad - bottomPad);
 
-    var rawMin = 0.0;
-    var rawMax = 0.0;
+    var rawMin = isPercent ? double.infinity : 0.0;
+    var rawMax = isPercent ? double.negativeInfinity : 0.0;
     for (final r in rows) {
       for (final d in defs) {
-        final rawV = nullableNumber(r[d.key]);
-        if (rawV == null) continue;
-        final v = d.key == 'capex' ? rawV.abs() : rawV;
+        final v = valueOf(r, d.key);
+        if (v == null || !v.isFinite) continue;
         if (v < rawMin) rawMin = v;
         if (v > rawMax) rawMax = v;
       }
     }
-    if (rawMax == 0 && rawMin == 0) rawMax = 1e9;
+    if (!rawMin.isFinite || !rawMax.isFinite || (rawMax == 0 && rawMin == 0)) {
+      rawMin = 0;
+      rawMax = isPercent ? 50.0 : 1e9;
+    }
+    if (isPercent) {
+      final pad = math.max(3.0, (rawMax - rawMin) * 0.12);
+      rawMin = rawMin >= 0 ? math.max(0.0, rawMin - pad) : rawMin - pad;
+      rawMax = rawMax + pad;
+    }
     final scale = computeCinemaNiceScale(rawMin, rawMax, targetTicks: 5);
     final span = math.max(1e-9, scale.max - scale.min);
     double yFor(double v) => topPad + plotH * (1 - (v - scale.min) / span);
@@ -2090,7 +2536,9 @@ class _CinemaGroupedStatementPainter extends CustomPainter {
       canvas.drawLine(Offset(leftPad, y), Offset(leftPad + plotW, y), gridPaint);
       final tp = TextPainter(
         text: TextSpan(
-          text: formatCinemaStatementUsd(tick),
+          text: isPercent
+              ? '${tick.toStringAsFixed(0)}%'
+              : formatCinemaStatementUsd(tick),
           style: const TextStyle(
             color: CinemaColors.faint,
             fontSize: 10,
@@ -2102,63 +2550,112 @@ class _CinemaGroupedStatementPainter extends CustomPainter {
       tp.paint(canvas, Offset(leftPad - tp.width - 6, y - tp.height / 2));
     }
 
-    // Zero baseline
-    canvas.drawLine(
-      Offset(leftPad, zeroY),
-      Offset(leftPad + plotW, zeroY),
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.16)
-        ..strokeWidth = 1,
-    );
+    if (scale.min <= 0 && scale.max >= 0) {
+      canvas.drawLine(
+        Offset(leftPad, zeroY),
+        Offset(leftPad + plotW, zeroY),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.16)
+          ..strokeWidth = 1,
+      );
+    }
 
     final groupW = plotW / rows.length;
-    final innerPad = math.max(3.0, groupW * 0.14);
-    final barsRegionW = math.max(4.0, groupW - innerPad * 2);
-    final singleBarW = math.max(2.5, (barsRegionW - (defs.length - 1) * 2) / defs.length);
-
     final labelStep = rows.length <= 6 ? 1 : (rows.length / 5).ceil();
 
+    // Active period column band
+    if (activeIdx >= 0 && activeIdx < rows.length) {
+      final gx = leftPad + activeIdx * groupW;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(gx + 1, topPad, groupW - 2, plotH),
+          const Radius.circular(6),
+        ),
+        Paint()..color = Colors.white.withValues(alpha: 0.045),
+      );
+    }
+
+    if (chartStyle == 'line') {
+      // Multi-Series Luminous Glow Lines
+      for (final d in defs) {
+        final pts = <Offset>[];
+        Offset? activePt;
+        for (var i = 0; i < rows.length; i++) {
+          final v = valueOf(rows[i], d.key);
+          if (v == null || !v.isFinite) continue;
+          final pt = Offset(leftPad + (i + 0.5) * groupW, yFor(v));
+          pts.add(pt);
+          if (i == activeIdx) activePt = pt;
+        }
+        if (pts.length >= 2) {
+          paintCinemaGlowSeries(
+            canvas,
+            pts,
+            d.color,
+            strokeWidth: 2.1,
+            fillBottomY: defs.length == 1 ? (topPad + plotH) : null,
+            fillTopAlpha: defs.length == 1 ? 0.16 : 0.0,
+            terminalDot: true,
+          );
+        } else if (pts.length == 1) {
+          canvas.drawCircle(pts.first, 3.5, Paint()..color = d.color);
+        }
+        if (activePt != null) {
+          canvas.drawCircle(
+            activePt,
+            4.5,
+            Paint()..color = d.color.withValues(alpha: 0.28),
+          );
+          canvas.drawCircle(activePt, 2.8, Paint()..color = d.color);
+        }
+      }
+    } else {
+      // Grouped Gradient Bars
+      final innerPad = math.max(3.0, groupW * 0.12);
+      final barsRegionW = math.max(4.0, groupW - innerPad * 2);
+      final gap = defs.length > 5 ? 1.0 : 2.0;
+      final singleBarW = math.max(
+        2.0,
+        (barsRegionW - (defs.length - 1) * gap) / defs.length,
+      );
+
+      for (var i = 0; i < rows.length; i++) {
+        final gx = leftPad + i * groupW;
+        for (var s = 0; s < defs.length; s++) {
+          final d = defs[s];
+          final v = valueOf(rows[i], d.key);
+          if (v == null || !v.isFinite) continue;
+          final y = yFor(v);
+          final top = math.min(zeroY, y);
+          final h = math.max(1.5, (zeroY - y).abs());
+          final bx = gx + innerPad + s * (singleBarW + gap);
+          final rect = RRect.fromRectAndCorners(
+            Rect.fromLTWH(bx, top, singleBarW, h),
+            topLeft: v >= 0 ? const Radius.circular(3) : Radius.zero,
+            topRight: v >= 0 ? const Radius.circular(3) : Radius.zero,
+            bottomLeft: v < 0 ? const Radius.circular(3) : Radius.zero,
+            bottomRight: v < 0 ? const Radius.circular(3) : Radius.zero,
+          );
+          final alpha = i == activeIdx ? 0.96 : 0.72;
+          canvas.drawRRect(
+            rect,
+            Paint()
+              ..shader = ui.Gradient.linear(
+                Offset(0, top),
+                Offset(0, top + h),
+                [
+                  d.color.withValues(alpha: alpha),
+                  d.color.withValues(alpha: alpha * 0.45),
+                ],
+              ),
+          );
+        }
+      }
+    }
+
     for (var i = 0; i < rows.length; i++) {
-      final gx = leftPad + i * groupW;
-      if (i == activeIdx) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(gx + 1, topPad, groupW - 2, plotH),
-            const Radius.circular(6),
-          ),
-          Paint()..color = Colors.white.withValues(alpha: 0.04),
-        );
-      }
-
-      for (var s = 0; s < defs.length; s++) {
-        final d = defs[s];
-        final rawV = nullableNumber(rows[i][d.key]);
-        if (rawV == null) continue;
-        final v = d.key == 'capex' ? rawV.abs() : rawV;
-        final y = yFor(v);
-        final top = math.min(zeroY, y);
-        final h = math.max(1.5, (zeroY - y).abs());
-        final bx = gx + innerPad + s * (singleBarW + 2);
-        final rect = RRect.fromRectAndCorners(
-          Rect.fromLTWH(bx, top, singleBarW, h),
-          topLeft: v >= 0 ? const Radius.circular(3) : Radius.zero,
-          topRight: v >= 0 ? const Radius.circular(3) : Radius.zero,
-          bottomLeft: v < 0 ? const Radius.circular(3) : Radius.zero,
-          bottomRight: v < 0 ? const Radius.circular(3) : Radius.zero,
-        );
-        final alpha = i == activeIdx ? 0.96 : 0.72;
-        canvas.drawRRect(
-          rect,
-          Paint()
-            ..shader = ui.Gradient.linear(
-              Offset(0, top),
-              Offset(0, top + h),
-              [d.color.withValues(alpha: alpha), d.color.withValues(alpha: alpha * 0.45)],
-            ),
-        );
-      }
-
       if (i % labelStep == 0 || i == rows.length - 1) {
+        final gx = leftPad + i * groupW;
         final lbl = TextPainter(
           text: TextSpan(
             text: periodLabel(rows[i]),
@@ -2182,7 +2679,11 @@ class _CinemaGroupedStatementPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CinemaGroupedStatementPainter old) =>
-      old.rows != rows || old.defs != defs || old.activeIdx != activeIdx;
+      old.rows != rows ||
+      old.defs != defs ||
+      old.activeIdx != activeIdx ||
+      old.isPercent != isPercent ||
+      old.chartStyle != chartStyle;
 }
 
 class _CinemaYieldHistoryPainter extends CustomPainter {

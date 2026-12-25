@@ -171,7 +171,7 @@ test('retired webpage bookmarks return to Discover and retain only explicit lang
 });
 
 test('current Discover, research and DBMF CTA selection do not trigger retirement redirects', async () => {
-  const storage = new Map([['guru-cache-migration:flutter-cache-migration-v8', 'complete']]);
+  const storage = new Map([['guru-cache-migration:flutter-cache-migration-v9', 'complete']]);
   for (const route of ['/?view=discover', '/?view=research&valuation=PLTR', '/?view=strategies&cta=DBMF', '/ontology-business']) {
     const current = createBrowserHarness(`https://www.thesisforge.tech${route}`, storage);
     await runBoot(current);
