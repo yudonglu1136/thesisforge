@@ -92,6 +92,29 @@ void main() {
         isTrue,
       );
 
+      // Verify plain-language verdict, 3 human KPI cards, & 5-scenario buy/sell bar chart render immediately
+      expect(
+        find.byKey(const ValueKey('cta-plain-verdict-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('cta-plain-kpi-strip')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('cta-plain-scenario-bars')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('\$689.81'), findsWidgets);
+      expect(find.textContaining('\$716.98'), findsWidgets);
+      expect(find.textContaining('1.87x'), findsWidgets);
+
+      // Expand Quant Deep-Dive drawer to verify full Carver curves, 12Y backtest & 13F scale
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('cta-quant-details-toggle')),
+      );
+
       // Verify exact SPY 10D live KPIs & beacons from artifact
       expect(find.text('\$689.81'), findsWidgets);
       expect(find.text('-10.56'), findsOneWidget);
@@ -219,6 +242,18 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('CTA 系统化资金流雷达'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('cta-plain-verdict-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('cta-plain-scenario-bars')),
+        findsOneWidget,
+      );
+      await tapVisible(
+        tester,
+        find.byKey(const ValueKey('cta-quant-details-toggle')),
+      );
       expect(find.textContaining('已触发 · 历史第 11 次'), findsOneWidget);
       expect(find.textContaining('倒挂锁开启'), findsOneWidget);
       expect(

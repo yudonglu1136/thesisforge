@@ -188,6 +188,10 @@ void main() {
         findsOneWidget,
       );
       expect(
+        find.byKey(const ValueKey('crisis-shield-verdict-banner')),
+        findsOneWidget,
+      );
+      expect(
         find.byKey(const ValueKey('crisis-v2-workflow-grid')),
         findsOneWidget,
       );
@@ -205,6 +209,10 @@ void main() {
       expect(find.byKey(const ValueKey('crisis-v2-sizer')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('crisis-tail-surface-section')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-always-on-put-spotlight')),
         findsOneWidget,
       );
       expect(
@@ -255,7 +263,7 @@ void main() {
       expect(find.textContaining('9 / 60'), findsWidgets);
       // On 2026-11-25, 2026-11-20 already sold 50% T1 leaving the 50% Runner (27-02-19 $646P) -> MUST show RUNNER_ACTIVE, NOT amber ARMED!
       expect(find.textContaining('第二批 Runner 持有中 (50%)'), findsWidgets);
-      expect(find.textContaining('27-02-19 \$646 P'), findsOneWidget);
+      expect(find.textContaining('27-02-19 \$646 P'), findsWidgets);
       expect(find.textContaining('警戒 ARMED'), findsNothing);
 
       // Verify ZERO Wheel / Covered Call / Short Put / Plan D / Multi-Slot / unrelated LambdaClass clutter
@@ -439,7 +447,10 @@ void main() {
         find.byKey(const ValueKey('tail-surface-discipline-footer')),
         findsOneWidget,
       );
-      expect(find.textContaining('QQQ -15% Put 贵不贵？'), findsOneWidget);
+      expect(
+        find.textContaining('常态化买哪张期权？多贵？（1 张 / 100 股 QQQ）'),
+        findsOneWidget,
+      );
       expect(find.textContaining('一张占一手 QQQ 比例'), findsOneWidget);
       expect(find.textContaining('-15% Skew 偏度'), findsWidgets);
       expect(find.textContaining('VIX 期限结构'), findsOneWidget);
@@ -524,7 +535,18 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.textContaining('Daily Action Cockpit'), findsOneWidget);
-      expect(find.textContaining('Is QQQ -15% Put Cheap?'), findsOneWidget);
+      expect(
+        find.textContaining('Always-On Put: Which Contract & Cost (1 Ct / 100 QQQ)'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-shield-verdict-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('crisis-always-on-put-spotlight')),
+        findsOneWidget,
+      );
       expect(find.textContaining('Historical OPRA Replay'), findsOneWidget);
       expect(find.textContaining('Plan D'), findsNothing);
       expect(find.textContaining('PLAN D'), findsNothing);

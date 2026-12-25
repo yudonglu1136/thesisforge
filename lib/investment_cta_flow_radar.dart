@@ -44,6 +44,7 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
   String selectedDipModeId = 'dip_0pct';
   bool showAllBacktestEpisodes = false;
   bool showMethodology = false;
+  bool showQuantDetails = false;
   int hoverCurveIndex = -1;
   int loadSerial = 0;
 
@@ -267,39 +268,32 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
               pitScale: pitScale,
               liveExtended: doc['liveExtended'] == true,
             ),
-            const SizedBox(height: 14),
-            _buildKpiStrip(compact: compact, live: live),
-            const SizedBox(height: 14),
-            _buildSignalBeacons(
+            const SizedBox(height: 12),
+            _buildPlainVerdictBanner(
               compact: compact,
+              assetData: assetData,
+              live: live,
               signals: signals,
-              live: live,
             ),
-            const SizedBox(height: 16),
-            _buildModuleASurfaceAndMatrix(
+            const SizedBox(height: 12),
+            _buildPlainKpiCards(
               compact: compact,
-              wide: wide,
               assetData: assetData,
               live: live,
             ),
-            const SizedBox(height: 16),
-            _buildSignalBacktestSection(
+            const SizedBox(height: 12),
+            _buildPlainScenarioBars(
               compact: compact,
-              wide: wide,
               assetData: assetData,
+              live: live,
             ),
-            const SizedBox(height: 16),
-            _buildModuleBScorecardAndTimeline(
+            const SizedBox(height: 14),
+            _buildQuantDetailsDrawer(
               compact: compact,
               wide: wide,
               assetData: assetData,
-              evalWindow: evalWindow,
-            ),
-            const SizedBox(height: 16),
-            _buildMethodologyDrawer(
-              compact: compact,
-              wide: wide,
-              assetData: assetData,
+              live: live,
+              signals: signals,
               pitScale: pitScale,
               evalWindow: evalWindow,
             ),
@@ -318,13 +312,12 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
     required bool liveExtended,
   }) {
     final instCount = number(pitScale['trackedInstitutionCount']).round();
-    final latestTrendB = number(pitScale['latestCtaTrendCoreB']);
     final horizonLabel = selectedHorizon == '5D'
-        ? w('5D (1W) Shock Window', '5D（1 周）冲击窗口')
-        : w('10D (2W) Shock Window', '10D（2 周）冲击窗口');
+        ? w('1W (5D)', '1 周 (5D)')
+        : w('2W (10D)', '2 周 (10D)');
 
     return Container(
-      padding: EdgeInsets.all(compact ? 14 : 18),
+      padding: EdgeInsets.all(compact ? 14 : 16),
       decoration: BoxDecoration(
         color: _obsidian,
         borderRadius: BorderRadius.circular(14),
@@ -347,33 +340,14 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
                 ),
                 child: Text(
                   w(
-                    'ROB CARVER 6-SPEED EWMAC · ZERO-LOOKAHEAD OOS',
-                    'ROB CARVER 六速连续趋势 · 12 年零前视实证',
+                    'CUSTOM CTA FLOW RADAR · $instCount 13F FUNDS',
+                    '自建 CTA 资金流雷达 · $instCount 家 13F 机构口径',
                   ),
                   style: const TextStyle(
                     color: _mint,
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: _surfaceRaised,
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: _hairline),
-                ),
-                child: Text(
-                  w(
-                    '$instCount SEC 13F Trend Institutions (\$${latestTrendB.toStringAsFixed(1)}B Core Equity · T+45 PIT)',
-                    '$instCount 家 SEC 13F 趋势机构校准（\$${latestTrendB.toStringAsFixed(1)}B 权益底仓 · T+45 法定滞后）',
-                  ),
-                  style: TextStyle(
-                    color: p.muted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.3,
                   ),
                 ),
               ),
@@ -389,7 +363,7 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
                     border: Border.all(color: _sky.withValues(alpha: 0.4)),
                   ),
                   child: Text(
-                    w('LIVE TAIL EXTENDED', '实时行情动态延展'),
+                    w('LIVE MARKET EXTENDED', '实时行情更新'),
                     style: const TextStyle(
                       color: _sky,
                       fontSize: 10.5,
@@ -441,14 +415,14 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
             Flexible(
               child: Text(
                 w(
-                  'CTA Systematic Flow Radar',
+                  'CTA Flow Radar',
                   'CTA 系统化资金流雷达',
                 ),
                 style: TextStyle(
                   color: p.text,
-                  fontSize: compact ? 20 : 23,
+                  fontSize: compact ? 18 : 21,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
+                  letterSpacing: -0.3,
                 ),
               ),
             ),
@@ -493,16 +467,770 @@ class _CtaFlowRadarPanelState extends State<CtaFlowRadarPanel> {
         const SizedBox(height: 4),
         Text(
           w(
-            'Continuous volatility-targeted EWMAC(2/8..64/256) + 10% inertia buffer + Vol-Control (RV20/RV60) · As of $asOfDate · $horizonLabel',
-            '连续波动率调整 EWMAC(2/8..64/256) + 10% 惯性缓冲带 + 波动率目标基金（RV20/RV60）· 截至 $asOfDate · $horizonLabel',
+            'Estimates mechanical institutional buying & selling over the next $horizonLabel · As of $asOfDate',
+            '测算趋势基金与波动率基金未来 $horizonLabel 的机械买盘 / 卖盘与翻多拐点 · 截至 $asOfDate',
           ),
           style: TextStyle(
             color: p.muted,
-            fontSize: 12.5,
+            fontSize: 12.2,
             height: 1.35,
           ),
         ),
       ],
+    );
+  }
+
+  Map<String, dynamic> _curvePointForMove(
+    Map<String, dynamic> assetData,
+    num movePct,
+  ) {
+    final curve = asList(assetData['flowCurve']);
+    for (final raw in curve) {
+      final m = asMap(raw);
+      if ((number(m['movePct']) - movePct).abs() < 0.01) {
+        return m;
+      }
+    }
+    return const {};
+  }
+
+  double _scenarioFlowB(Map<String, dynamic> pt, {bool carverOnly = false}) {
+    final is5d = selectedHorizon == '5D';
+    final key = carverOnly
+        ? (is5d ? 'carver5dB' : 'carver10dB')
+        : (is5d ? 'combined5dB' : 'combined10dB');
+    return number(pt[key]).toDouble();
+  }
+
+  Widget _buildPlainVerdictBanner({
+    required bool compact,
+    required Map<String, dynamic> assetData,
+    required Map<String, dynamic> live,
+    required Map<String, dynamic> signals,
+  }) {
+    final primary = asMap(signals['primaryExhaustionBuy']);
+    final primaryActive = primary['active'] == true;
+    final triggerRank = nullableNumber(primary['currentTriggerRank'])?.round();
+    final fCarver = number(live['fCarver']);
+    final pctile = number(live['carverForecast12YrPercentile']);
+    final asym3 = number(live['marginalAsymmetry3Pct5d']);
+    final vixInverted = live['vixBackwardation'] == true;
+    final vixRatio = number(live['vixVix3mRatio']);
+
+    final is5d = selectedHorizon == '5D';
+    final flipPx = is5d
+        ? live['zeroNetFlowBreakeven5dPx']
+        : live['zeroNetFlowBreakeven10dPx'];
+
+    final ptFlat = _curvePointForMove(assetData, 0);
+    final ptUp3 = _curvePointForMove(assetData, 3);
+    final ptDrop3 = _curvePointForMove(assetData, -3);
+    final flatComb = ptFlat.isNotEmpty
+        ? _scenarioFlowB(ptFlat)
+        : number(
+            is5d ? live['flatInertia5dCombinedB'] : live['flatInertia10dCombinedB'],
+          ).toDouble();
+    final up3Comb = _scenarioFlowB(ptUp3);
+    final drop3Comb = _scenarioFlowB(ptDrop3);
+
+    final Color accent;
+    final IconData icon;
+    final String badgeText;
+    final String headline;
+    final String plainReason;
+
+    if (vixInverted) {
+      accent = _coral;
+      icon = Icons.warning_amber_rounded;
+      badgeText = w('VIX INVERTED · CAUTION', '波动倒挂 · 慎接飞刀');
+      headline = w(
+        'VIX term structure inverted (${vixRatio.toStringAsFixed(2)}) — systematic selling can cascade fast',
+        '波动率期现倒挂（比值 ${vixRatio.toStringAsFixed(2)}），下跌时机构抛盘易共振放大',
+      );
+      plainReason = w(
+        'If $selectedAsset drops -3% over $selectedHorizon, systematic flow hits ${_fmtSignedB(drop3Comb, decimals: 1)}. Cap leverage and scale in slowly instead of catching a falling knife.',
+        '若未来 $selectedHorizon 续跌 -3%，系统化资金流预计 ${_fmtSignedB(drop3Comb, decimals: 1)}；建议控制总杠杆、分批承接，切勿一次性重仓抄底。',
+      );
+    } else if (primaryActive) {
+      accent = _mint;
+      icon = Icons.bolt_rounded;
+      badgeText = w(
+        'SQUEEZE ACTIVE · #${triggerRank ?? 1} SIGNAL',
+        '空头耗尽 · 逼空信号已亮（第 ${triggerRank ?? 1} 次）',
+      );
+      headline = w(
+        'Institutional selling is nearly exhausted — upside short-covering is ${asym3.toStringAsFixed(1)}x downside supply',
+        '机构机械卖盘接近耗尽，向上逼空买盘是向下卖盘的 ${asym3.toStringAsFixed(1)} 倍',
+      );
+      plainReason = w(
+        'Positioning sits at the ${pctile.toStringAsFixed(0)}th 12Y percentile. A +3% rebound over $selectedHorizon pulls in ${_fmtSignedB(up3Comb, decimals: 1)} of buying vs ${_fmtSignedB(drop3Comb, decimals: 1)} on -3%.',
+        '趋势仓位已压至 12 年 ${pctile.toStringAsFixed(0)}% 低位；未来 $selectedHorizon 若涨 +3% 预计引发 ${_fmtSignedB(up3Comb, decimals: 1)} 买盘，跌 -3% 仅 ${_fmtSignedB(drop3Comb, decimals: 1)}。',
+      );
+    } else if (flatComb > 0 && drop3Comb >= 0) {
+      accent = _mint;
+      icon = Icons.trending_up_rounded;
+      badgeText = w('BUYING TAILWIND · VIX SAFE', '机构回补顺风 · VIX 安全');
+      headline = w(
+        'Systematic funds auto-buy on flat or up markets — even a -3% dip triggers no forced stampede',
+        '横盘和上涨都在自动买入，小跌 -3% 也不易引发机构踩踏抛售',
+      );
+      plainReason = w(
+        'Over the next $selectedHorizon: flat (0%) brings ${_fmtSignedB(flatComb, decimals: 1)}, +3% brings ${_fmtSignedB(up3Comb, decimals: 1)}, and -3% still stays at ${_fmtSignedB(drop3Comb, decimals: 1)}.',
+        '未来 $selectedHorizon 即使横盘（0%）机构也将自动净买 ${_fmtSignedB(flatComb, decimals: 1)}，涨 +3% 买盘扩至 ${_fmtSignedB(up3Comb, decimals: 1)}，跌 -3% 仍为 ${_fmtSignedB(drop3Comb, decimals: 1)}。',
+      );
+    } else if (fCarver < -3 && asym3 >= 1.8) {
+      accent = _amber;
+      icon = Icons.track_changes_rounded;
+      badgeText = w('LIGHT POSITIONING · ASYMMETRIC UP', '仓位偏轻 · 涨易引发回补');
+      headline = w(
+        'CTA positioning is light (${pctile.toStringAsFixed(0)}th pct) — upside buying beats downside selling by ${asym3.toStringAsFixed(1)}x',
+        '机构仓位偏轻（12 年 ${pctile.toStringAsFixed(0)}% 分位），上涨触发的回补买盘远大于下跌抛压',
+      );
+      plainReason = w(
+        'Next $selectedHorizon: +3% triggers ${_fmtSignedB(up3Comb, decimals: 1)} vs -3% ${_fmtSignedB(drop3Comb, decimals: 1)}. Breaking ${nullableNumber(flipPx) != null ? _fmtPrice(flipPx) : 'the flip price'} flips flow sustainably positive.',
+        '未来 $selectedHorizon 涨 +3% 净流 ${_fmtSignedB(up3Comb, decimals: 1)}，跌 -3% 净流 ${_fmtSignedB(drop3Comb, decimals: 1)}（买卖比 ${asym3.toStringAsFixed(1)}x）；突破 ${nullableNumber(flipPx) != null ? _fmtPrice(flipPx) : '翻多价'} 后转持续买盘。',
+      );
+    } else if (fCarver < 0) {
+      accent = _amber;
+      icon = Icons.balance_rounded;
+      badgeText = w('DEFENSIVE BIAS · WATCH FLIP', '机构偏保守 · 关注翻多价');
+      headline = w(
+        'Trend funds remain cautious — watch for price breaking above the net-buy flip level',
+        '趋势基金整体偏保守，需反弹站上翻多价才会开启连续回补',
+      );
+      plainReason = w(
+        'Next $selectedHorizon: flat ${_fmtSignedB(flatComb, decimals: 1)}, +3% ${_fmtSignedB(up3Comb, decimals: 1)}, -3% ${_fmtSignedB(drop3Comb, decimals: 1)}.',
+        '未来 $selectedHorizon 预估：横盘 ${_fmtSignedB(flatComb, decimals: 1)} · 涨 +3% ${_fmtSignedB(up3Comb, decimals: 1)} · 跌 -3% ${_fmtSignedB(drop3Comb, decimals: 1)}。',
+      );
+    } else {
+      accent = _sky;
+      icon = Icons.verified_outlined;
+      badgeText = w('STEADY UPTREND · SUPPORTIVE', '多头平稳 · 机构托底');
+      headline = w(
+        'Trend funds sit comfortably long — mechanical buying supports normal pullbacks',
+        '机构处于顺势多头区间，VIX 升水安全，正常波动下买盘托底',
+      );
+      plainReason = w(
+        'Next $selectedHorizon: flat ${_fmtSignedB(flatComb, decimals: 1)}, +3% ${_fmtSignedB(up3Comb, decimals: 1)}, -3% ${_fmtSignedB(drop3Comb, decimals: 1)}.',
+        '未来 $selectedHorizon 预估：横盘 ${_fmtSignedB(flatComb, decimals: 1)} · 涨 +3% ${_fmtSignedB(up3Comb, decimals: 1)} · 跌 -3% ${_fmtSignedB(drop3Comb, decimals: 1)}。',
+      );
+    }
+
+    return Container(
+      key: const ValueKey('cta-plain-verdict-banner'),
+      padding: EdgeInsets.all(compact ? 13 : 16),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: accent.withValues(alpha: 0.5), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: accent.withValues(alpha: 0.65)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 13.5, color: accent),
+                    const SizedBox(width: 5),
+                    Text(
+                      badgeText,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                w('3-Second Plain Verdict', '一句话结论'),
+                style: TextStyle(
+                  color: p.muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            headline,
+            style: TextStyle(
+              color: p.text,
+              fontSize: compact ? 14.5 : 16,
+              fontWeight: FontWeight.w800,
+              height: 1.32,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            plainReason,
+            style: TextStyle(
+              color: p.muted,
+              fontSize: 12.2,
+              height: 1.42,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlainKpiCards({
+    required bool compact,
+    required Map<String, dynamic> assetData,
+    required Map<String, dynamic> live,
+  }) {
+    final spot = _fmtPrice(live['spotClose']);
+    final posComb = _fmtSignedB(live['posCombinedSysB'], decimals: 1);
+    final delev = _fmtSignedB(live['recentCumDeleveragingB'], decimals: 1);
+    final fCarver = number(live['fCarver']);
+    final pctile = number(live['carverForecast12YrPercentile']);
+    final vixRatio = number(live['vixVix3mRatio']);
+    final vixInverted = live['vixBackwardation'] == true;
+    final vixClose = number(live['vixClose']);
+    final asym3 = number(live['marginalAsymmetry3Pct5d']);
+
+    final is5d = selectedHorizon == '5D';
+    final flipPx = is5d
+        ? live['zeroNetFlowBreakeven5dPx']
+        : live['zeroNetFlowBreakeven10dPx'];
+    final flipPct = is5d
+        ? live['zeroNetFlowBreakeven5dPct']
+        : live['zeroNetFlowBreakeven10dPct'];
+    final flatComb = is5d
+        ? live['flatInertia5dCombinedB']
+        : live['flatInertia10dCombinedB'];
+
+    final up3Comb = _scenarioFlowB(_curvePointForMove(assetData, 3));
+    final drop3Comb = _scenarioFlowB(_curvePointForMove(assetData, -3));
+
+    final String stanceTag;
+    final Color stanceCol;
+    if (fCarver <= -10) {
+      stanceTag = w('Deep Short', '深度超卖');
+      stanceCol = _mint;
+    } else if (fCarver < -2) {
+      stanceTag = w('Light / Cautious', '仓位偏轻');
+      stanceCol = _amber;
+    } else if (fCarver <= 2) {
+      stanceTag = w('Neutral / Turning', '低位企稳');
+      stanceCol = _sky;
+    } else {
+      stanceTag = w('Long Trend', '顺势多头');
+      stanceCol = _mint;
+    }
+
+    Widget cardShell({
+      required String title,
+      required Widget hero,
+      required String line1,
+      required String line2,
+      Color? borderColor,
+    }) {
+      return Container(
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderColor ?? _hairline),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                color: p.muted,
+                fontSize: 11.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 7),
+            hero,
+            const SizedBox(height: 7),
+            Text(
+              line1,
+              style: TextStyle(
+                color: p.text,
+                fontSize: 11.6,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              line2,
+              style: TextStyle(
+                color: p.muted,
+                fontSize: 11,
+                height: 1.32,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final c1 = cardShell(
+      title: w('1. Current CTA Positioning', '1. 现在机构仓位多重？'),
+      hero: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            posComb,
+            style: TextStyle(
+              color: p.text,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          _statPill(stanceTag, stanceCol),
+        ],
+      ),
+      line1: w(
+        '$selectedAsset $spot · Trend ${fCarver.toStringAsFixed(2)} (${pctile.toStringAsFixed(0)}th 12Y pct)',
+        '$selectedAsset 现价 $spot · 趋势值 ${fCarver.toStringAsFixed(2)}（12年 ${pctile.toStringAsFixed(0)}% 分位）',
+      ),
+      line2: w(
+        '25D net flow change: $delev',
+        '近 25 个交易日机构净调仓：$delev',
+      ),
+    );
+
+    final c2 = cardShell(
+      title: w(
+        '2. Up +3% vs Down -3% ($selectedHorizon)',
+        '2. 涨 3% vs 跌 3% 谁力气更大？（$selectedHorizon）',
+      ),
+      borderColor: asym3 >= 1.8 ? _mint.withValues(alpha: 0.45) : _hairline,
+      hero: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _statPill(
+            w(
+              '+3%: ${_fmtSignedB(up3Comb, decimals: 1)}',
+              '涨+3% ${_fmtSignedB(up3Comb, decimals: 1)}',
+            ),
+            up3Comb >= 0 ? _mint : _coral,
+          ),
+          _statPill(
+            w(
+              '-3%: ${_fmtSignedB(drop3Comb, decimals: 1)}',
+              '跌-3% ${_fmtSignedB(drop3Comb, decimals: 1)}',
+            ),
+            drop3Comb >= 0 ? _sky : _coral,
+          ),
+        ],
+      ),
+      line1: w(
+        'Pure CTA Buy/Sell Convexity: ${asym3.toStringAsFixed(2)}x',
+        '纯 CTA 涨买 / 跌卖弹性比：${asym3.toStringAsFixed(2)}x',
+      ),
+      line2: asym3 >= 1.8
+          ? w(
+              'Upside short-covering clearly outweighs downside selling',
+              '向上触发的回补买盘远大于向下砸盘力量',
+            )
+          : w(
+              'Upside and downside mechanical flows are balanced',
+              '上涨买盘与下跌卖盘力道大致对称',
+            ),
+    );
+
+    final c3 = cardShell(
+      title: w('3. Net-Buy Flip & VIX Guard', '3. 翻多拐点 & VIX 安不安全？'),
+      borderColor: vixInverted ? _coral.withValues(alpha: 0.5) : _hairline,
+      hero: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'VIX ${vixClose.toStringAsFixed(1)}',
+            style: TextStyle(
+              color: vixInverted ? _coral : _mint,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          _statPill(
+            vixInverted
+                ? w('Inverted Lock', '倒挂警戒')
+                : w('Contango Safe', '升水安全'),
+            vixInverted ? _coral : _mint,
+          ),
+        ],
+      ),
+      line1: w(
+        'Net-Buy Flip: ${nullableNumber(flipPx) != null ? '${_fmtPrice(flipPx)} (${_fmtSignedPct(flipPct)})' : 'Above +8%'}',
+        '净买盘翻转价：${nullableNumber(flipPx) != null ? '${_fmtPrice(flipPx)} (${_fmtSignedPct(flipPct)})' : '高于 +8%'}',
+      ),
+      line2: w(
+        '0% flat flow: ${_fmtSignedB(flatComb, decimals: 1)} · VIX/VIX3M ${vixRatio.toStringAsFixed(3)}',
+        '横盘 0% 预计净流 ${_fmtSignedB(flatComb, decimals: 1)} · 期限比 ${vixRatio.toStringAsFixed(3)}',
+      ),
+    );
+
+    return LayoutBuilder(
+      key: const ValueKey('cta-plain-kpi-strip'),
+      builder: (_, c) {
+        final cols = c.maxWidth >= 880 ? 3 : 1;
+        final cardW = (c.maxWidth - (cols - 1) * 10) / cols;
+        return Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            SizedBox(width: cardW, child: c1),
+            SizedBox(width: cardW, child: c2),
+            SizedBox(width: cardW, child: c3),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPlainScenarioBars({
+    required bool compact,
+    required Map<String, dynamic> assetData,
+    required Map<String, dynamic> live,
+  }) {
+    final moves = <int>[-5, -3, 0, 3, 5];
+    final rows = <(int, double, double, double)>[];
+    double maxAbs = 10.0;
+    for (final mv in moves) {
+      final pt = _curvePointForMove(assetData, mv);
+      if (pt.isEmpty) continue;
+      final px = number(pt['targetPrice']).toDouble();
+      final comb = _scenarioFlowB(pt);
+      final carv = _scenarioFlowB(pt, carverOnly: true);
+      maxAbs = math.max(maxAbs, comb.abs());
+      rows.add((mv, px, comb, carv));
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+
+    String scenarioLabel(int mv) {
+      if (mv == -5) return w('Drop -5%', '大跌 -5%');
+      if (mv == -3) return w('Dip -3%', '回调 -3%');
+      if (mv == 0) return w('Flat 0%', '横盘 0%');
+      if (mv == 3) return w('Rally +3%', '反弹 +3%');
+      return w('Surge +5%', '大涨 +5%');
+    }
+
+    return Container(
+      key: const ValueKey('cta-plain-scenario-bars'),
+      padding: EdgeInsets.all(compact ? 12 : 15),
+      decoration: BoxDecoration(
+        color: _obsidian,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: _hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 5,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                w(
+                  'Next $selectedHorizon Scenarios: Automatic Buy vs Sell Flow ($selectedAsset)',
+                  '未来 $selectedHorizon 情景推演：市场涨跌时机构自动买 / 卖多少？（$selectedAsset）',
+                ),
+                style: TextStyle(
+                  color: p.text,
+                  fontSize: compact ? 13 : 14.2,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  _statPill(w('Green -> Auto Buy', '绿向右 = 自动买入'), _mint),
+                  _statPill(w('Red <- Auto Sell', '红向左 = 自动卖出'), _coral),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          for (final item in rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: compact ? 86 : 124,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          scenarioLabel(item.$1),
+                          style: TextStyle(
+                            color: item.$1 == 0
+                                ? _amber
+                                : (item.$1 > 0 ? _mint : _coral),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          '\$${item.$2.toStringAsFixed(1)}',
+                          style: TextStyle(
+                            color: p.muted,
+                            fontSize: 10.5,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: SizedBox(
+                      height: 22,
+                      child: LayoutBuilder(
+                        builder: (_, bc) {
+                          final halfW = bc.maxWidth / 2;
+                          final frac = (item.$3.abs() / maxAbs).clamp(0.04, 1.0);
+                          final barW = math.max(4.0, (halfW - 2) * frac);
+                          final isBuy = item.$3 >= 0;
+                          final barCol = isBuy ? _mint : _coral;
+                          return Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Container(
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: _surfaceRaised,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                              ),
+                              Positioned(
+                                left: halfW - 0.75,
+                                top: 1,
+                                bottom: 1,
+                                child: Container(
+                                  width: 1.5,
+                                  color: _hairline,
+                                ),
+                              ),
+                              Positioned(
+                                left: isBuy ? halfW : halfW - barW,
+                                child: Container(
+                                  width: barW,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: isBuy
+                                          ? [
+                                              barCol.withValues(alpha: 0.55),
+                                              barCol,
+                                            ]
+                                          : [
+                                              barCol,
+                                              barCol.withValues(alpha: 0.55),
+                                            ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: compact ? 96 : 148,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${_fmtSignedB(item.$3, decimals: 1)} ${item.$3 >= 0 ? w('Buy', '买入') : w('Sell', '卖出')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: item.$3 >= 0 ? _mint : _coral,
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Text(
+                          w(
+                            'CTA ${_fmtSignedB(item.$4, decimals: 1)}',
+                            '纯CTA ${_fmtSignedB(item.$4, decimals: 1)}',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.muted,
+                            fontSize: 10,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuantDetailsDrawer({
+    required bool compact,
+    required bool wide,
+    required Map<String, dynamic> assetData,
+    required Map<String, dynamic> live,
+    required Map<String, dynamic> signals,
+    required Map<String, dynamic> pitScale,
+    required Map<String, dynamic> evalWindow,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: _hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const ValueKey('cta-quant-details-toggle'),
+            borderRadius: BorderRadius.circular(13),
+            onTap: () => setState(() => showQuantDetails = !showQuantDetails),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 13 : 16,
+                vertical: 12,
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.analytics_outlined,
+                    size: 16,
+                    color: _sky,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          showQuantDetails
+                              ? w(
+                                  'Hide Institutional Quant Details (Curves, 12Y Backtest & 13F Scale)',
+                                  '收起量化专业明细（双轨敏感度曲线 · 12 年信号回测 · 历史战例 · 13F 校准）',
+                                )
+                              : w(
+                                  'Expand Institutional Quant Details (Curves, 12Y Backtest & 13F Scale)',
+                                  '展开量化专业明细（双轨敏感度曲线 · 12 年信号回测 · 历史战例 · 13F 校准）',
+                                ),
+                          style: TextStyle(
+                            color: p.text,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          w(
+                            'Carver 6-speed EWMAC forecast, p-values, dip-entry DCA simulator & 2022 slow-bear audit',
+                            '含 Carver 6 速 EWMAC 原始指标、分批抄底回测、2022 慢熊警示与 31 家 13F 机构口径',
+                          ),
+                          style: TextStyle(color: p.muted, fontSize: 10.8),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    showQuantDetails
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: p.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (showQuantDetails)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                compact ? 10 : 14,
+                0,
+                compact ? 10 : 14,
+                compact ? 12 : 16,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Divider(color: _hairline, height: 18),
+                  _buildKpiStrip(compact: compact, live: live),
+                  const SizedBox(height: 14),
+                  _buildSignalBeacons(
+                    compact: compact,
+                    signals: signals,
+                    live: live,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildModuleASurfaceAndMatrix(
+                    compact: compact,
+                    wide: wide,
+                    assetData: assetData,
+                    live: live,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildSignalBacktestSection(
+                    compact: compact,
+                    wide: wide,
+                    assetData: assetData,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildModuleBScorecardAndTimeline(
+                    compact: compact,
+                    wide: wide,
+                    assetData: assetData,
+                    evalWindow: evalWindow,
+                  ),
+                  const SizedBox(height: 16),
+                  _buildMethodologyDrawer(
+                    compact: compact,
+                    wide: wide,
+                    assetData: assetData,
+                    pitScale: pitScale,
+                    evalWindow: evalWindow,
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 

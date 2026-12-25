@@ -76,13 +76,14 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
   String _hoverEventsCacheKey = '';
   Map<String, List<Map<String, dynamic>>> _hoverEventsByDate = const {};
 
-  // Live QQQ -15% Put Valuation & >=125DTE Monthly Contract Ladder state (CBOE delayed quotes)
+  // Live QQQ/SPY Tail Put Valuation & Always-On / >=125DTE Monthly Contract Ladder state (CBOE delayed quotes)
   Map<String, dynamic>? tailSurfaceData;
   bool loadingTailSurface = true;
   bool refreshingTailSurface = false;
   String? tailSurfaceError;
   int tailSurfaceSerial = 0;
   bool showSlowBear90Row = false;
+  String _tailSymbol = 'QQQ';
 
   Palette get p => widget.palette;
   String w(String en, String zh) => context.tr(zh, en);
@@ -350,7 +351,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
       final uri = Uri(
         path: '/api/investment/tail-surface',
         queryParameters: {
-          'symbols': 'QQQ',
+          'symbols': 'QQQ,SPY',
+          'mode': 'always_on',
           if (force) 'force': '1',
         },
       );
@@ -847,6 +849,107 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
             : w('HOLD 20% CTA', '正常持有 20%'));
     final ctaColor = c2mConfirmed ? _coral : (c2mActive ? _amber : _mint);
 
+    // Clear Binary "Should I Put On a Shield Today?" Verdict + Live Always-On Cost Peek
+    final String shieldVerdictTitle;
+    final String shieldVerdictBadge;
+    final Color shieldVerdictColor;
+    final IconData shieldVerdictIcon;
+    if (bReady) {
+      shieldVerdictTitle = w(
+        'SHIELD ON NOW · Open 1 Crisis Put Slot (1.25% NAV)',
+        '今日上盾提示：立即上危机单槽（1.25% NAV · 严禁叠加）',
+      );
+      shieldVerdictBadge = w('BUY SHIELD NOW', '立即上盾');
+      shieldVerdictColor = _coral;
+      shieldVerdictIcon = Icons.shield_rounded;
+    } else if (aReady) {
+      shieldVerdictTitle = sbOv
+          ? w(
+              'BASE SHIELD ON · Buy Slow-Bear 90D->30D Put (0.20% NAV) · Crisis Standby',
+              '今日上盾提示：可上慢熊底盾 90D->30D（0.20% NAV）· 暂不上危机盾',
+            )
+          : w(
+              'BASE SHIELD ON · Always-On Floor Put Buyable (0.20% NAV) · Crisis Standby',
+              '今日上盾提示：今日可上常态底盾（0.20% NAV）· 暂不上危机单槽',
+            );
+      shieldVerdictBadge = w('BASE SHIELD ON', '可上常态盾');
+      shieldVerdictColor = _mint;
+      shieldVerdictIcon = Icons.verified_user_rounded;
+    } else if (lockActive) {
+      shieldVerdictTitle = w(
+        'DO NOT BUY NEW SHIELD TODAY · Post-TP 6D Lockout ($lockStreak/6 Days)',
+        '今日上盾提示：今天暂不上新盾（止盈后 6 日锁仓 $lockStreak/6 天，等待解锁）',
+      );
+      shieldVerdictBadge = w('NO NEW SHIELD', '暂不上新盾');
+      shieldVerdictColor = _amber;
+      shieldVerdictIcon = Icons.pause_circle_outline_rounded;
+    } else {
+      shieldVerdictTitle = w(
+        'NO NEW SHIELD TODAY · Wait for Low-Vol or 3-Pillar Gate',
+        '今日上盾提示：今天暂不上新盾（等待波动门控或三支柱放行）',
+      );
+      shieldVerdictBadge = w('NO NEW SHIELD', '暂不上新盾');
+      shieldVerdictColor = _sky;
+      shieldVerdictIcon = Icons.shield_outlined;
+    }
+
+    final baseActionPill = aReady
+        ? w('Always-On Floor (0.20%): BUYABLE', '常态底盾 0.20%：今日可上')
+        : (lockActive
+            ? w(
+                'Always-On Floor (0.20%): HOLD OFF ($lockStreak/6D Lock)',
+                '常态底盾 0.20%：暂不上（锁仓 $lockStreak/6 天）',
+              )
+            : w(
+                'Always-On Floor (0.20%): PAUSED (VIX > 20)',
+                '常态底盾 0.20%：暂停（VIX > 20 偏贵）',
+              ));
+    final crisisActionPill = bReady
+        ? w('Crisis Slot (1.25%): OPEN 1 SLOT', '危机单槽 1.25%：立即上 1 槽')
+        : (lockActive
+            ? w(
+                'Crisis Slot (1.25%): HOLD OFF ($lockStreak/6D Lock)',
+                '危机单槽 1.25%：暂不上（锁仓 $lockStreak/6 天）',
+              )
+            : (bStatus == 'RAW_ALERT_HIGH_VOL'
+                ? w(
+                    'Crisis Slot (1.25%): NO CHASE (VXN > 27)',
+                    '危机单槽 1.25%：暂不追高（VXN > 27）',
+                  )
+                : w(
+                    'Crisis Slot (1.25%): STANDBY ($rawProb/100 < 35)',
+                    '危机单槽 1.25%：暂不上（三支柱 $rawProb 分 < 35）',
+                  )));
+
+    // Quick live Always-On contract peek from tailSurfaceData (QQQ default)
+    final surfPeekBySym = asMap(
+      tailSurfaceData?['byUnderlying'] ?? tailSurfaceData?['perSymbol'],
+    );
+    final peekBlock = asMap(
+      surfPeekBySym[_tailSymbol] ?? surfPeekBySym['QQQ'],
+    );
+    final peekSym =
+        asMap(surfPeekBySym[_tailSymbol]).isNotEmpty ? _tailSymbol : 'QQQ';
+    final peekTopList = asList(peekBlock['topContracts'])
+        .map((e) => asMap(e))
+        .where((m) => m.isNotEmpty)
+        .toList();
+    final peekLadder = asList(peekBlock['static15OtmLadder'])
+        .map((e) => asMap(e))
+        .where((m) => m.isNotEmpty)
+        .toList();
+    final Map<String, dynamic>? peekAlwaysOn = peekTopList.isNotEmpty
+        ? peekTopList.first
+        : (peekLadder.where((r) => (_n(r['dte'])?.toInt() ?? 0) >= 125).isNotEmpty
+            ? peekLadder.firstWhere((r) => (_n(r['dte'])?.toInt() ?? 0) >= 125)
+            : null);
+    final peekExp = text(peekAlwaysOn?['expiry']);
+    final peekDte = _n(peekAlwaysOn?['dte'])?.toInt();
+    final peekStrike = _n(peekAlwaysOn?['strike']);
+    final peekCostUsd = _n(peekAlwaysOn?['contractCostUsd']);
+    final peekLotPct = _n(peekAlwaysOn?['costPer100SharesPct']);
+    final peekOtm = _n(peekAlwaysOn?['otmPct']);
+
     return Container(
       key: const ValueKey('crisis-v2-hero'),
       padding: EdgeInsets.all(isCompact ? 13 : 16),
@@ -980,59 +1083,175 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
 
           const SizedBox(height: 12),
 
-          // Today's Single Verdict Banner
+          // Today's Single Verdict Banner (Leading with Binary "Shield On/Off?" + Always-On Quick Cost)
           Container(
             key: const ValueKey('crisis-v2-action-directive'),
             padding: EdgeInsets.all(isCompact ? 11 : 14),
             decoration: BoxDecoration(
-              color: sevColor.withValues(alpha: 0.08),
+              color: shieldVerdictColor.withValues(alpha: 0.09),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: sevColor.withValues(alpha: 0.45)),
+              border: Border.all(
+                color: shieldVerdictColor.withValues(alpha: 0.55),
+                width: 1.2,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _pillBadge(
-                      w(
-                        'STRESS $stressIdx / 100 · ${text(pillars['live_stress_label_en'])}',
-                        '市场压力 $stressIdx / 100 · ${text(pillars['live_stress_label_zh'])}',
+                // 1-Second Binary Shield Verdict Strip
+                Container(
+                  key: const ValueKey('crisis-shield-verdict-banner'),
+                  padding: const EdgeInsets.only(bottom: 9),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: shieldVerdictColor.withValues(alpha: 0.25),
                       ),
-                      stressIdx >= 75
-                          ? _coral
-                          : (stressIdx >= 50 ? _amber : _mint),
                     ),
-                    if (!isPit && text(freshness['source_summary_en']).isNotEmpty)
-                      Text(
-                        w(
-                          text(freshness['source_summary_en']),
-                          text(freshness['source_summary_zh']),
-                        ),
-                        style: const TextStyle(color: _fgMuted, fontSize: 10.5),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: shieldVerdictColor.withValues(alpha: 0.20),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: shieldVerdictColor.withValues(alpha: 0.72),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  shieldVerdictIcon,
+                                  size: 13.5,
+                                  color: shieldVerdictColor,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  shieldVerdictBadge,
+                                  style: TextStyle(
+                                    color: shieldVerdictColor,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _pillBadge(
+                            w(
+                              'STRESS $stressIdx / 100 · ${text(pillars['live_stress_label_en'])}',
+                              '市场压力 $stressIdx / 100 · ${text(pillars['live_stress_label_zh'])}',
+                            ),
+                            stressIdx >= 75
+                                ? _coral
+                                : (stressIdx >= 50 ? _amber : _mint),
+                          ),
+                          if (!isPit &&
+                              text(freshness['source_summary_en']).isNotEmpty)
+                            Text(
+                              w(
+                                text(freshness['source_summary_en']),
+                                text(freshness['source_summary_zh']),
+                              ),
+                              style: const TextStyle(
+                                color: _fgMuted,
+                                fontSize: 10.5,
+                              ),
+                            ),
+                        ],
                       ),
-                  ],
+                      const SizedBox(height: 8),
+                      Text(
+                        shieldVerdictTitle,
+                        style: TextStyle(
+                          color: _fgPrimary,
+                          fontSize: isCompact ? 15 : 17,
+                          fontWeight: FontWeight.w900,
+                          height: 1.28,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          _pillBadge(baseActionPill, aReady ? _mint : aColor),
+                          _pillBadge(
+                            crisisActionPill,
+                            bReady ? _coral : bColor,
+                          ),
+                          if (isRunnerStage)
+                            _pillBadge(
+                              w(
+                                'Existing Put: HOLD 50% Runner ($putTag)',
+                                '现有旧盾：继续拿稳 50% Runner（$putTag）',
+                              ),
+                              _sky,
+                            ),
+                        ],
+                      ),
+                      if (peekCostUsd != null &&
+                          peekLotPct != null &&
+                          peekStrike != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _bgObsidian.withValues(alpha: 0.72),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: _mint.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            w(
+                              'Always-On Shield Quote (1 Ct / 100 $peekSym): $peekSym $peekExp \$${peekStrike.toStringAsFixed(0)}P (${peekDte ?? 150}D · ${peekOtm != null ? '${peekOtm.toStringAsFixed(1)}%' : '-18%'}) · ${_fmtUsd(peekCostUsd)}/ct = ${peekLotPct.toStringAsFixed(2)}% of 100 shares',
+                              '常态化上盾参考价（1 张护 100 股 $peekSym）：$peekSym $peekExp \$${peekStrike.toStringAsFixed(0)} Put（${peekDte ?? 150}D · ${peekOtm != null ? '${peekOtm.toStringAsFixed(1)}%' : '-18%'}）· ${_fmtUsd(peekCostUsd)}/张 · 占 100 股 ${peekLotPct.toStringAsFixed(2)}%',
+                            ),
+                            style: const TextStyle(
+                              color: _mint,
+                              fontSize: 11.4,
+                              fontWeight: FontWeight.w700,
+                              height: 1.32,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   w(text(cmd['headline_en']), text(cmd['headline_zh'])),
                   style: TextStyle(
-                    color: _fgPrimary,
-                    fontSize: isCompact ? 14.5 : 16,
-                    fontWeight: FontWeight.w800,
-                    height: 1.3,
+                    color: _fgPrimary.withValues(alpha: 0.92),
+                    fontSize: isCompact ? 12.6 : 13.4,
+                    fontWeight: FontWeight.w700,
+                    height: 1.32,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   w(text(cmd['summary_en']), text(cmd['summary_zh'])),
                   style: const TextStyle(
                     color: _fgMuted,
-                    fontSize: 12,
-                    height: 1.4,
+                    fontSize: 11.6,
+                    height: 1.38,
                   ),
                 ),
               ],
@@ -1501,8 +1720,20 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final isPit = cockpit['is_pit_replay'] == true;
 
     final byUnderlying = asMap(surf?['byUnderlying'] ?? surf?['perSymbol']);
-    final qqqBlock = asMap(byUnderlying['QQQ']);
-    final rawLadder = asList(qqqBlock['static15OtmLadder'])
+    final hasSpyChain =
+        asList(asMap(byUnderlying['SPY'])['static15OtmLadder']).isNotEmpty ||
+        asList(asMap(byUnderlying['SPY'])['topContracts']).isNotEmpty;
+    final activeSym =
+        (_tailSymbol == 'SPY' && hasSpyChain) ? 'SPY' : 'QQQ';
+    final symBlock = asMap(byUnderlying[activeSym]);
+    final topContracts = asList(symBlock['topContracts'])
+        .map((e) => asMap(e))
+        .where((m) => m.isNotEmpty)
+        .toList();
+    final Map<String, dynamic>? alwaysOnBest = topContracts.isNotEmpty
+        ? topContracts.first
+        : null;
+    final rawLadder = asList(symBlock['static15OtmLadder'])
         .map((e) => asMap(e))
         .where((m) => m.isNotEmpty)
         .toList();
@@ -1528,10 +1759,11 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     final anchorRow =
         (latchArmed && slowBear90Row != null) ? slowBear90Row : firstGe125Row;
 
-    // Live QQQ spot & 1-lot value
-    final qqqSpot =
-        _n(qqqBlock['spot']) ?? _n(market['qqq_close']) ?? 0.0;
-    final oneLotUsd = qqqSpot * 100.0;
+    // Live underlying spot & 1-lot (100 shares) value
+    final activeSpot =
+        _n(symBlock['spot']) ??
+        (activeSym == 'QQQ' ? (_n(market['qqq_close']) ?? 0.0) : 0.0);
+    final oneLotUsd = activeSpot * 100.0;
 
     // 11Y MIT OPRA verified historical percentile benchmarks (fallback to verified constants)
     final bench = asMap(surf?['historicalBenchmarks']);
@@ -1709,12 +1941,279 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
     }
 
     String quoteStamp = '';
-    final qTs = text(qqqBlock['quoteTimestamp']);
+    final qTs = text(symBlock['quoteTimestamp']);
     if (qTs.isNotEmpty) {
       quoteStamp = qTs.length > 16 ? qTs.substring(0, 16) : qTs;
     } else {
       final gen = text(surf?['generatedAt']);
       if (gen.length >= 16) quoteStamp = gen.substring(0, 16).replaceFirst('T', ' ');
+    }
+
+    Widget spotlightContractCard({
+      required Key cardKey,
+      required String roleBadge,
+      required Color accent,
+      required String title,
+      required String exp,
+      required int dte,
+      required num strike,
+      required num otmPct,
+      required String occ,
+      required num limitPx,
+      required num contractUsd,
+      required num lotPct,
+      required num? spreadPct,
+      required int? oi,
+      required num? ivPct,
+      required num? skewRatio,
+      required num? net50dBleedPct,
+      required String priceVerdict,
+      required Color priceVerdictCol,
+      required String bottomNote,
+    }) {
+      final annualPct = dte > 0 ? lotPct * (365.0 / dte) : 0.0;
+      final baseBudget = accountNav * 0.002;
+      final crisisBudget = accountNav * 0.0125;
+      final baseExact = contractUsd > 0 ? baseBudget / contractUsd : 0.0;
+      final crisisExact = contractUsd > 0 ? crisisBudget / contractUsd : 0.0;
+      final qtrsNeeded =
+          contractUsd > 0 && baseBudget > 0 ? (contractUsd / baseBudget).ceil() : 1;
+
+      Widget miniMetric(String k, String v, String sub, Color vCol) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: _bgObsidian,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: _borderLine),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                k,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _fgMuted,
+                  fontSize: 10.2,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                v,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: vCol,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w900,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _fgMuted,
+                  fontSize: 10,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      return Container(
+        key: cardKey,
+        padding: EdgeInsets.all(isCompact ? 11 : 13),
+        decoration: BoxDecoration(
+          color: _bgInset,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: accent.withValues(alpha: 0.55), width: 1.15),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 5,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _pillBadge(roleBadge, accent),
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: _fgPrimary,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+                _pillBadge(priceVerdict, priceVerdictCol),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '$activeSym $exp \$${strike.toStringAsFixed(0)} Put',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: isCompact ? 15.5 : 17,
+                    fontWeight: FontWeight.w900,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  w(
+                    '${dte}D · ${otmPct.toStringAsFixed(1)}% OTM',
+                    '剩 $dte 天 · 虚值 ${otmPct.toStringAsFixed(1)}%',
+                  ),
+                  style: const TextStyle(
+                    color: _fgPrimary,
+                    fontSize: 11.4,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (occ.isNotEmpty)
+                  Text(
+                    occ,
+                    style: const TextStyle(
+                      color: _fgMuted,
+                      fontSize: 10.2,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            LayoutBuilder(
+              builder: (_, mc) {
+                final mCols = mc.maxWidth >= 420 ? 3 : 1;
+                final mW = (mc.maxWidth - (mCols - 1) * 8) / mCols;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SizedBox(
+                      width: mW,
+                      child: miniMetric(
+                        w('Cost per 1 Contract', '买 1 张多少钱'),
+                        '${_fmtUsd(contractUsd)} / ${w('ct', '张')}',
+                        w(
+                          'Limit \$${limitPx.toStringAsFixed(2)} · Spr ${spreadPct != null ? '${spreadPct.toStringAsFixed(1)}%' : '--'}',
+                          '限价 \$${limitPx.toStringAsFixed(2)} · 价差 ${spreadPct != null ? '${spreadPct.toStringAsFixed(1)}%' : '--'}',
+                        ),
+                        _fgPrimary,
+                      ),
+                    ),
+                    SizedBox(
+                      width: mW,
+                      child: miniMetric(
+                        w('1 Ct / 100 $activeSym', '1 张占 100 股比例'),
+                        '${lotPct.toStringAsFixed(2)}%',
+                        w(
+                          'Approx. ${annualPct.toStringAsFixed(1)}%/yr · Lot ${_fmtUsd(oneLotUsd)}',
+                          '折合年化约 ${annualPct.toStringAsFixed(1)}%/年 · 100股 ${_fmtUsd(oneLotUsd)}',
+                        ),
+                        priceVerdictCol,
+                      ),
+                    ),
+                    SizedBox(
+                      width: mW,
+                      child: miniMetric(
+                        net50dBleedPct != null
+                            ? w('50D Roll Net Bleed', '50天滚仓净损耗')
+                            : w('IV / Skew / OI', '隐波 / 偏度 / 持仓'),
+                        net50dBleedPct != null
+                            ? '${net50dBleedPct.toStringAsFixed(2)}%'
+                            : (ivPct != null ? 'IV ${ivPct.toStringAsFixed(1)}%' : '--'),
+                        w(
+                          '${skewRatio != null ? 'Skew ${skewRatio.toStringAsFixed(2)}x · ' : ''}OI ${oi ?? '--'}',
+                          '${skewRatio != null ? '偏度 ${skewRatio.toStringAsFixed(2)}x · ' : ''}OI ${oi ?? '--'}',
+                        ),
+                        _sky,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              decoration: BoxDecoration(
+                color: _bgObsidian.withValues(alpha: 0.8),
+                borderRadius: BorderRadius.circular(7),
+                border: Border.all(color: _borderLine),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    baseExact >= 1.0
+                        ? w(
+                            'For NAV ${_fmtUsd(accountNav)}: Always-On 0.20% (${_fmtUsd(baseBudget)}) -> Buy ${baseExact.floor()} ct (${baseExact.toStringAsFixed(1)}) · Crisis 1.25% (${_fmtUsd(crisisBudget)}) -> Buy ${math.max(1, crisisExact.round())} ct (${crisisExact.toStringAsFixed(1)})',
+                            '按你的 NAV ${_fmtUsd(accountNav)}：常态底盾 0.20%（${_fmtUsd(baseBudget)}）买 ${baseExact.floor()} 张（${baseExact.toStringAsFixed(1)}张）· 危机单槽 1.25%（${_fmtUsd(crisisBudget)}）买 ${math.max(1, crisisExact.round())} 张（${crisisExact.toStringAsFixed(1)}张）',
+                          )
+                        : w(
+                            'For NAV ${_fmtUsd(accountNav)}: 1 ct (${_fmtUsd(contractUsd)}) > 0.20% base (${_fmtUsd(baseBudget)}) — hedge 1 ct per 100 $activeSym shares (or batch every $qtrsNeeded quarters) · Crisis 1.25% (${_fmtUsd(crisisBudget)}) -> Buy ${math.max(1, crisisExact.round())} ct (${crisisExact.toStringAsFixed(1)})',
+                            '按你的 NAV ${_fmtUsd(accountNav)}：单张 ${_fmtUsd(contractUsd)} > 单次底盾预算 ${_fmtUsd(baseBudget)}，可按每 100 股 $activeSym 配 1 张（或攒 $qtrsNeeded 季合买 1 张）· 危机单槽 1.25%（${_fmtUsd(crisisBudget)}）买 ${math.max(1, crisisExact.round())} 张（${crisisExact.toStringAsFixed(1)}张）',
+                          ),
+                    style: const TextStyle(
+                      color: _fgPrimary,
+                      fontSize: 10.8,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35,
+                    ),
+                  ),
+                  if (bottomNote.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      bottomNote,
+                      style: const TextStyle(
+                        color: _fgMuted,
+                        fontSize: 10.2,
+                        height: 1.32,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    String lotGradeLabel(num? pct, {required bool en}) {
+      if (pct == null) return en ? 'Fair' : '合理';
+      if (pct <= lotP25) return en ? 'Cheap (<P25)' : '便宜 (<P25)';
+      if (pct <= lotP75) return en ? 'Fair Value' : '合理区间';
+      if (pct <= lotP90) return en ? 'Elevated (>P75)' : '偏贵 (>P75)';
+      return en ? 'Expensive (>P90)' : '昂贵 (>P90)';
+    }
+
+    Color lotGradeCol(num? pct) {
+      if (pct == null) return _sky;
+      if (pct <= lotP25) return _mint;
+      if (pct <= lotP75) return _sky;
+      if (pct <= lotP90) return _amber;
+      return _coral;
     }
 
     Widget valuationCard({
@@ -1829,8 +2328,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                   _pillBadge(w('STEP 02', '第二步'), _mint),
                   Text(
                     w(
-                      'Is QQQ -15% Put Cheap? · >=125 DTE Contracts',
-                      'QQQ -15% Put 贵不贵？· ≥125 DTE 可选合约',
+                      'Always-On Put: Which Contract & Cost (1 Ct / 100 $activeSym)',
+                      '常态化买哪张期权？多贵？（1 张 / 100 股 $activeSym）',
                     ),
                     style: const TextStyle(
                       color: _fgPrimary,
@@ -1838,11 +2337,11 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                       fontWeight: FontWeight.w800,
                     ),
                   ),
-                  if (qqqSpot > 0)
+                  if (activeSpot > 0)
                     Text(
                       w(
-                        'QQQ \$${qqqSpot.toStringAsFixed(2)} · 1 Lot = ${_fmtUsd(oneLotUsd)}',
-                        'QQQ \$${qqqSpot.toStringAsFixed(2)} · 1手 = ${_fmtUsd(oneLotUsd)}',
+                        '$activeSym \$${activeSpot.toStringAsFixed(2)} · 100 Shares = ${_fmtUsd(oneLotUsd)}',
+                        '$activeSym \$${activeSpot.toStringAsFixed(2)} · 100 股 = ${_fmtUsd(oneLotUsd)}',
                       ),
                       style: const TextStyle(
                         color: _fgMuted,
@@ -1857,6 +2356,46 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                 runSpacing: 5,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (hasSpyChain)
+                    Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: _bgInset,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(color: _borderLine),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final sym in const ['QQQ', 'SPY'])
+                            InkWell(
+                              key: ValueKey('tail-sym-$sym'),
+                              borderRadius: BorderRadius.circular(5),
+                              onTap: () => setState(() => _tailSymbol = sym),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: activeSym == sym
+                                      ? _mint.withValues(alpha: 0.2)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  sym,
+                                  style: TextStyle(
+                                    color: activeSym == sym ? _mint : _fgMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   _pillBadge(w(overallEn, overallZh), overallCol),
                   if (quoteStamp.isNotEmpty)
                     Text(
@@ -1913,6 +2452,135 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
 
           const SizedBox(height: 12),
 
+          // Flagship Always-On vs Standard Contract Spotlight ("Which Put? How Expensive? 1 Ct / 100 Shares")
+          if (alwaysOnBest != null || anchorRow != null) ...[
+            LayoutBuilder(
+              key: const ValueKey('crisis-always-on-put-spotlight'),
+              builder: (_, sc) {
+                final aoUsd = _n(alwaysOnBest?['contractCostUsd']);
+                final aoPct = _n(alwaysOnBest?['costPer100SharesPct']);
+                final aoStrike = _n(alwaysOnBest?['strike']);
+                final aoDte = _n(alwaysOnBest?['dte'])?.toInt();
+                final aoExp = text(alwaysOnBest?['expiry']);
+                final aoOtm = _n(alwaysOnBest?['otmPct']);
+                final aoLim = _n(alwaysOnBest?['ibkrLimitPrice']);
+                final aoSpr = _n(alwaysOnBest?['spreadPct']);
+                final aoOi = _n(alwaysOnBest?['openInterest'])?.toInt();
+                final aoIv = _n(alwaysOnBest?['ivPct']);
+                final aoSkew = _n(alwaysOnBest?['skewRatio']);
+                final aoBleed = _n(alwaysOnBest?['net50dBleedPer100SharesPct']);
+                final aoOcc = text(alwaysOnBest?['optionSymbol']);
+
+                final stdUsd = anchorPutUsd;
+                final stdPct = anchorLotPct;
+                final stdStrike = anchorStrike;
+                final stdDte = anchorDte;
+                final stdExp = anchorExpiry;
+                final stdOtm = _n(anchorRow?['otmPct']) ?? -15.0;
+                final stdLim =
+                    _n(anchorRow?['ibkrLimitPrice']) ??
+                    (stdUsd != null ? stdUsd / 100.0 : null);
+                final stdSpr = _n(anchorRow?['spreadPct']);
+                final stdOi = _n(anchorRow?['openInterest'])?.toInt();
+                final stdOcc = text(anchorRow?['optionSymbol']);
+
+                final sameContract =
+                    aoOcc.isNotEmpty && stdOcc.isNotEmpty && aoOcc == stdOcc;
+                final diffPct =
+                    (stdPct != null && aoPct != null) ? (stdPct - aoPct) : null;
+                final diffUsd =
+                    (stdUsd != null && aoUsd != null) ? (stdUsd - aoUsd) : null;
+
+                final cards = <Widget>[
+                  if (alwaysOnBest != null &&
+                      aoUsd != null &&
+                      aoPct != null &&
+                      aoStrike != null &&
+                      aoLim != null)
+                    spotlightContractCard(
+                      cardKey: const ValueKey('crisis-spotlight-always-on'),
+                      roleBadge: w('RECOMMENDED · ALWAYS-ON', '推荐 · 常态底盾首选'),
+                      accent: _mint,
+                      title: w('Long-Anchor (150D / -18% OTM)', '常态长护甲（150D / -18% 锚）'),
+                      exp: aoExp,
+                      dte: aoDte ?? 150,
+                      strike: aoStrike,
+                      otmPct: aoOtm ?? -18.0,
+                      occ: aoOcc,
+                      limitPx: aoLim,
+                      contractUsd: aoUsd,
+                      lotPct: aoPct,
+                      spreadPct: aoSpr,
+                      oi: aoOi,
+                      ivPct: aoIv,
+                      skewRatio: aoSkew,
+                      net50dBleedPct: aoBleed,
+                      priceVerdict: w(
+                        lotGradeLabel(aoPct, en: true),
+                        lotGradeLabel(aoPct, en: false),
+                      ),
+                      priceVerdictCol: lotGradeCol(aoPct),
+                      bottomNote: w(
+                        'Lowest annual carry for continuous Always-On hedging: roll around 75D remaining to recover salvage value.',
+                        '常态化长期持有损耗最低的一档：通常在剩余约 75D 时滚仓收回残值，一律挂 IBKR 限价单。',
+                      ),
+                    ),
+                  if (!sameContract &&
+                      anchorRow != null &&
+                      stdUsd != null &&
+                      stdPct != null &&
+                      stdStrike != null &&
+                      stdLim != null)
+                    spotlightContractCard(
+                      cardKey: const ValueKey('crisis-spotlight-standard-15'),
+                      roleBadge: latchArmed
+                          ? w('SLOW-BEAR 90D->30D', '慢熊锁存档 90D')
+                          : w('STANDARD >=125D / -15%', '策略标准档 ≥125D / -15%'),
+                      accent: latchArmed ? _lilac : _sky,
+                      title: latchArmed
+                          ? w('Slow-Bear Latch Override', '慢熊期 90D->30D 强收')
+                          : w('Backtest Anchor (-15% OTM)', '近档高敏（11Y 回测基准）'),
+                      exp: stdExp,
+                      dte: stdDte ?? (latchArmed ? 90 : 125),
+                      strike: stdStrike,
+                      otmPct: stdOtm,
+                      occ: stdOcc,
+                      limitPx: stdLim,
+                      contractUsd: stdUsd,
+                      lotPct: stdPct,
+                      spreadPct: stdSpr,
+                      oi: stdOi,
+                      ivPct: anchorIv15,
+                      skewRatio: anchorSkewRatio,
+                      net50dBleedPct: null,
+                      priceVerdict: w(lotTagEn, lotTagZh),
+                      priceVerdictCol: lotColor,
+                      bottomNote: (diffPct != null && diffUsd != null && diffUsd > 0)
+                          ? w(
+                              'Costs +${diffPct.toStringAsFixed(2)}pp (+${_fmtUsd(diffUsd)}) more per 100 shares than 150D/-18%, but pays out faster in early crash waves.',
+                              '比常态 150D/-18% 每 100 股多花 +${diffPct.toStringAsFixed(2)}pp（+${_fmtUsd(diffUsd)}），但行权价更近、急跌前段赔付更快。',
+                            )
+                          : w(
+                              'Exact nearest >=125D monthly -15% OTM contract matching the 11Y MIT OPRA backtest.',
+                              '与 11 年 OPRA 实盘回测严格一致的最近月 ≥125D / -15% OTM 合约。',
+                            ),
+                    ),
+                ];
+
+                final cols = (sc.maxWidth >= 900 && cards.length >= 2) ? 2 : 1;
+                final wCard = (sc.maxWidth - (cols - 1) * 10) / cols;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in cards) SizedBox(width: wCard, child: c),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // 4-Card Live "Cheap vs Expensive?" Valuation Dashboard
           LayoutBuilder(
             builder: (_, c) {
@@ -1927,7 +2595,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                     width: cardW,
                     child: valuationCard(
                       cardKey: const ValueKey('qqq-val-lot-card'),
-                      label: w('1 Put / 1 Lot (100 QQQ)', '一张占一手 QQQ 比例'),
+                      label: w('1 Put / 1 Lot (100 $activeSym)', '一张占一手 $activeSym 比例'),
                       primary: anchorLotPct != null
                           ? '${anchorLotPct.toStringAsFixed(2)}%'
                           : '--',
@@ -1938,7 +2606,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                               '${_fmtUsd(anchorPutUsd)} / ${_fmtUsd(oneLotUsd)} · ${anchorExpiry.isNotEmpty ? anchorExpiry : '${anchorDte ?? 125}D'} \$${anchorStrike.toStringAsFixed(0)}P',
                               '1张 ${_fmtUsd(anchorPutUsd)} / 1手 ${_fmtUsd(oneLotUsd)} · ${anchorExpiry.isNotEmpty ? '$anchorExpiry (${anchorDte}D)' : '${anchorDte ?? 125}D'} \$${anchorStrike.toStringAsFixed(0)}P',
                             )
-                          : w('Loading live QQQ -15% quote...', '读取实时 QQQ -15% 盘口...'),
+                          : w('Loading live $activeSym -15% quote...', '读取实时 $activeSym -15% 盘口...'),
                       line2: w(
                         '11Y OPRA Median ${lotP50.toStringAsFixed(2)}% (P25 ${lotP25.toStringAsFixed(2)}% · P75 ${lotP75.toStringAsFixed(2)}%)',
                         '11Y 实盘中位 ${lotP50.toStringAsFixed(2)}%（P25 ${lotP25.toStringAsFixed(2)}% · P75 ${lotP75.toStringAsFixed(2)}%）',
@@ -2066,8 +2734,8 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
               children: [
                 Text(
                   w(
-                    'Available QQQ >=125 DTE Standard Monthly -15% Put Contracts (${visibleRows.length})',
-                    'QQQ ≥125 DTE 可选标准月度 -15% Put 合约清单（${visibleRows.length} 个到期月）',
+                    'Available $activeSym >=125 DTE Standard Monthly -15% Put Contracts (${visibleRows.length})',
+                    '$activeSym ≥125 DTE 可选标准月度 -15% Put 合约清单（${visibleRows.length} 个到期月）',
                   ),
                   style: const TextStyle(
                     color: _fgPrimary,
@@ -2172,7 +2840,7 @@ class _CrisisObservatoryPanelState extends State<CrisisObservatoryPanel> {
                           Expanded(
                             flex: 15,
                             child: Text(
-                              w('1 Put / 1 Lot', '一张占一手 QQQ'),
+                              w('1 Put / 100 $activeSym', '1张占100股 $activeSym'),
                               style: const TextStyle(
                                 color: _fgMuted,
                                 fontSize: 10.5,

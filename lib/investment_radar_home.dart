@@ -524,8 +524,8 @@ class _InvestmentRadarHomePageState extends State<InvestmentRadarHomePage> {
                         Expanded(
                           child: Text(
                             context.tr(
-                              '展开量化进阶：Carver 6 速 EWMAC 趋势动量 × 13F 机构资金流雷达',
-                              'Expand Quant Deep-Dive: Carver 6-Speed EWMAC Momentum & CTA Flow Radar',
+                              '自建 CTA 资金流雷达：未来 1–2 周机构自动买/卖盘测算与逼空拐点（SPY / QQQ）',
+                              'Custom CTA Flow Radar: 1–2 Week Mechanical Buy/Sell Flows & Squeeze Levels (SPY / QQQ)',
                             ),
                             style: const TextStyle(
                               color: CinemaColors.text,
