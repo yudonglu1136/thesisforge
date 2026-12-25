@@ -2487,19 +2487,23 @@ class _InvestmentFireLifecyclePageState
                   ),
                   const SizedBox(height: 12),
 
-                  // Crisis Real-Time 4-Strategy Scorecard (User's Real Dollars + Multiple + Trough!)
+                  // Crisis Real-Time 5-Strategy Scorecard (User's Real Dollars + Multiple + Trough!)
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final cols = constraints.maxWidth >= 700 ? 4 : 2;
-                      final tileW =
-                          (constraints.maxWidth - (cols - 1) * 8) / cols;
+                      final isWideFive = constraints.maxWidth >= 900;
+                      final heroW = isWideFive
+                          ? (constraints.maxWidth - 4 * 8) / 5
+                          : constraints.maxWidth;
+                      final benchW = isWideFive
+                          ? heroW
+                          : (constraints.maxWidth - 8) / 2;
                       return Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: [
                           _crisisMiniCard(
                             context,
-                            width: tileW,
+                            width: heroW,
                             title: context.tr(
                               '稳健组合 (推荐)',
                               'Balanced Shield',
@@ -2512,7 +2516,20 @@ class _InvestmentFireLifecyclePageState
                           ),
                           _crisisMiniCard(
                             context,
-                            width: tileW,
+                            width: benchW,
+                            title: context.tr(
+                              '经典 60/40',
+                              'Classic 60/40',
+                            ),
+                            track: liveReplay.b6040,
+                            initCapitalUsd: _capitalUsd,
+                            currency: currency,
+                            usdcny: usdcny,
+                            accent: CinemaColors.amber,
+                          ),
+                          _crisisMiniCard(
+                            context,
+                            width: benchW,
                             title: context.tr('高息红利 SCHD', 'Dividend SCHD'),
                             track: liveReplay.schd,
                             initCapitalUsd: _capitalUsd,
@@ -2522,7 +2539,7 @@ class _InvestmentFireLifecyclePageState
                           ),
                           _crisisMiniCard(
                             context,
-                            width: tileW,
+                            width: benchW,
                             title: context.tr('纯股票 QQQ', '100% QQQ'),
                             track: liveReplay.qqq,
                             initCapitalUsd: _capitalUsd,
@@ -2532,7 +2549,7 @@ class _InvestmentFireLifecyclePageState
                           ),
                           _crisisMiniCard(
                             context,
-                            width: tileW,
+                            width: benchW,
                             title: context.tr('纯现金存款', '100% Cash'),
                             track: liveReplay.cash,
                             initCapitalUsd: _capitalUsd,
@@ -3026,6 +3043,8 @@ class _InvestmentFireLifecyclePageState
     final panel = asMap(_fireData?['monthly_panel']);
     final pDates = _rawList(panel['dates']).map((e) => text(e)).toList();
     final pQqq = _rawList(panel['qqq']).map(number).toList();
+    final pSpy = _rawList(panel['spy']).map(number).toList();
+    final pBnd = _rawList(panel['bnd']).map(number).toList();
     final pCta = _rawList(panel['cta']).map(number).toList();
     final pTip = _rawList(panel['tip']).map(number).toList();
     final pPut = _rawList(panel['put']).map(number).toList();
@@ -3050,6 +3069,22 @@ class _InvestmentFireLifecyclePageState
       }
     }
 
+    _CrisisTrackReplay fromFallbackNode(Map<String, dynamic> node) {
+      final rawM = _rawList(node['real_traj_m']).map(number).toList();
+      final base = rawM.isNotEmpty && rawM.first > 0 ? rawM.first : 1.49178;
+      final scale = initCapitalUsd / (base * 1e6);
+      final traj = rawM.map((m) => math.max(0.0, m * 1e6 * scale)).toList();
+      return _CrisisTrackReplay(
+        survived: node['survived'] == true,
+        ruinYr: nullableNumber(node['ruin_yr']),
+        finalRealUsd: number(node['final_real_usd']) * scale,
+        minRealUsd: number(node['min_real_usd']) * scale,
+        minRealPct: number(node['min_real_pct_init']),
+        totalRealWithdrawnUsd: number(node['total_real_withdrawn_usd']) * scale,
+        realTrajUsd: traj,
+      );
+    }
+
     // Graceful fallback if older backend JSON omits monthly_panel
     if (idxs.length < 2 || pCpi.length != pDates.length) {
       final nightmares = asMap(_fireData?['nightmares']);
@@ -3057,21 +3092,6 @@ class _InvestmentFireLifecyclePageState
       final modes = asMap(crisis['modes']);
       final dates = _rawList(crisis['dates']).map((e) => text(e)).toList();
       final cpiM = _rawList(crisis['cpi_mult']).map(number).toList();
-      _CrisisTrackReplay fromNode(Map<String, dynamic> node) {
-        final rawM = _rawList(node['real_traj_m']).map(number).toList();
-        final base = rawM.isNotEmpty && rawM.first > 0 ? rawM.first : 1.49178;
-        final scale = initCapitalUsd / (base * 1e6);
-        final traj = rawM.map((m) => math.max(0.0, m * 1e6 * scale)).toList();
-        return _CrisisTrackReplay(
-          survived: node['survived'] == true,
-          ruinYr: nullableNumber(node['ruin_yr']),
-          finalRealUsd: number(node['final_real_usd']) * scale,
-          minRealUsd: number(node['min_real_usd']) * scale,
-          minRealPct: number(node['min_real_pct_init']),
-          totalRealWithdrawnUsd: number(node['total_real_withdrawn_usd']) * scale,
-          realTrajUsd: traj,
-        );
-      }
 
       return _LiveCrisisReplayResult(
         initCapitalUsd: initCapitalUsd,
@@ -3081,10 +3101,11 @@ class _InvestmentFireLifecyclePageState
             ? cpiM
             : List<double>.filled(dates.length, 1.0),
         guardActive: List<bool>.filled(dates.length, false),
-        shield: fromNode(asMap(modes[flexBearGuard ? 'M4' : 'M3'])),
-        schd: fromNode(asMap(modes[taxMode == 'wht30' ? 'SCHD_WHT30' : 'SCHD'])),
-        qqq: fromNode(asMap(modes['M0'])),
-        cash: fromNode(asMap(modes['CASH'])),
+        shield: fromFallbackNode(asMap(modes[flexBearGuard ? 'M4' : 'M3'])),
+        b6040: fromFallbackNode(asMap(modes['M1'])),
+        schd: fromFallbackNode(asMap(modes[taxMode == 'wht30' ? 'SCHD_WHT30' : 'SCHD'])),
+        qqq: fromFallbackNode(asMap(modes['M0'])),
+        cash: fromFallbackNode(asMap(modes['CASH'])),
       );
     }
 
@@ -3246,7 +3267,69 @@ class _InvestmentFireLifecyclePageState
       );
     }
 
-    // 2. Single-Asset SCHD (Real VEIPX -> VYM -> SCHD splice with selected dividend tax)
+    // 2. Classic 60/40 Stock-Bond Benchmark (60% S&P 500 + 40% US Agg/Treasury, annual rebalance)
+    _CrisisTrackReplay sim6040() {
+      if (pSpy.length != pDates.length || pBnd.length != pDates.length) {
+        final nightmares = asMap(_fireData?['nightmares']);
+        final modes = asMap(asMap(nightmares[episodeKey])['modes']);
+        return fromFallbackNode(asMap(modes['M1']));
+      }
+      var wEq = initCapitalUsd * 0.60;
+      var wBnd = initCapitalUsd * 0.40;
+      var cpiCum = 1.0;
+      var ruined = false;
+      var ruinMonth = -1;
+      var minReal = initCapitalUsd;
+      var totalRealWd = 0.0;
+      final traj = List<double>.filled(n + 1, 0.0);
+      traj[0] = initCapitalUsd;
+      for (var t = 0; t < n; t++) {
+        if (ruined) {
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        final idx = idxs[t];
+        cpiCum *= 1.0 + pCpi[idx];
+        wEq *= math.max(0.0, 1.0 + pSpy[idx]);
+        wBnd *= math.max(0.0, 1.0 + pBnd[idx]);
+        final navNom = wEq + wBnd;
+        final grossNeed = (mBase * cpiCum) / denom;
+        if (navNom <= grossNeed) {
+          wEq = wBnd = 0.0;
+          ruined = true;
+          ruinMonth = t + 1;
+          minReal = 0.0;
+          traj[t + 1] = 0.0;
+          continue;
+        }
+        totalRealWd += mBase;
+        final fEq = wEq / navNom;
+        wEq -= grossNeed * fEq;
+        wBnd -= grossNeed * (1.0 - fEq);
+        if ((t + 1) % 12 == 0) {
+          final tot = wEq + wBnd;
+          final trade = (wEq - tot * 0.60).abs();
+          final totNet = math.max(0.0, tot - trade * txFee);
+          wEq = totNet * 0.60;
+          wBnd = totNet * 0.40;
+        }
+        final endReal = math.max(0.0, (wEq + wBnd) / cpiCum);
+        if (endReal < minReal) minReal = endReal;
+        traj[t + 1] = endReal;
+      }
+      final finalReal = ruined ? 0.0 : math.max(0.0, (wEq + wBnd) / cpiCum);
+      return _CrisisTrackReplay(
+        survived: !ruined,
+        ruinYr: ruined ? ruinMonth / 12.0 : null,
+        finalRealUsd: finalReal,
+        minRealUsd: minReal,
+        minRealPct: initCapitalUsd > 0 ? (minReal / initCapitalUsd * 100.0) : 0.0,
+        totalRealWithdrawnUsd: totalRealWd,
+        realTrajUsd: traj,
+      );
+    }
+
+    // 3. Single-Asset SCHD (Real VEIPX -> VYM -> SCHD splice with selected dividend tax)
     _CrisisTrackReplay simSchd() {
       var w = initCapitalUsd;
       var cpiCum = 1.0;
@@ -3344,6 +3427,7 @@ class _InvestmentFireLifecyclePageState
       cpiMult: cpiMult,
       guardActive: guardActive,
       shield: simFire(isQqqOnly: false, useGuard: flexBearGuard),
+      b6040: sim6040(),
       schd: simSchd(),
       qqq: simFire(isQqqOnly: true, useGuard: false),
       cash: simCash(),
@@ -5606,6 +5690,7 @@ class _LiveCrisisReplayResult {
     required this.cpiMult,
     required this.guardActive,
     required this.shield,
+    required this.b6040,
     required this.schd,
     required this.qqq,
     required this.cash,
@@ -5617,6 +5702,7 @@ class _LiveCrisisReplayResult {
   final List<double> cpiMult;
   final List<bool> guardActive;
   final _CrisisTrackReplay shield;
+  final _CrisisTrackReplay b6040;
   final _CrisisTrackReplay schd;
   final _CrisisTrackReplay qqq;
   final _CrisisTrackReplay cash;
@@ -5651,7 +5737,7 @@ class _InteractiveCrisisReplayChartState
 
   static const double _padL = 58.0;
   static const double _padR = 14.0;
-  static const double _padT = 26.0;
+  static const double _padT = 14.0;
   static const double _padB = 24.0;
 
   void _updateHover(double localX, double width) {
@@ -5688,9 +5774,41 @@ class _InteractiveCrisisReplayChartState
         idx < tr.realTrajUsd.length ? tr.realTrajUsd[idx] : 0.0;
 
     final sVal = atIdx(r.shield);
+    final bVal = atIdx(r.b6040);
     final dVal = atIdx(r.schd);
     final qVal = atIdx(r.qqq);
     final cVal = atIdx(r.cash);
+
+    Widget legendDot(String label, Color color, {bool dashed = false}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (dashed)
+          Text(
+            '┈',
+            style: TextStyle(
+              color: color,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w900,
+              height: 1.0,
+            ),
+          )
+        else
+          Container(
+            width: 7.5,
+            height: 7.5,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+        const SizedBox(width: 4.5),
+        Text(
+          label,
+          style: TextStyle(
+            color: color,
+            fontSize: 10.6,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -5754,6 +5872,36 @@ class _InteractiveCrisisReplayChartState
             ],
           ),
           const SizedBox(height: 6),
+          // Responsive 5-Series Legend (zero clipping on desktop & 390px mobile)
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              legendDot(
+                widget.isZh ? '稳健组合' : 'Balanced Shield',
+                CinemaColors.mintGlow,
+              ),
+              legendDot(
+                widget.isZh ? '经典 60/40 (SPY/BND)' : 'Classic 60/40',
+                CinemaColors.amber,
+              ),
+              legendDot(
+                widget.isZh ? '高息红利' : 'SCHD',
+                CinemaColors.sky,
+              ),
+              legendDot(
+                widget.isZh ? '纯 QQQ' : '100% QQQ',
+                CinemaColors.lilac,
+              ),
+              legendDot(
+                widget.isZh ? '纯现金' : 'Cash',
+                CinemaColors.coral,
+                dashed: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
           LayoutBuilder(
             builder: (context, constraints) {
               final w = constraints.maxWidth;
@@ -5916,6 +6064,11 @@ class _InteractiveCrisisReplayChartState
                                       CinemaColors.mintGlow,
                                     ),
                                     hudRow(
+                                      widget.isZh ? '经典 60/40' : '60/40',
+                                      bVal,
+                                      CinemaColors.amber,
+                                    ),
+                                    hudRow(
                                       widget.isZh ? '高息红利' : 'SCHD',
                                       dVal,
                                       CinemaColors.sky,
@@ -5981,6 +6134,7 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
         vals.map((v) => math.max(0.0, v / base * 100.0)).toList();
 
     final shield = toPct(replay.shield.realTrajUsd);
+    final b6040 = toPct(replay.b6040.realTrajUsd);
     final schd = toPct(replay.schd.realTrajUsd);
     final qqq = toPct(replay.qqq.realTrajUsd);
     final cash = toPct(replay.cash.realTrajUsd);
@@ -5989,7 +6143,7 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
     final w = math.max(10.0, size.width - padL - padR);
     final h = math.max(10.0, size.height - padT - padB);
 
-    final all = [...shield, ...schd, ...qqq, ...cash];
+    final all = [...shield, ...b6040, ...schd, ...qqq, ...cash];
     final maxPct = math.max(180.0, all.reduce(math.max) * 1.15);
 
     double logMap(double pct) => math.log(1.0 + math.max(0.0, pct) / 25.0);
@@ -6015,11 +6169,12 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
     for (final t in ticks) {
       final y = yOf(t);
       if (t == 100) {
+        final refCol = Colors.white.withValues(alpha: 0.55);
         paintCinemaGlowSeries(
           canvas,
           [Offset(padL, y), Offset(padL + w, y)],
-          CinemaColors.amber.withValues(alpha: 0.85),
-          strokeWidth: 1.1,
+          refCol,
+          strokeWidth: 1.05,
           dashed: true,
           terminalDot: false,
         );
@@ -6027,7 +6182,7 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
           canvas,
           fmtReal(100),
           Offset(4, y - 6),
-          CinemaColors.amber,
+          Colors.white.withValues(alpha: 0.86),
           9.5,
           bold: true,
         );
@@ -6037,7 +6192,7 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
               ? '目标本金保本线 ${fmtReal(100)} (100%)'
               : 'Target Principal ${fmtReal(100)} (100%)',
           Offset(padL + 6, math.max(padT + 2, y - 18)),
-          CinemaColors.amber,
+          Colors.white.withValues(alpha: 0.78),
         );
       } else if (t == 0) {
         canvas.drawLine(
@@ -6095,7 +6250,15 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
         canvas,
         toPts(schd),
         CinemaColors.sky,
-        strokeWidth: 1.9,
+        strokeWidth: 1.85,
+      );
+    }
+    if (b6040.length >= 2) {
+      paintCinemaGlowSeries(
+        canvas,
+        toPts(b6040),
+        CinemaColors.amber,
+        strokeWidth: 2.0,
       );
     }
     paintCinemaGlowSeries(
@@ -6107,7 +6270,7 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
       fillTopAlpha: 0.13,
     );
 
-    // Interactive hover vertical crosshair + 4 glowing dots
+    // Interactive hover vertical crosshair + 5 glowing dots
     if (hoverIdx != null && hoverIdx! >= 0 && hoverIdx! < shield.length) {
       final hi = hoverIdx!;
       final hx = xOf(hi, shield.length);
@@ -6136,42 +6299,9 @@ class _NormalizedCrisisLogPainter extends CustomPainter {
       drawDot(cash, CinemaColors.coral);
       drawDot(qqq, CinemaColors.lilac);
       drawDot(schd, CinemaColors.sky);
+      drawDot(b6040, CinemaColors.amber);
       drawDot(shield, CinemaColors.mintGlow);
     }
-
-    // Compact top legend
-    _paintText(
-      canvas,
-      isZh ? '● 稳健组合' : '● Balanced Shield',
-      Offset(padL, 2),
-      CinemaColors.mintGlow,
-      10.5,
-      bold: true,
-    );
-    _paintText(
-      canvas,
-      isZh ? '● 高息红利' : '● SCHD',
-      Offset(padL + (isZh ? 76 : 114), 2),
-      CinemaColors.sky,
-      10.5,
-      bold: true,
-    );
-    _paintText(
-      canvas,
-      isZh ? '● 纯 QQQ' : '● 100% QQQ',
-      Offset(padL + (isZh ? 148 : 176), 2),
-      CinemaColors.lilac,
-      10.5,
-      bold: true,
-    );
-    _paintText(
-      canvas,
-      isZh ? '┈ 纯现金' : '┈ Cash',
-      Offset(padL + (isZh ? 214 : 254), 2),
-      CinemaColors.coral,
-      10.5,
-      bold: true,
-    );
 
     final dates = replay.dates;
     if (dates.length >= 2) {
