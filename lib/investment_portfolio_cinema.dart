@@ -604,9 +604,9 @@ class _InvestmentPortfolioCinemaPageState
   }) {
     final sum = asMap(_cockpit?['summary']);
     final comp = asMap(_cockpit?['completion']);
-    final iw = asMap(_cockpit?['iw']);
-    final lev = asMap(_cockpit?['leverage']);
-    final shd = asMap(_cockpit?['shield']);
+    final iw = asMap(_cockpit?['iwStatus'] ?? _cockpit?['iw']);
+    final lev = asMap(_cockpit?['leverageSignal'] ?? _cockpit?['leverage']);
+    final shd = asMap(_cockpit?['shieldSignal'] ?? _cockpit?['shield']);
 
     final pts = _buildSeries(isDemo: false);
     final latest = pts.isNotEmpty
@@ -626,7 +626,8 @@ class _InvestmentPortfolioCinemaPageState
     final thisYearNavPct = nullableNumber(comp['thisYearNavProgressPct']) ??
         (thisYearTargetUsd > 0 ? (navCons / thisYearTargetUsd * 100) : 0.0);
     final depPct = number(comp['annualDepositProgressPct']);
-    final iwPct = number(iw['iwConsPct']);
+    final iwPct = nullableNumber(iw['iwConsPct']) ??
+        (planDep > 0 && navCons > 0 ? (planDep / navCons * 100.0) : 0.0);
     final curLev = nullableNumber(lev['currentLev']) ?? 1.0;
     final levTone = text(lev['tone'], 'amber');
     final levColor = levTone == 'coral'
@@ -640,8 +641,19 @@ class _InvestmentPortfolioCinemaPageState
             : (shdTone == 'sky' ? CinemaColors.sky : CinemaColors.mintGlow));
     final ctaW = number(shd['ctaWeightPct']);
     final tipsW = number(shd['tipsWeightPct']);
-    final passiveAnnual = nullableNumber(asMap(_passiveIncome?['summary'])['annualTotal']);
-    final passiveYield = nullableNumber(asMap(_passiveIncome?['summary'])['yieldPct']);
+    final passiveRawAnnual = nullableNumber(
+      _passiveIncome?['totalConfirmed'] ??
+          asMap(_passiveIncome?['summary'])['annualTotal'],
+    );
+    final passiveAnnual = (passiveRawAnnual != null && passiveRawAnnual > 0)
+        ? passiveRawAnnual
+        : null;
+    final passiveYield = nullableNumber(
+          asMap(_passiveIncome?['summary'])['yieldPct'],
+        ) ??
+        (passiveAnnual != null && navCons > 0
+            ? (passiveAnnual / navCons * 100.0)
+            : null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -820,33 +832,21 @@ class _InvestmentPortfolioCinemaPageState
         ),
         const SizedBox(height: 14),
 
-        // 3. BREATHING EDGE-TO-EDGE NET WORTH CURVE (Snowball Screen 1/2 style!)
+        // 3. BREATHING EDGE-TO-EDGE INTERACTIVE NET WORTH CURVE (Tight Y-axis + Full Hover Scrubber!)
         if (pts.length >= 2) ...[
           RepaintBoundary(
             key: _anonShareCardKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: wide ? 245 : 205,
-                  child: CustomPaint(
-                    painter: _CinemaWealthLedgerPainter(
-                      points: pts,
-                      targetNavUsd: (!_hideAmounts &&
-                              thisYearTargetUsd > 0 &&
-                              thisYearTargetUsd <= latest.nav * 2.5)
-                          ? thisYearTargetUsd
-                          : null,
-                      targetLabelZh: '今年达标线',
-                      targetLabelEn: 'Year Line',
-                      currency: currency,
-                      usdcny: usdcny,
-                      isZh: context.isChinese,
-                    ),
-                    size: Size(double.infinity, wide ? 245 : 205),
-                  ),
-                ),
-              ],
+            child: _InteractiveWealthLedgerChart(
+              points: pts,
+              targetNavUsd: (!_hideAmounts && thisYearTargetUsd > 0)
+                  ? thisYearTargetUsd
+                  : null,
+              targetLabelZh: '今年达标线',
+              targetLabelEn: 'Year Line',
+              currency: currency,
+              usdcny: usdcny,
+              hideAmounts: _hideAmounts,
+              height: wide ? 315 : 255,
             ),
           ),
           const SizedBox(height: 10),
@@ -1460,23 +1460,18 @@ class _InvestmentPortfolioCinemaPageState
           ),
           const SizedBox(height: 14),
 
-          // 3. BREATHING EDGE-TO-EDGE NAV CURVE (Snowball Screen 1/2 style!)
-          SizedBox(
-            height: wide ? 245 : 205,
-            child: CustomPaint(
-              painter: _CinemaWealthLedgerPainter(
-                points: pts,
-                targetNavUsd: thisYearTargetUsd <= latest.nav * 2.2
-                    ? thisYearTargetUsd
-                    : latest.nav * 1.15,
-                targetLabelZh: '今年达标线',
-                targetLabelEn: 'Year Line',
-                currency: currency,
-                usdcny: usdcny,
-                isZh: context.isChinese,
-              ),
-              size: Size(double.infinity, wide ? 245 : 205),
-            ),
+          // 3. BREATHING EDGE-TO-EDGE INTERACTIVE NAV CURVE (Tight Y-axis + Full Hover Scrubber!)
+          _InteractiveWealthLedgerChart(
+            points: pts,
+            targetNavUsd: thisYearTargetUsd <= latest.nav * 1.28
+                ? thisYearTargetUsd
+                : null,
+            targetLabelZh: '今年达标线',
+            targetLabelEn: 'Year Line',
+            currency: currency,
+            usdcny: usdcny,
+            hideAmounts: false,
+            height: wide ? 315 : 255,
           ),
           const SizedBox(height: 16),
 
@@ -3580,6 +3575,377 @@ class _WealthPoint {
   final double depositBar;
 }
 
+/// Interactive Dark-Obsidian Wealth Ledger Chart with proportional tight Y-axis,
+/// live hover/touch scrubber readout bar, crosshair, glowing dots & floating glass HUD.
+class _InteractiveWealthLedgerChart extends StatefulWidget {
+  const _InteractiveWealthLedgerChart({
+    required this.points,
+    required this.targetNavUsd,
+    required this.currency,
+    required this.usdcny,
+    required this.hideAmounts,
+    required this.height,
+    this.targetLabelZh = '今年达标线',
+    this.targetLabelEn = 'Year Line',
+  });
+
+  final List<_WealthPoint> points;
+  final double? targetNavUsd;
+  final AppCurrency currency;
+  final double usdcny;
+  final bool hideAmounts;
+  final double height;
+  final String targetLabelZh;
+  final String targetLabelEn;
+
+  @override
+  State<_InteractiveWealthLedgerChart> createState() =>
+      _InteractiveWealthLedgerChartState();
+}
+
+class _InteractiveWealthLedgerChartState
+    extends State<_InteractiveWealthLedgerChart> {
+  int? _hoverIdx;
+
+  String _fmt(double v, {bool signed = false, bool compact = true}) {
+    if (widget.hideAmounts) return '••••';
+    return formatCinemaMoney(
+      v,
+      widget.currency,
+      usdcny: widget.usdcny,
+      signed: signed,
+      compact: compact,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pts = widget.points;
+    if (pts.length < 2) return const SizedBox.shrink();
+    final isZh = context.isChinese;
+
+    final activeIdx = (_hoverIdx ?? (pts.length - 1)).clamp(0, pts.length - 1);
+    final pt = pts[activeIdx];
+    final gainUsd = pt.nav - pt.cumDeposit;
+    final gainPct = pt.cumDeposit > 0 ? (gainUsd / pt.cumDeposit * 100.0) : 0.0;
+    var runningPeak = 0.0;
+    for (var i = 0; i <= activeIdx; i++) {
+      if (pts[i].nav > runningPeak) runningPeak = pts[i].nav;
+    }
+    final ddPct = runningPeak > 0 ? ((pt.nav / runningPeak - 1.0) * 100.0) : 0.0;
+    final isHovering = _hoverIdx != null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            color: isHovering
+                ? const Color(0xFF101925)
+                : CinemaColors.surface1.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(
+              color: isHovering
+                  ? CinemaColors.mintGlow.withValues(alpha: 0.42)
+                  : CinemaColors.border,
+            ),
+          ),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                pt.label,
+                style: const TextStyle(
+                  color: CinemaColors.text,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: CinemaColors.mintGlow,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${isZh ? '总净值' : 'NAV'} ${_fmt(pt.nav)}',
+                    style: const TextStyle(
+                      color: CinemaColors.mintGlow,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(width: 9, height: 2, color: CinemaColors.sky),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${isZh ? '累计净投入' : 'Net Deposits'} ${_fmt(pt.cumDeposit)}',
+                    style: const TextStyle(
+                      color: CinemaColors.sky,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                '${isZh ? '净赚' : 'Profit'} ${_fmt(gainUsd, signed: true)} (${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(1)}%)',
+                style: TextStyle(
+                  color: gainUsd >= 0
+                      ? CinemaColors.mintGlow
+                      : CinemaColors.coral,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                ddPct > -0.05
+                    ? (isZh ? '★ 区间新高' : '★ High')
+                    : '${isZh ? '距高点' : 'DD'} ${ddPct.toStringAsFixed(1)}%',
+                style: TextStyle(
+                  color: ddPct > -0.05
+                      ? CinemaColors.amber
+                      : (ddPct <= -10
+                            ? CinemaColors.coral
+                            : CinemaColors.muted),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (pt.depositBar.abs() >= 1)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color:
+                        (pt.depositBar >= 0
+                                ? CinemaColors.mintGlow
+                                : CinemaColors.coral)
+                            .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    '${isZh ? '当期入金' : 'Flow'} ${_fmt(pt.depositBar, signed: true)}',
+                    style: TextStyle(
+                      color: pt.depositBar >= 0
+                          ? CinemaColors.mintGlow
+                          : CinemaColors.coral,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: widget.height,
+          child: LayoutBuilder(
+            builder: (_, c) {
+              const padL = 56.0;
+              const padR = 16.0;
+              final plotW = math.max(10.0, c.maxWidth - padL - padR);
+
+              void updateScrub(double dx) {
+                final frac = ((dx - padL) / plotW).clamp(0.0, 1.0);
+                final idx = (frac * (pts.length - 1)).round().clamp(
+                  0,
+                  pts.length - 1,
+                );
+                if (_hoverIdx != idx) {
+                  setState(() => _hoverIdx = idx);
+                }
+              }
+
+              final hoverX =
+                  padL + (activeIdx / math.max(1, pts.length - 1)) * plotW;
+              final showFloating = isHovering && c.maxWidth >= 320;
+              const tipW = 198.0;
+              final placeLeft = hoverX > c.maxWidth * 0.60;
+              final tipLeft = (placeLeft ? hoverX - tipW - 14 : hoverX + 14)
+                  .clamp(padL + 4, math.max(padL + 4, c.maxWidth - tipW - 8))
+                  .toDouble();
+
+              return MouseRegion(
+                cursor: SystemMouseCursors.precise,
+                onHover: (e) => updateScrub(e.localPosition.dx),
+                onExit: (_) {
+                  if (_hoverIdx != null) setState(() => _hoverIdx = null);
+                },
+                child: GestureDetector(
+                  onTapDown: (e) => updateScrub(e.localPosition.dx),
+                  onHorizontalDragUpdate: (e) => updateScrub(e.localPosition.dx),
+                  onHorizontalDragEnd: (_) => setState(() => _hoverIdx = null),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          key: const ValueKey('wealth-ledger-canvas'),
+                          painter: _CinemaWealthLedgerPainter(
+                            points: pts,
+                            targetNavUsd: widget.targetNavUsd,
+                            targetLabelZh: widget.targetLabelZh,
+                            targetLabelEn: widget.targetLabelEn,
+                            currency: widget.currency,
+                            usdcny: widget.usdcny,
+                            isZh: isZh,
+                            activeIndex: _hoverIdx,
+                            hideAmounts: widget.hideAmounts,
+                          ),
+                        ),
+                      ),
+                      if (showFloating)
+                        Positioned(
+                          left: tipLeft,
+                          top: 12,
+                          width: tipW,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(
+                                  0xFF0A111B,
+                                ).withValues(alpha: 0.94),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: CinemaColors.mintGlow.withValues(
+                                    alpha: 0.42,
+                                  ),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.55),
+                                    blurRadius: 16,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        pt.label,
+                                        style: const TextStyle(
+                                          color: CinemaColors.text,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        ddPct > -0.05
+                                            ? (isZh ? '新高' : 'Peak')
+                                            : '${ddPct.toStringAsFixed(1)}%',
+                                        style: TextStyle(
+                                          color: ddPct > -0.05
+                                              ? CinemaColors.amber
+                                              : CinemaColors.muted,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 5),
+                                  _tipLine(
+                                    isZh ? '总净值 NAV' : 'Total NAV',
+                                    _fmt(pt.nav),
+                                    CinemaColors.mintGlow,
+                                  ),
+                                  _tipLine(
+                                    isZh ? '累计净投入' : 'Net Deposits',
+                                    _fmt(pt.cumDeposit),
+                                    CinemaColors.sky,
+                                  ),
+                                  _tipLine(
+                                    isZh ? '累计净赚' : 'Net Profit',
+                                    '${_fmt(gainUsd, signed: true)} (${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(1)}%)',
+                                    gainUsd >= 0
+                                        ? CinemaColors.mintGlow
+                                        : CinemaColors.coral,
+                                  ),
+                                  if (pt.depositBar.abs() >= 1)
+                                    _tipLine(
+                                      isZh ? '当期净入金' : 'Period Flow',
+                                      _fmt(pt.depositBar, signed: true),
+                                      pt.depositBar >= 0
+                                          ? CinemaColors.amber
+                                          : CinemaColors.coral,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tipLine(String k, String v, Color vc) => Padding(
+    padding: const EdgeInsets.only(top: 2.5),
+    child: Row(
+      children: [
+        Text(
+          k,
+          style: const TextStyle(color: CinemaColors.muted, fontSize: 10),
+        ),
+        const Spacer(),
+        Text(
+          v,
+          style: TextStyle(
+            color: vc,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _CinemaWealthLedgerPainter extends CustomPainter {
   _CinemaWealthLedgerPainter({
     required this.points,
@@ -3587,6 +3953,8 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     required this.currency,
     required this.usdcny,
     required this.isZh,
+    this.activeIndex,
+    this.hideAmounts = false,
     this.targetLabelZh = '今年达标线',
     this.targetLabelEn = 'Year Line',
   });
@@ -3596,6 +3964,8 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
   final AppCurrency currency;
   final double usdcny;
   final bool isZh;
+  final int? activeIndex;
+  final bool hideAmounts;
   final String targetLabelZh;
   final String targetLabelEn;
 
@@ -3604,39 +3974,56 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     if (points.length < 2) return;
     const padL = 56.0;
     const padR = 16.0;
-    const padT = 24.0;
+    const padT = 12.0;
     const padB = 24.0;
     final w = math.max(10.0, size.width - padL - padR);
-    final totalH = math.max(40.0, size.height - padT - padB);
-    final curveH = totalH * 0.72;
-    final barTop = padT + curveH + 10;
-    final barH = math.max(16.0, totalH * 0.21);
+    final totalH = math.max(60.0, size.height - padT - padB);
+    final curveH = totalH * 0.74;
+    final barTop = padT + curveH + 14;
+    final barH = math.max(22.0, totalH * 0.20);
 
     final vals = <double>[];
     for (final p in points) {
       vals.add(p.nav);
       vals.add(p.cumDeposit);
     }
-    if (targetNavUsd != null && targetNavUsd! > 0) vals.add(targetNavUsd!);
+    final dataMin = vals.reduce(math.min);
+    final dataMax = vals.reduce(math.max);
+    final dataSpan = math.max(dataMax * 0.08, dataMax - dataMin);
 
-    final rawMin = math.max(0.0, vals.reduce(math.min) * 0.90);
-    final rawMax = vals.reduce(math.max) * 1.06;
-    final scale = computeCinemaNiceScale(rawMin, rawMax, targetTicks: 5);
-    final span = math.max(1.0, scale.max - scale.min);
+    final showTargetOnAxis =
+        !hideAmounts &&
+        targetNavUsd != null &&
+        targetNavUsd! > 0 &&
+        targetNavUsd! <= dataMax * 1.25;
+    if (showTargetOnAxis) vals.add(targetNavUsd!);
+
+    // Tight Snowball-style Y-axis domain so the curve always fills ~86% of vertical
+    // height (never squashed flat by coarse 100k step rounding!).
+    final yMin = math.max(0.0, dataMin - dataSpan * 0.06);
+    final yMax =
+        (showTargetOnAxis ? math.max(dataMax, targetNavUsd!) : dataMax) +
+        dataSpan * 0.08;
+    final span = math.max(1.0, yMax - yMin);
+    final ticks = [
+      for (var t = 0; t <= 4; t++) yMin + (span * t / 4.0),
+    ];
 
     double xOf(int i) => padL + (i / (points.length - 1)) * w;
-    double yOf(double v) => padT + curveH - ((v - scale.min) / span) * curveH;
+    double yOf(double v) => padT + curveH - ((v - yMin) / span) * curveH;
 
     final gridPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.06)
       ..strokeWidth = 0.8;
-    for (final v in scale.ticks) {
+    for (final v in ticks) {
       final y = yOf(v);
       if (y < padT - 2 || y > padT + curveH + 2) continue;
       canvas.drawLine(Offset(padL, y), Offset(padL + w, y), gridPaint);
       _drawLbl(
         canvas,
-        formatCinemaMoney(v, currency, usdcny: usdcny, compact: true),
+        hideAmounts
+            ? '•••'
+            : formatCinemaMoney(v, currency, usdcny: usdcny, compact: true),
         Offset(2, y - 6),
         CinemaColors.faint,
         10.0,
@@ -3657,11 +4044,11 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
         poly,
         Paint()
           ..color = (gain ? CinemaColors.mintGlow : CinemaColors.coral)
-              .withValues(alpha: 0.14),
+              .withValues(alpha: 0.15),
       );
     }
 
-    if (targetNavUsd != null && targetNavUsd! > 0) {
+    if (showTargetOnAxis) {
       final ty = yOf(targetNavUsd!).clamp(padT, padT + curveH);
       paintCinemaGlowSeries(
         canvas,
@@ -3704,11 +4091,19 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
       canvas,
       navPts,
       CinemaColors.mintGlow,
-      strokeWidth: 2.4,
+      strokeWidth: 2.5,
       fillBottomY: padT + curveH,
-      fillTopAlpha: 0.12,
+      fillTopAlpha: 0.14,
+      terminalDot: activeIndex == null,
     );
 
+    canvas.drawLine(
+      Offset(padL, barTop - 4),
+      Offset(padL + w, barTop - 4),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.06)
+        ..strokeWidth = 0.8,
+    );
     canvas.drawLine(
       Offset(padL, barTop + barH),
       Offset(padL + w, barTop + barH),
@@ -3720,70 +4115,113 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
     final maxBar = points
         .map((p) => p.depositBar.abs())
         .fold<double>(1.0, math.max);
-    final barW = math.max(3.5, math.min(14.0, (w / points.length) * 0.52));
+    final barW = math.max(4.0, math.min(16.0, (w / points.length) * 0.56));
     for (var i = 0; i < points.length; i++) {
       final b = points[i].depositBar;
       if (b.abs() < 1) continue;
-      final bh = math.max(3.0, (b.abs() / maxBar) * barH);
+      final isSel = activeIndex == i;
+      final bh = math.max(3.5, (b.abs() / maxBar) * barH);
       final bx = xOf(i) - barW / 2;
       final by = barTop + barH - bh;
+      final barColor = b >= 0 ? CinemaColors.mintGlow : CinemaColors.coral;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(bx, by, barW, bh),
-          const Radius.circular(2.5),
+          const Radius.circular(3.0),
         ),
         Paint()
-          ..color = (b >= 0 ? CinemaColors.mintGlow : CinemaColors.coral)
-              .withValues(alpha: 0.72),
+          ..color = barColor.withValues(
+            alpha: isSel ? 1.0 : (activeIndex != null ? 0.42 : 0.75),
+          ),
+      );
+      if (isSel) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(bx, by, barW, bh),
+            const Radius.circular(3.0),
+          ),
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.75)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      }
+    }
+
+    if (activeIndex != null &&
+        activeIndex! >= 0 &&
+        activeIndex! < points.length) {
+      final idx = activeIndex!;
+      final ax = xOf(idx);
+      final ayNav = yOf(points[idx].nav);
+      final ayDep = yOf(points[idx].cumDeposit);
+      canvas.drawLine(
+        Offset(ax, padT),
+        Offset(ax, barTop + barH),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.24)
+          ..strokeWidth = 1.0,
+      );
+      canvas.drawCircle(
+        Offset(ax, ayDep),
+        6.5,
+        Paint()..color = CinemaColors.sky.withValues(alpha: 0.24),
+      );
+      canvas.drawCircle(
+        Offset(ax, ayDep),
+        3.6,
+        Paint()..color = CinemaColors.sky,
+      );
+      canvas.drawCircle(
+        Offset(ax, ayNav),
+        9.0,
+        Paint()..color = CinemaColors.mintGlow.withValues(alpha: 0.24),
+      );
+      canvas.drawCircle(
+        Offset(ax, ayNav),
+        4.6,
+        Paint()..color = CinemaColors.mintGlow,
+      );
+      canvas.drawCircle(
+        Offset(ax, ayNav),
+        2.0,
+        Paint()..color = const Color(0xFF06100D),
       );
     }
 
     _drawLbl(
       canvas,
-      isZh ? '月度入金柱' : 'Cashflows',
-      Offset(2, barTop + barH * 0.35),
+      isZh ? '入金柱' : 'Flows',
+      Offset(2, barTop + barH * 0.30),
       CinemaColors.faint,
       9.5,
     );
-    _drawLbl(
-      canvas,
-      points.first.label,
-      Offset(padL, size.height - 15),
-      CinemaColors.faint,
-      10,
-    );
-    _drawLbl(
-      canvas,
-      points[points.length ~/ 2].label,
-      Offset(padL + w * 0.45, size.height - 15),
-      CinemaColors.faint,
-      10,
-    );
-    _drawLbl(
-      canvas,
-      points.last.label,
-      Offset(padL + w - 46, size.height - 15),
-      CinemaColors.faint,
-      10,
-    );
 
-    _drawLegendDot(
-      canvas,
-      Offset(padL + 4, 8),
-      CinemaColors.mintGlow,
-      isZh ? '总净值 NAV' : 'Total NAV',
-    );
-    _drawLegendDot(
-      canvas,
-      Offset(padL + 104, 8),
-      CinemaColors.sky,
-      isZh ? '累计净投入' : 'Net Deposits',
-    );
-  }
-
-  void _drawLegendDot(Canvas canvas, Offset pos, Color c, String label) {
-    canvas.drawCircle(pos, 3.5, Paint()..color = c);
-    _drawLbl(canvas, label, Offset(pos.dx + 7, pos.dy - 6), c, 10.5, bold: true);
+    final xTicks = <int>{
+      0,
+      points.length ~/ 3,
+      (points.length * 2) ~/ 3,
+      points.length - 1,
+    }.toList()
+      ..sort();
+    for (final tIdx in xTicks) {
+      final lbl = points[tIdx].label;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: lbl,
+          style: const TextStyle(
+            color: CinemaColors.faint,
+            fontSize: 10,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final dx = (xOf(tIdx) - tp.width / 2)
+          .clamp(padL, math.max(padL, size.width - tp.width - 4))
+          .toDouble();
+      tp.paint(canvas, Offset(dx, size.height - 15));
+    }
   }
 
   void _drawLbl(
@@ -3814,5 +4252,8 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
       oldDelegate.points != points ||
       oldDelegate.targetNavUsd != targetNavUsd ||
       oldDelegate.currency != currency ||
-      oldDelegate.isZh != isZh;
+      oldDelegate.usdcny != usdcny ||
+      oldDelegate.isZh != isZh ||
+      oldDelegate.activeIndex != activeIndex ||
+      oldDelegate.hideAmounts != hideAmounts;
 }

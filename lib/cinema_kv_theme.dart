@@ -454,8 +454,9 @@ class CinemaDonutSlice {
   final Color color;
 }
 
-/// Snowball-style clean Diversification Donut Ring + thin colored fill progress rows.
-class CinemaDonutAllocationView extends StatelessWidget {
+/// Snowball-style clean Diversification Donut Ring + thin colored fill progress rows
+/// with full interactive slice & row hover inspection.
+class CinemaDonutAllocationView extends StatefulWidget {
   const CinemaDonutAllocationView({
     super.key,
     required this.slices,
@@ -472,149 +473,284 @@ class CinemaDonutAllocationView extends StatelessWidget {
   final ValueChanged<CinemaDonutSlice>? onSliceTap;
 
   @override
+  State<CinemaDonutAllocationView> createState() =>
+      _CinemaDonutAllocationViewState();
+}
+
+class _CinemaDonutAllocationViewState extends State<CinemaDonutAllocationView> {
+  int? _hoveredIndex;
+
+  int? _hitTestSlice(Offset localPos, double boxSize) {
+    final center = Offset(boxSize / 2, boxSize / 2);
+    final dx = localPos.dx - center.dx;
+    final dy = localPos.dy - center.dy;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final ringRadius = boxSize * 0.34;
+    if (dist < ringRadius - 24 || dist > ringRadius + 28) return null;
+
+    final total = widget.slices.fold<double>(
+      0,
+      (s, e) => s + math.max(0, e.pct),
+    );
+    if (total <= 0) return null;
+
+    var angle = math.atan2(dy, dx) + math.pi / 2;
+    if (angle < 0) angle += math.pi * 2;
+    var cursor = 0.0;
+    for (var i = 0; i < widget.slices.length; i++) {
+      final frac = (math.max(0, widget.slices[i].pct) / total).clamp(0.0, 1.0);
+      final sweep = frac * math.pi * 2;
+      if (angle >= cursor && angle <= cursor + sweep) {
+        return i;
+      }
+      cursor += sweep;
+    }
+    return null;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 760;
+    final boxSize = compact ? 236.0 : 264.0;
+    final activeIdx =
+        _hoveredIndex != null &&
+            _hoveredIndex! >= 0 &&
+            _hoveredIndex! < widget.slices.length
+        ? _hoveredIndex
+        : null;
+    final activeSlice = activeIdx != null ? widget.slices[activeIdx] : null;
+
     final donut = SizedBox(
-      width: compact ? 236 : 256,
-      height: compact ? 236 : 256,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          CustomPaint(
-            size: Size(compact ? 236 : 256, compact ? 236 : 256),
-            painter: _CinemaDonutRingPainter(slices: slices),
-          ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
+      width: boxSize,
+      height: boxSize,
+      child: MouseRegion(
+        cursor: activeSlice != null
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
+        onHover: (e) {
+          final hit = _hitTestSlice(e.localPosition, boxSize);
+          if (hit != _hoveredIndex) setState(() => _hoveredIndex = hit);
+        },
+        onExit: (_) {
+          if (_hoveredIndex != null) setState(() => _hoveredIndex = null);
+        },
+        child: GestureDetector(
+          onTapDown: (e) {
+            final hit = _hitTestSlice(e.localPosition, boxSize);
+            setState(() => _hoveredIndex = hit);
+            if (hit != null && widget.onSliceTap != null) {
+              widget.onSliceTap!(widget.slices[hit]);
+            }
+          },
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Text(
-                centerTitle,
-                style: const TextStyle(
-                  color: CinemaColors.faint,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+              CustomPaint(
+                size: Size(boxSize, boxSize),
+                painter: _CinemaDonutRingPainter(
+                  slices: widget.slices,
+                  hoveredIndex: activeIdx,
                 ),
               ),
-              const SizedBox(height: 3),
-              Text(
-                centerValue,
-                style: const TextStyle(
-                  color: CinemaColors.text,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              SizedBox(
+                width: boxSize * 0.48,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      activeSlice != null
+                          ? activeSlice.label
+                          : widget.centerTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: activeSlice != null
+                            ? activeSlice.color
+                            : CinemaColors.faint,
+                        fontSize: activeSlice != null ? 12.5 : 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      activeSlice != null
+                          ? widget.formatMoney(activeSlice.valueUsd)
+                          : widget.centerValue,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: CinemaColors.text,
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w900,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (activeSlice != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${activeSlice.pct.toStringAsFixed(1)}%',
+                        style: const TextStyle(
+                          color: CinemaColors.muted,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
 
     final listRows = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final s in slices)
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onSliceTap == null ? null : () => onSliceTap!(s),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: s.color,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF161E2B),
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          s.label,
-                          style: const TextStyle(
-                            color: CinemaColors.text,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          s.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: CinemaColors.muted,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        formatMoney(s.valueUsd),
-                        style: const TextStyle(
-                          color: CinemaColors.text,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 52,
-                        child: Text(
-                          '${s.pct.toStringAsFixed(1)}%',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            color: CinemaColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 7),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: SizedBox(
-                      height: 4.5,
-                      child: Stack(
-                        children: [
-                          Container(color: Colors.white.withValues(alpha: 0.06)),
-                          FractionallySizedBox(
-                            widthFactor: (s.pct / 100.0).clamp(0.01, 1.0),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: s.color,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                            ),
-                          ),
-                        ],
+        for (var i = 0; i < widget.slices.length; i++)
+          Builder(
+            builder: (_) {
+              final s = widget.slices[i];
+              final isHovered = activeIdx == i;
+              return MouseRegion(
+                onEnter: (_) => setState(() => _hoveredIndex = i),
+                onExit: (_) {
+                  if (_hoveredIndex == i) setState(() => _hoveredIndex = null);
+                },
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: widget.onSliceTap == null
+                      ? null
+                      : () => widget.onSliceTap!(s),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 9,
+                      horizontal: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isHovered
+                          ? s.color.withValues(alpha: 0.10)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isHovered
+                            ? s.color.withValues(alpha: 0.36)
+                            : Colors.transparent,
                       ),
                     ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: isHovered ? 9 : 7,
+                              height: isHovered ? 9 : 7,
+                              decoration: BoxDecoration(
+                                color: s.color,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isHovered
+                                    ? s.color.withValues(alpha: 0.18)
+                                    : const Color(0xFF161E2B),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                s.label,
+                                style: const TextStyle(
+                                  color: CinemaColors.text,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: isHovered
+                                      ? CinemaColors.text
+                                      : CinemaColors.muted,
+                                  fontSize: 12.5,
+                                  fontWeight: isHovered
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.formatMoney(s.valueUsd),
+                              style: const TextStyle(
+                                color: CinemaColors.text,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 52,
+                              child: Text(
+                                '${s.pct.toStringAsFixed(1)}%',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  color: isHovered
+                                      ? s.color
+                                      : CinemaColors.text,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 7),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: SizedBox(
+                            height: isHovered ? 5.5 : 4.5,
+                            child: Stack(
+                              children: [
+                                Container(
+                                  color: Colors.white.withValues(alpha: 0.06),
+                                ),
+                                FractionallySizedBox(
+                                  widthFactor: (s.pct / 100.0).clamp(0.01, 1.0),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: s.color,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
       ],
     );
@@ -641,14 +777,18 @@ class CinemaDonutAllocationView extends StatelessWidget {
 }
 
 class _CinemaDonutRingPainter extends CustomPainter {
-  _CinemaDonutRingPainter({required this.slices});
+  _CinemaDonutRingPainter({
+    required this.slices,
+    this.hoveredIndex,
+  });
   final List<CinemaDonutSlice> slices;
+  final int? hoveredIndex;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final ringRadius = math.min(size.width, size.height) * 0.34;
-    const strokeW = 24.0;
+    const baseStrokeW = 24.0;
     final total = slices.fold<double>(0, (s, e) => s + math.max(0, e.pct));
     if (total <= 0) {
       canvas.drawCircle(
@@ -657,19 +797,39 @@ class _CinemaDonutRingPainter extends CustomPainter {
         Paint()
           ..color = Colors.white.withValues(alpha: 0.08)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeW,
+          ..strokeWidth = baseStrokeW,
       );
       return;
     }
 
     var startAngle = -math.pi / 2;
     const gap = 0.025;
-    for (final slice in slices) {
+    for (var i = 0; i < slices.length; i++) {
+      final slice = slices[i];
       final frac = (math.max(0, slice.pct) / total).clamp(0.0, 1.0);
       if (frac <= 0.002) continue;
-      final sweep = math.max(0.01, frac * math.pi * 2 - (slices.length > 1 ? gap : 0));
+      final sweep = math.max(
+        0.01,
+        frac * math.pi * 2 - (slices.length > 1 ? gap : 0),
+      );
+      final isHovered = hoveredIndex == i;
+      final dimmed = hoveredIndex != null && !isHovered;
+      final strokeW = isHovered ? 30.0 : baseStrokeW;
+      if (isHovered) {
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: ringRadius),
+          startAngle,
+          sweep,
+          false,
+          Paint()
+            ..color = slice.color.withValues(alpha: 0.25)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = strokeW + 8
+            ..strokeCap = StrokeCap.butt,
+        );
+      }
       final paint = Paint()
-        ..color = slice.color
+        ..color = dimmed ? slice.color.withValues(alpha: 0.34) : slice.color
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeW
         ..strokeCap = StrokeCap.butt;
@@ -681,8 +841,8 @@ class _CinemaDonutRingPainter extends CustomPainter {
         paint,
       );
 
-      // Clean outer percentage label for prominent slices (>= 8%)
-      if (slice.pct >= 8.0) {
+      // Clean outer percentage label for prominent slices (>= 8%) or hovered slice
+      if (slice.pct >= 8.0 || isHovered) {
         final mid = startAngle + sweep / 2;
         final labelR = ringRadius + strokeW * 0.5 + 18;
         final pos = Offset(
@@ -691,12 +851,14 @@ class _CinemaDonutRingPainter extends CustomPainter {
         );
         final tp = TextPainter(
           text: TextSpan(
-            text: '${slice.pct.round()}%',
-            style: const TextStyle(
-              color: CinemaColors.muted,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              fontFeatures: [FontFeature.tabularFigures()],
+            text: isHovered
+                ? '${slice.pct.toStringAsFixed(1)}%'
+                : '${slice.pct.round()}%',
+            style: TextStyle(
+              color: isHovered ? CinemaColors.text : CinemaColors.muted,
+              fontSize: isHovered ? 11.5 : 11,
+              fontWeight: isHovered ? FontWeight.w800 : FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -709,7 +871,7 @@ class _CinemaDonutRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CinemaDonutRingPainter oldDelegate) =>
-      oldDelegate.slices != slices;
+      oldDelegate.slices != slices || oldDelegate.hoveredIndex != hoveredIndex;
 }
 
 /// Sleek 38x22 Obsidian Toggle Switch replacing clunky Material 3 giant switch.
