@@ -498,6 +498,42 @@ test("buildWealthCockpitPayload computes scale-invariant FIRE survival for targe
   const ck15 = await buildWealthCockpitPayload({ user });
   assert.equal(ck15.completion.expectedAnnualReturnPct, 15);
   assert.equal(ck15.completion.thisYearNavTargetUsd, 560_000);
+
+  // Verify requiredCagrPct uses live current NAV ($538k), matching Retirement Plan tab 1:1 (~6.5% for $3.59M in 14y with $105k/yr)
+  writeUserWealthGoals(user, {
+    age: 31,
+    targetRetireAge: 45,
+    annualDepositTargetUsd: 105_000,
+    targetRetirementNavUsd: 3_585_714,
+    annualExpenseUsd: 107_500,
+    expectedAnnualReturnPct: 10
+  });
+  const ckParity = await buildWealthCockpitPayload({
+    user,
+    loadPortfolioDashboard: async () => ({
+      connection: { status: "linked" },
+      analysisAccounts: [
+        {
+          accountId: "U_PARITY",
+          currency: "USD",
+          reportDate: "2026-12-25",
+          reportedNav: 538_000,
+          navHistory: [
+            { date: "2025-12-31", nav: 370_322 },
+            { date: "2026-12-25", nav: 538_000 }
+          ],
+          positions: [
+            { ticker: "QQQ", name: "QQQ", assetCategory: "STK", currency: "USD", quantity: 800, price: 672.5, localValue: 538_000, fxRateToBase: 1 }
+          ]
+        }
+      ]
+    })
+  });
+  assert.equal(ckParity.completion.thisYearNavTargetUsd, Math.round(370_322 * 1.1 + 105_000));
+  assert.ok(
+    ckParity.completion.requiredCagrPct >= 6.3 && ckParity.completion.requiredCagrPct <= 6.7,
+    `requiredCagrPct should be ~6.5% from live NAV $538k, got ${ckParity.completion.requiredCagrPct}`
+  );
 });
 
 test("Weekly digest email template renders personalized Wealth Home, consolidated holdings, 3-pillar shield, and zero undefined/NaN", async () => {

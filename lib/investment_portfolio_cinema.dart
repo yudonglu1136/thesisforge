@@ -35,6 +35,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
     this.prefillTargetNavUsd,
     this.prefillRetireAge,
     this.syncedPlan,
+    this.refreshRevision = 0,
+    this.onGoalsSaved,
   });
 
   final ApiClient api;
@@ -57,6 +59,8 @@ class InvestmentPortfolioCinemaPage extends StatefulWidget {
   final double? prefillTargetNavUsd;
   final int? prefillRetireAge;
   final Map<String, dynamic>? syncedPlan;
+  final int refreshRevision;
+  final VoidCallback? onGoalsSaved;
 
   @override
   State<InvestmentPortfolioCinemaPage> createState() =>
@@ -134,12 +138,18 @@ class _InvestmentPortfolioCinemaPageState
         widget.syncedPlan?['revision'] != oldWidget.syncedPlan?['revision']) {
       _syncedPrefillBannerDismissed = true;
       if (widget.isAuthenticated) {
-        _syncNotice = context.tr(
-          '已从「退休规划」自动同步今年 NAV 达标线与入金计划 ✓',
-          'Synced annual NAV target line & deposit plan from Retirement Plan',
-        );
-        unawaited(_loadPrivateCockpit());
+        _applyOptimisticSyncedPlan(widget.syncedPlan!);
+        if (widget.syncedPlan?['silent'] != true) {
+          _syncNotice = context.tr(
+            '已从「退休规划」自动同步今年 NAV 达标线与入金计划 ✓',
+            'Synced annual NAV target line & deposit plan from Retirement Plan',
+          );
+        }
+        unawaited(_loadPrivateCockpit(silent: true, forceRefresh: true));
       }
+    } else if (widget.isAuthenticated &&
+        widget.refreshRevision != oldWidget.refreshRevision) {
+      unawaited(_loadPrivateCockpit(silent: true, forceRefresh: true));
     }
     if (!oldWidget.isAuthenticated && widget.isAuthenticated) {
       unawaited(_loadPrivateCockpit());
@@ -178,12 +188,97 @@ class _InvestmentPortfolioCinemaPageState
     return false;
   }
 
-  Future<void> _loadPrivateCockpit() async {
-    setState(() => _loading = true);
+  void _applyOptimisticSyncedPlan(Map<String, dynamic> plan) {
+    if (_cockpit == null) return;
+    final nextCockpit = Map<String, dynamic>.from(_cockpit!);
+    final nextSummary = Map<String, dynamic>.from(asMap(nextCockpit['summary']));
+    final nextComp = Map<String, dynamic>.from(asMap(nextCockpit['completion']));
+    final nextGoals = Map<String, dynamic>.from(_goals);
+
+    final navCons = number(nextSummary['navConsolidatedUsd']) > 0
+        ? number(nextSummary['navConsolidatedUsd'])
+        : number(nextSummary['totalNavUsd']);
+    final ytdDep = number(nextSummary['ytdDepositsUsd']);
+    final targetCap = nullableNumber(plan['targetCapitalUsd']);
+    final annualDep = nullableNumber(plan['annualDepositUsd']);
+    final annualSpend = nullableNumber(plan['annualSpendUsd']);
+    final expRet = nullableNumber(plan['expectedAnnualReturnPct']);
+    final thisYearTarget = nullableNumber(plan['thisYearNavTargetUsd']);
+    final reqCagr = nullableNumber(plan['requiredCagrPct']);
+    final ageVal = nullableNumber(plan['age'])?.round();
+    final retireAgeVal = nullableNumber(plan['retireAge'])?.round();
+
+    if (targetCap != null && targetCap > 0) {
+      nextSummary['targetRetirementNavUsd'] = targetCap;
+      nextGoals['targetRetirementNavUsd'] = targetCap;
+      nextComp['retirementProgressPct'] =
+          navCons > 0 ? double.parse((navCons / targetCap * 100).toStringAsFixed(1)) : 0.0;
+    }
+    if (annualDep != null && annualDep >= 0) {
+      nextSummary['annualDepositPlanUsd'] = annualDep;
+      nextGoals['annualDepositTargetUsd'] = annualDep;
+      nextComp['annualDepositProgressPct'] =
+          annualDep > 0 ? double.parse((ytdDep / annualDep * 100).toStringAsFixed(1)) : 0.0;
+    }
+    if (annualSpend != null && annualSpend > 0) {
+      nextSummary['annualExpenseUsd'] = annualSpend;
+      nextGoals['annualExpenseUsd'] = annualSpend;
+      if (navCons > 100) {
+        nextComp['currentSwrPct'] =
+            double.parse((annualSpend / navCons * 100).toStringAsFixed(2));
+      }
+    }
+    if (expRet != null) {
+      nextGoals['expectedAnnualReturnPct'] = expRet;
+      nextComp['expectedAnnualReturnPct'] = expRet;
+      nextComp['glidepathCagrPct'] = expRet;
+    }
+    if (thisYearTarget != null && thisYearTarget > 0) {
+      nextComp['thisYearNavTargetUsd'] = thisYearTarget;
+      nextComp['thisYearNavProgressPct'] = double.parse(
+        (navCons / thisYearTarget * 100).toStringAsFixed(1),
+      );
+      nextComp['thisYearNavDeltaUsd'] =
+          double.parse((navCons - thisYearTarget).toStringAsFixed(2));
+    }
+    if (reqCagr != null) {
+      nextComp['requiredCagrPct'] = double.parse(reqCagr.toStringAsFixed(1));
+    }
+    if (ageVal != null) {
+      nextGoals['age'] = ageVal;
+      nextComp['age'] = ageVal;
+    }
+    if (retireAgeVal != null) {
+      nextGoals['targetRetireAge'] = retireAgeVal;
+      nextComp['targetRetireAge'] = retireAgeVal;
+      if (ageVal != null) {
+        nextComp['yearsToRetire'] = math.max(1, retireAgeVal - ageVal);
+      }
+    }
+
+    nextCockpit['summary'] = nextSummary;
+    nextCockpit['completion'] = nextComp;
+    nextCockpit['goals'] = nextGoals;
+    setState(() {
+      _cockpit = nextCockpit;
+      _goals = nextGoals;
+    });
+  }
+
+  Future<void> _loadPrivateCockpit({
+    bool silent = false,
+    bool forceRefresh = false,
+  }) async {
+    if (!silent || _cockpit == null) {
+      setState(() => _loading = true);
+    }
     try {
+      final cockpitPath = forceRefresh
+          ? '/api/portfolio/wealth-cockpit?refresh=1'
+          : '/api/portfolio/wealth-cockpit';
       final results = await Future.wait([
         widget.api
-            .getJson('/api/portfolio/wealth-cockpit')
+            .getJson(cockpitPath)
             .catchError((_) => <String, dynamic>{}),
         widget.api
             .getJson('/api/user/me')
@@ -2240,6 +2335,13 @@ class _InvestmentPortfolioCinemaPageState
     final ytdStartNav = nullableNumber(comp['ytdStartNavUsd']) ?? navCons;
     final yearElapsedPct = nullableNumber(comp['yearElapsedPct']) ?? 50.0;
     final reqCagrPct = nullableNumber(comp['requiredCagrPct']) ?? 7.0;
+    final expRetPct = nullableNumber(
+          comp['expectedAnnualReturnPct'] ?? _goals['expectedAnnualReturnPct'],
+        ) ??
+        10.0;
+    final expRetLabel = expRetPct == expRetPct.roundToDouble()
+        ? '${expRetPct.toStringAsFixed(0)}%'
+        : '${expRetPct.toStringAsFixed(1)}%';
     final depOnTrack = comp['annualDepositOnTrack'] == true || depPct >= yearElapsedPct * 0.9;
     final curSwr = number(comp['currentSwrPct']);
     final yrsToRet = number(comp['yearsToRetire']).round();
@@ -2418,8 +2520,8 @@ class _InvestmentPortfolioCinemaPageState
                         const SizedBox(height: 8),
                         Text(
                           context.tr(
-                            '今年达标线由退休规划自动推算（年初 ${_fmtMoney(ytdStartNav, currency, usdcny)} · 需年化 ${reqCagrPct.toStringAsFixed(1)}%）；按退休年花 ${_fmtMoney(annualExp, currency, usdcny)} 算当前提取率 ${curSwr.toStringAsFixed(2)}%。',
-                            'Auto-derived from Retirement Plan (start ${_fmtMoney(ytdStartNav, currency, usdcny)} · ${reqCagrPct.toStringAsFixed(1)}% req CAGR); current SWR ${curSwr.toStringAsFixed(2)}% at ${_fmtMoney(annualExp, currency, usdcny)}/yr.',
+                            '今年达标线 = 年初 ${_fmtMoney(ytdStartNav, currency, usdcny)} × (1 + 预期 $expRetLabel) + 年入金 ${_fmtMoney(planDep, currency, usdcny)}；距退休目标需年化 ${reqCagrPct.toStringAsFixed(1)}%/年，当前提取率 ${curSwr.toStringAsFixed(2)}%。',
+                            'Year Line = Start ${_fmtMoney(ytdStartNav, currency, usdcny)} × (1 + $expRetLabel exp.) + ${_fmtMoney(planDep, currency, usdcny)} dep; needs ${reqCagrPct.toStringAsFixed(1)}%/yr to retire, current SWR ${curSwr.toStringAsFixed(2)}%.',
                           ),
                           style: const TextStyle(
                             color: CinemaColors.muted,
@@ -3475,7 +3577,8 @@ class _InvestmentPortfolioCinemaPageState
                     'offBrokerDebtUsd': parseUsd(debtCtrl.text),
                 });
                 fireTelemetryEvent('goal_saved', tab: 'wealth');
-                await _loadPrivateCockpit();
+                await _loadPrivateCockpit(silent: true, forceRefresh: true);
+                widget.onGoalsSaved?.call();
               } catch (_) {}
             },
             child: Text(
@@ -4056,7 +4159,7 @@ class _CinemaWealthLedgerPainter extends CustomPainter {
         !hideAmounts &&
         targetNavUsd != null &&
         targetNavUsd! > 0 &&
-        targetNavUsd! <= dataMax * 1.25;
+        targetNavUsd! <= dataMax * 1.65;
     if (showTargetOnAxis) vals.add(targetNavUsd!);
 
     // Tight Snowball-style Y-axis domain so the curve always fills ~86% of vertical

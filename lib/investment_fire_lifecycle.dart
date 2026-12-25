@@ -10,6 +10,8 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
     required this.onRequestLogin,
     this.onSyncGoalToWealth,
     this.onSyncPlanToWealth,
+    this.onPlanSaved,
+    this.refreshRevision = 0,
     this.initialCapitalUsd,
     this.initialSpendUsd,
     this.initialTaxMode,
@@ -22,6 +24,8 @@ class InvestmentFireLifecyclePage extends StatefulWidget {
   final void Function(double targetCapitalUsd, double annualSpendUsd, int retireAge)?
   onSyncGoalToWealth;
   final ValueChanged<Map<String, dynamic>>? onSyncPlanToWealth;
+  final ValueChanged<Map<String, dynamic>>? onPlanSaved;
+  final int refreshRevision;
   final double? initialCapitalUsd;
   final double? initialSpendUsd;
   final String? initialTaxMode;
@@ -75,6 +79,8 @@ class _InvestmentFireLifecyclePageState
   bool _evaluatingV5 = false;
   int _v5EvalSerial = 0;
   Timer? _v5EvalDebounce;
+  Timer? _autoSaveDebounce;
+  bool _hasUrlPreviewOverride = false;
   bool _savingCloud = false;
   String? _cloudNotice;
   String _allocTemplate = 'v5'; // 'balanced_80_20' | 'growth_cta' | 'v5'
@@ -101,6 +107,7 @@ class _InvestmentFireLifecyclePageState
         widget.initialSpendUsd != null ||
         widget.initialTaxMode != null ||
         widget.initialFlexBear != null;
+    _hasUrlPreviewOverride = hasUrlOverride;
     if (widget.isAuthenticated && !hasUrlOverride) {
       _loadSavedCloudProfile();
     } else {
@@ -134,12 +141,16 @@ class _InvestmentFireLifecyclePageState
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isAuthenticated && widget.isAuthenticated) {
       _loadSavedCloudProfile();
+    } else if (widget.isAuthenticated &&
+        widget.refreshRevision != oldWidget.refreshRevision) {
+      _loadSavedCloudProfile();
     }
   }
 
   @override
   void dispose() {
     _v5EvalDebounce?.cancel();
+    _autoSaveDebounce?.cancel();
     super.dispose();
   }
 
@@ -514,6 +525,7 @@ class _InvestmentFireLifecyclePageState
               final parsed = double.tryParse(ctrl.text.trim().replaceAll('%', ''));
               if (parsed != null && parsed.isFinite) {
                 setState(() => _expectedReturnPct = parsed.clamp(0.0, 50.0));
+                _scheduleAutoSyncCloudPlan(delayMs: 120);
               }
               Navigator.of(dCtx).pop();
             },
@@ -524,9 +536,9 @@ class _InvestmentFireLifecyclePageState
     );
   }
 
-  Future<void> _syncPlanToWealthNow() async {
+  Map<String, dynamic> _buildPlanSyncMap() {
     final glide = _computeAnnualGlidepath();
-    final planMap = <String, dynamic>{
+    return <String, dynamic>{
       'age': _age.round(),
       'retireAge': math.max(_age.round() + 1, _retireAge.round()),
       'currentNavUsd': _currentWealthUsd,
@@ -537,43 +549,69 @@ class _InvestmentFireLifecyclePageState
       'thisYearNavTargetUsd': glide.thisYearNavTargetUsd,
       'requiredCagrPct': glide.requiredCagrPct,
       'glidepathCagrPct': glide.expectedReturnPct,
+      'offBrokerDebtUsd': _offBrokerDebtUsd,
     };
+  }
+
+  Future<void> _persistPlanToCloud({bool notifyWealth = true}) async {
+    if (!widget.isAuthenticated) return;
+    final planMap = _buildPlanSyncMap();
+    await Future.wait([
+      widget.api.putJson('/api/portfolio/goals', {
+        'age': _age.round(),
+        'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
+        'annualDepositTargetUsd': _annualSavingsUsd,
+        'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
+        'annualExpenseUsd': _annualSpendUsd,
+        'targetRetirementNavUsd': _capitalUsd,
+        'expectedAnnualReturnPct': _expectedReturnPct,
+        'annualNavTargetUsd': null,
+        'offBrokerDebtUsd': _offBrokerDebtUsd,
+      }),
+      widget.api.putJson('/api/user/saved-fire-profile', {
+        'capitalUsd': _capitalUsd,
+        'annualSpendUsd': _annualSpendUsd,
+        'expectedReturnPct': _expectedReturnPct,
+        'taxMode': _taxMode,
+        'guardrailsOn': _flexBearSpend,
+        'age': _age,
+        'retireAge': _retireAge,
+        'currentWealthUsd': _currentWealthUsd,
+        'equityUsd': _equityUsd,
+        'ctaUsd': _ctaUsd,
+        'tipsUsd': _tipsUsd,
+        'cashUsd': _cashUsd,
+        'ibkrMarginUsd': _ibkrMarginUsd,
+        'offBrokerDebtUsd': _offBrokerDebtUsd,
+        'debtUsd': _offBrokerDebtUsd + _ibkrMarginUsd,
+        'annualSavingsUsd': _annualSavingsUsd,
+        'depositUsd': _depositUsd,
+      }),
+    ]);
+    if (notifyWealth && mounted) {
+      widget.onPlanSaved?.call(planMap);
+    }
+  }
+
+  void _scheduleAutoSyncCloudPlan({int delayMs = 450}) {
+    if (!widget.isAuthenticated || _hasUrlPreviewOverride) return;
+    _autoSaveDebounce?.cancel();
+    _autoSaveDebounce = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted) return;
+      unawaited(
+        _persistPlanToCloud(notifyWealth: true).catchError((_) {}),
+      );
+    });
+  }
+
+  Future<void> _syncPlanToWealthNow() async {
+    _autoSaveDebounce?.cancel();
+    final planMap = _buildPlanSyncMap();
     fireTelemetryEvent('plan_sync_goal', tab: 'plan');
     if (widget.isAuthenticated) {
       setState(() => _syncingToWealth = true);
       try {
-        await Future.wait([
-          widget.api.putJson('/api/portfolio/goals', {
-            'age': _age.round(),
-            'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
-            'annualDepositTargetUsd': _annualSavingsUsd,
-            'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
-            'annualExpenseUsd': _annualSpendUsd,
-            'targetRetirementNavUsd': _capitalUsd,
-            'expectedAnnualReturnPct': _expectedReturnPct,
-            'annualNavTargetUsd': null,
-            'offBrokerDebtUsd': _offBrokerDebtUsd,
-          }),
-          widget.api.putJson('/api/user/saved-fire-profile', {
-            'capitalUsd': _capitalUsd,
-            'annualSpendUsd': _annualSpendUsd,
-            'expectedReturnPct': _expectedReturnPct,
-            'taxMode': _taxMode,
-            'guardrailsOn': _flexBearSpend,
-            'age': _age,
-            'retireAge': _retireAge,
-            'currentWealthUsd': _currentWealthUsd,
-            'equityUsd': _equityUsd,
-            'ctaUsd': _ctaUsd,
-            'tipsUsd': _tipsUsd,
-            'cashUsd': _cashUsd,
-            'ibkrMarginUsd': _ibkrMarginUsd,
-            'offBrokerDebtUsd': _offBrokerDebtUsd,
-            'debtUsd': _offBrokerDebtUsd + _ibkrMarginUsd,
-            'annualSavingsUsd': _annualSavingsUsd,
-            'depositUsd': _depositUsd,
-          }),
-        ]);
+        await _persistPlanToCloud(notifyWealth: false);
       } catch (_) {}
       if (mounted) setState(() => _syncingToWealth = false);
     }
@@ -593,47 +631,20 @@ class _InvestmentFireLifecyclePageState
       widget.onRequestLogin();
       return;
     }
+    _autoSaveDebounce?.cancel();
     setState(() {
       _savingCloud = true;
       _cloudNotice = null;
     });
     try {
-      await Future.wait([
-        widget.api.putJson('/api/user/saved-fire-profile', {
-          'capitalUsd': _capitalUsd,
-          'annualSpendUsd': _annualSpendUsd,
-          'expectedReturnPct': _expectedReturnPct,
-          'taxMode': _taxMode,
-          'guardrailsOn': _flexBearSpend,
-          'age': _age,
-          'retireAge': _retireAge,
-          'currentWealthUsd': _currentWealthUsd,
-          'equityUsd': _equityUsd,
-          'ctaUsd': _ctaUsd,
-          'tipsUsd': _tipsUsd,
-          'cashUsd': _cashUsd,
-          'ibkrMarginUsd': _ibkrMarginUsd,
-          'offBrokerDebtUsd': _offBrokerDebtUsd,
-          'debtUsd': _offBrokerDebtUsd + _ibkrMarginUsd,
-          'annualSavingsUsd': _annualSavingsUsd,
-          'depositUsd': _depositUsd,
-        }),
-        widget.api.putJson('/api/portfolio/goals', {
-          'age': _age.round(),
-          'targetRetireAge': math.max(_age.round() + 1, _retireAge.round()),
-          'annualDepositTargetUsd': _annualSavingsUsd,
-          'monthlyDepositPlanUsd': (_annualSavingsUsd / 12).round(),
-          'annualExpenseUsd': _annualSpendUsd,
-          'targetRetirementNavUsd': _capitalUsd,
-          'expectedAnnualReturnPct': _expectedReturnPct,
-          'annualNavTargetUsd': null,
-          'offBrokerDebtUsd': _offBrokerDebtUsd,
-        }),
-      ]);
+      await _persistPlanToCloud(notifyWealth: true);
       if (!mounted) return;
       setState(() {
         _savingCloud = false;
-        _cloudNotice = context.tr('个人规划参数已保存至云端', 'Plan saved to cloud');
+        _cloudNotice = context.tr(
+          '参数已保存并同步至「我的财富」',
+          'Plan saved & synced to Wealth Home',
+        );
       });
     } catch (_) {
       if (!mounted) return;
@@ -1255,6 +1266,7 @@ class _InvestmentFireLifecyclePageState
                             _matrixAnchorSpendUsd = _annualSpendUsd;
                           });
                           _syncPlanUrl();
+                          _scheduleAutoSyncCloudPlan(delayMs: 250);
                           fireTelemetryEvent('fire_preset', tab: 'fire', detail: pr.$1);
                         },
                         child: Container(
@@ -1301,10 +1313,13 @@ class _InvestmentFireLifecyclePageState
                           _age.round(),
                           20,
                           75,
-                          (v) => setState(() {
-                            _age = v.toDouble();
-                            if (_retireAge <= _age) _retireAge = _age + 1;
-                          }),
+                          (v) {
+                            setState(() {
+                              _age = v.toDouble();
+                              if (_retireAge <= _age) _retireAge = _age + 1;
+                            });
+                            _scheduleAutoSyncCloudPlan(delayMs: 450);
+                          },
                         ),
                       ),
                       SizedBox(
@@ -1314,7 +1329,10 @@ class _InvestmentFireLifecyclePageState
                           _retireAge.round(),
                           math.max(25, _age.round() + 1),
                           85,
-                          (v) => setState(() => _retireAge = v.toDouble()),
+                          (v) {
+                            setState(() => _retireAge = v.toDouble());
+                            _scheduleAutoSyncCloudPlan(delayMs: 450);
+                          },
                         ),
                       ),
                       SizedBox(
@@ -1497,11 +1515,14 @@ class _InvestmentFireLifecyclePageState
                                     InkWell(
                                       borderRadius: BorderRadius.circular(999),
                                       onTap: _expectedReturnPct > 0
-                                          ? () => setState(
+                                          ? () {
+                                              setState(
                                                 () => _expectedReturnPct =
                                                     (_expectedReturnPct - 1.0)
                                                         .clamp(0.0, 50.0),
-                                              )
+                                              );
+                                              _scheduleAutoSyncCloudPlan(delayMs: 450);
+                                            }
                                           : null,
                                       child: const Padding(
                                         padding: EdgeInsets.all(2),
@@ -1558,11 +1579,14 @@ class _InvestmentFireLifecyclePageState
                                     InkWell(
                                       borderRadius: BorderRadius.circular(999),
                                       onTap: _expectedReturnPct < 50
-                                          ? () => setState(
+                                          ? () {
+                                              setState(
                                                 () => _expectedReturnPct =
                                                     (_expectedReturnPct + 1.0)
                                                         .clamp(0.0, 50.0),
-                                              )
+                                              );
+                                              _scheduleAutoSyncCloudPlan(delayMs: 450);
+                                            }
                                           : null,
                                       child: const Padding(
                                         padding: EdgeInsets.all(2),
@@ -2322,6 +2346,7 @@ class _InvestmentFireLifecyclePageState
                                 _matrixAnchorCapUsd = v;
                               });
                               _syncPlanUrl();
+                              _scheduleAutoSyncCloudPlan(delayMs: 120);
                             },
                           ),
                         ),
@@ -2376,6 +2401,7 @@ class _InvestmentFireLifecyclePageState
                                 _matrixAnchorSpendUsd = v;
                               });
                               _syncPlanUrl();
+                              _scheduleAutoSyncCloudPlan(delayMs: 120);
                             },
                           ),
                         ),
@@ -3744,6 +3770,7 @@ class _InvestmentFireLifecyclePageState
                                           if (_retireAge <= _age) _retireAge = _age + 3;
                                         });
                                         _scheduleEvaluateV5();
+                                        _scheduleAutoSyncCloudPlan(delayMs: 450);
                                       },
                                     ),
                                   ),
@@ -3757,6 +3784,7 @@ class _InvestmentFireLifecyclePageState
                                       (v) {
                                         setState(() => _retireAge = v.toDouble());
                                         _scheduleEvaluateV5();
+                                        _scheduleAutoSyncCloudPlan(delayMs: 450);
                                       },
                                     ),
                                   ),
@@ -3771,7 +3799,10 @@ class _InvestmentFireLifecyclePageState
                                 _annualSavingsUsd,
                                 0,
                                 350_000,
-                                (v) => setState(() => _annualSavingsUsd = v),
+                                (v) {
+                                  setState(() => _annualSavingsUsd = v);
+                                  _scheduleAutoSyncCloudPlan(delayMs: 650);
+                                },
                                 onTapEdit: () => unawaited(
                                   _editNumericDialog(
                                     title: context.tr('输入每年计划新攒金额 (I)', 'Enter Annual New Savings (I)'),
@@ -3781,6 +3812,7 @@ class _InvestmentFireLifecyclePageState
                                     onApplyUsd: (v) {
                                       setState(() => _annualSavingsUsd = v);
                                       unawaited(_evaluateV5());
+                                      _scheduleAutoSyncCloudPlan(delayMs: 120);
                                     },
                                   ),
                                 ),
@@ -4866,7 +4898,10 @@ class _InvestmentFireLifecyclePageState
                   currentUsd: _annualSavingsUsd,
                   minUsd: 0,
                   maxUsd: 1_000_000,
-                  onApplyUsd: (v) => setState(() => _annualSavingsUsd = v),
+                  onApplyUsd: (v) {
+                    setState(() => _annualSavingsUsd = v);
+                    _scheduleAutoSyncCloudPlan(delayMs: 120);
+                  },
                 ),
               ),
               child: Container(
@@ -4909,6 +4944,7 @@ class _InvestmentFireLifecyclePageState
           divisions: 60,
           activeColor: CinemaColors.mintGlow,
           onChanged: (v) => setState(() => _annualSavingsUsd = v),
+          onChangeEnd: (_) => _scheduleAutoSyncCloudPlan(delayMs: 180),
         ),
       ],
     );
@@ -4940,10 +4976,13 @@ class _InvestmentFireLifecyclePageState
                   const SizedBox(width: 6),
                   InkWell(
                     borderRadius: BorderRadius.circular(999),
-                    onTap: () => setState(() {
-                      _capitalUsd = autoSafeCapUsd.clamp(200_000, 20_000_000);
-                      _matrixAnchorCapUsd = _capitalUsd;
-                    }),
+                    onTap: () {
+                      setState(() {
+                        _capitalUsd = autoSafeCapUsd.clamp(200_000, 20_000_000);
+                        _matrixAnchorCapUsd = _capitalUsd;
+                      });
+                      _scheduleAutoSyncCloudPlan(delayMs: 180);
+                    },
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
@@ -4974,10 +5013,13 @@ class _InvestmentFireLifecyclePageState
                   currentUsd: _capitalUsd,
                   minUsd: 200_000,
                   maxUsd: 20_000_000,
-                  onApplyUsd: (v) => setState(() {
-                    _capitalUsd = v;
-                    _matrixAnchorCapUsd = v;
-                  }),
+                  onApplyUsd: (v) {
+                    setState(() {
+                      _capitalUsd = v;
+                      _matrixAnchorCapUsd = v;
+                    });
+                    _scheduleAutoSyncCloudPlan(delayMs: 120);
+                  },
                 ),
               ),
               child: Container(
@@ -5025,11 +5067,14 @@ class _InvestmentFireLifecyclePageState
                 _capitalUsd = v;
                 _matrixAnchorCapUsd = v;
               }),
-              onChangeEnd: (_) => fireTelemetryEvent(
-                'fire_simulate',
-                tab: 'fire',
-                detail: 'capital',
-              ),
+              onChangeEnd: (_) {
+                _scheduleAutoSyncCloudPlan(delayMs: 180);
+                fireTelemetryEvent(
+                  'fire_simulate',
+                  tab: 'fire',
+                  detail: 'capital',
+                );
+              },
             );
           },
         ),
@@ -5056,10 +5101,13 @@ class _InvestmentFireLifecyclePageState
                   currentUsd: _annualSpendUsd,
                   minUsd: 15_000,
                   maxUsd: 500_000,
-                  onApplyUsd: (v) => setState(() {
-                    _annualSpendUsd = v;
-                    _matrixAnchorSpendUsd = v;
-                  }),
+                  onApplyUsd: (v) {
+                    setState(() {
+                      _annualSpendUsd = v;
+                      _matrixAnchorSpendUsd = v;
+                    });
+                    _scheduleAutoSyncCloudPlan(delayMs: 120);
+                  },
                 ),
               ),
               child: Container(
@@ -5107,11 +5155,14 @@ class _InvestmentFireLifecyclePageState
                 _annualSpendUsd = v;
                 _matrixAnchorSpendUsd = v;
               }),
-              onChangeEnd: (_) => fireTelemetryEvent(
-                'fire_simulate',
-                tab: 'fire',
-                detail: 'spend',
-              ),
+              onChangeEnd: (_) {
+                _scheduleAutoSyncCloudPlan(delayMs: 180);
+                fireTelemetryEvent(
+                  'fire_simulate',
+                  tab: 'fire',
+                  detail: 'spend',
+                );
+              },
             );
           },
         ),
@@ -5440,6 +5491,7 @@ class _InvestmentFireLifecyclePageState
                                           _annualSpendUsd = rowsSpendUsd[r];
                                         });
                                         _syncPlanUrl();
+                                        _scheduleAutoSyncCloudPlan(delayMs: 250);
                                       },
                                       child: Container(
                                         margin: EdgeInsets.symmetric(

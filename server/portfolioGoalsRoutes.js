@@ -261,14 +261,16 @@ function computeAnnualNavGlidepath({
   const dayOfYear = Math.max(1, Math.min(365, Math.floor((refDate - yearStart) / 86400000) + 1));
   const yearElapsedPct = Number(((dayOfYear / 365) * 100).toFixed(1));
 
+  // Required CAGR to hit retirement target from TODAY's live NAV over remaining years (1:1 parity with Retirement Plan tab)
+  const cagrStart = curr > 0 ? curr : start;
   const fvAt = (r) => {
-    if (r <= 1e-6) return start + dep * yrs;
+    if (r <= 1e-6) return cagrStart + dep * yrs;
     const g = Math.pow(1 + r, yrs);
-    return start * g + dep * ((g - 1) / r);
+    return cagrStart * g + dep * ((g - 1) / r);
   };
 
   let requiredCagr = 0;
-  if (start >= target || fvAt(0) >= target) {
+  if (cagrStart >= target || fvAt(0) >= target) {
     requiredCagr = 0;
   } else if (fvAt(0.25) <= target) {
     requiredCagr = 0.25;

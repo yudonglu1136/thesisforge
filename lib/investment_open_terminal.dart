@@ -65,6 +65,8 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
   double? _syncedGoalNavUsd;
   int? _syncedGoalRetireAge;
   Map<String, dynamic>? _syncedPlan;
+  int _wealthRefreshRevision = 0;
+  int _planRefreshRevision = 0;
   double? _urlPlanCapUsd;
   double? _urlPlanSpendUsd;
   String? _urlPlanTaxMode;
@@ -277,6 +279,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
       _mountedTabs.add(nextTab);
       if (radarEngine != null) _radarInitialEngine = radarEngine;
       if (smartSub != null) _smartMoneyInitialSubTab = smartSub;
+      // Silently force-refresh Wealth cockpit whenever returning to Wealth Home while signed in
+      if (!alreadyOnTab && nextTab == 'wealth' && widget.isAuthenticated) {
+        _wealthRefreshRevision++;
+      }
     });
     final urlView = switch (nextTab) {
       'wealth' => null,
@@ -1109,6 +1115,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           prefillTargetNavUsd: _syncedGoalNavUsd,
           prefillRetireAge: _syncedGoalRetireAge,
           syncedPlan: _syncedPlan,
+          refreshRevision: _wealthRefreshRevision,
+          onGoalsSaved: () {
+            setState(() => _planRefreshRevision++);
+          },
         ),
         'plan' => InvestmentFireLifecyclePage(
           key: const ValueKey('plan-tab'),
@@ -1119,6 +1129,19 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
           initialSpendUsd: _urlPlanSpendUsd,
           initialTaxMode: _urlPlanTaxMode,
           initialFlexBear: _urlPlanFlexBear,
+          refreshRevision: _planRefreshRevision,
+          onPlanSaved: (planMap) {
+            setState(() {
+              _syncedGoalNavUsd = nullableNumber(planMap['targetCapitalUsd']);
+              _syncedGoalRetireAge = nullableNumber(planMap['retireAge'])?.round();
+              _syncedPlan = {
+                ...planMap,
+                'silent': true,
+                'revision': DateTime.now().millisecondsSinceEpoch,
+              };
+              _wealthRefreshRevision++;
+            });
+          },
           onSyncGoalToWealth: (targetCapitalUsd, annualSpendUsd, retireAge) {
             setState(() {
               _syncedGoalNavUsd = targetCapitalUsd;
@@ -1128,8 +1151,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                 'targetCapitalUsd': targetCapitalUsd,
                 'annualSpendUsd': annualSpendUsd,
                 'retireAge': retireAge,
+                'silent': false,
                 'revision': DateTime.now().millisecondsSinceEpoch,
               };
+              _wealthRefreshRevision++;
             });
             _selectTab('wealth');
           },
@@ -1139,8 +1164,10 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
               _syncedGoalRetireAge = nullableNumber(planMap['retireAge'])?.round();
               _syncedPlan = {
                 ...planMap,
+                'silent': false,
                 'revision': DateTime.now().millisecondsSinceEpoch,
               };
+              _wealthRefreshRevision++;
             });
             _selectTab('wealth');
           },
