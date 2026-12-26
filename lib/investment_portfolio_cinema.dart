@@ -1286,7 +1286,7 @@ class _InvestmentPortfolioCinemaPageState
         ? (demoYtdDepUsd / annualDepPlanUsd) * 100.0
         : 0.0;
     final demoHoldings = _demoHoldingsForNav(demoNavUsd);
-    final demoPassiveUsd = demoNavUsd * 0.0074;
+    final demoPassiveUsd = demoNavUsd * 0.0235;
     final isSyncedFromPlan = sp != null;
 
     return Column(
@@ -1644,11 +1644,11 @@ class _InvestmentPortfolioCinemaPageState
             onTap: () => setState(() => _wealthTag = 'allocation'),
           ),
           CinemaFlatMetricRow(
-            label: context.tr('被动收入（股息 + TIPS）', 'Passive income'),
+            label: context.tr('被动收入（股息 + 期权 + TIPS）', 'Passive income (Div + Opt + TIPS)'),
             value: _fmtMoney(demoPassiveUsd, currency, usdcny),
-            valueColor: CinemaColors.text,
-            badge: '0.74%',
-            badgeColor: CinemaColors.muted,
+            valueColor: CinemaColors.mintGlow,
+            badge: '2.35%',
+            badgeColor: CinemaColors.mintGlow,
             showDivider: false,
             onTap: () => setState(() => _wealthTag = 'income'),
           ),
@@ -1889,29 +1889,85 @@ class _InvestmentPortfolioCinemaPageState
   }
 
   /// Snowball Screen 5 (`Calendar`) Clean Guest Passive Income Preview!
+  /// Matches demo holdings (QQQ, NVDA, MSFT, DBMF, TIP, GOOGL) with steady
+  /// dividends, TIPS coupons, Covered Call wins & Cash-Secured Put wins.
   Widget _buildGuestPassiveIncomePreview(
     BuildContext context,
     double annualUsd,
     AppCurrency currency,
     double usdcny,
   ) {
+    // 12 steady positive months: (label, div+tips frac, call+put option frac) summing to 1.00
     final months = const [
-      ('Jan', 0.14),
-      ('Mar', 0.18),
-      ('May', 0.05),
-      ('Jun', 0.12),
-      ('Jul', 0.11),
-      ('Sep', 0.15),
-      ('Oct', 0.11),
-      ('Dec', 0.14),
+      ('01', 0.032, 0.048),
+      ('02', 0.012, 0.064),
+      ('03', 0.056, 0.036),
+      ('04', 0.034, 0.048),
+      ('05', 0.014, 0.062),
+      ('06', 0.058, 0.032),
+      ('07', 0.044, 0.042),
+      ('08', 0.012, 0.064),
+      ('09', 0.056, 0.034),
+      ('10', 0.034, 0.052),
+      ('11', 0.014, 0.064),
+      ('12', 0.064, 0.024),
     ];
-    final maxFrac = months.map((m) => m.$2).reduce(math.max);
+    final maxFrac = months
+        .map((m) => m.$2 + m.$3)
+        .reduce(math.max);
+    final divShare = annualUsd * 0.36;
+    final callShare = annualUsd * 0.37;
+    final putShare = annualUsd * 0.19;
+    final tipsShare = annualUsd * 0.08;
+
+    final sampleTrades = <({String ticker, String tagZh, String tagEn, String desc, double frac, Color color})>[
+      (
+        ticker: 'QQQ',
+        tagZh: '卖 Call 到期赚',
+        tagEn: 'Short Call Exp',
+        desc: 'QQQ 715C · Covered',
+        frac: 0.145,
+        color: CinemaColors.mintGlow,
+      ),
+      (
+        ticker: 'NVDA',
+        tagZh: '卖 Call 止盈',
+        tagEn: 'Short Call TP',
+        desc: 'NVDA 165C · Covered',
+        frac: 0.125,
+        color: CinemaColors.mintGlow,
+      ),
+      (
+        ticker: 'QQQ',
+        tagZh: '卖 Put 到期赚',
+        tagEn: 'Short Put Exp',
+        desc: 'QQQ 615P · Cash-Secured',
+        frac: 0.105,
+        color: CinemaColors.amber,
+      ),
+      (
+        ticker: 'GOOGL',
+        tagZh: '卖 Put 止盈',
+        tagEn: 'Short Put TP',
+        desc: 'GOOGL 260P · Cash-Secured',
+        frac: 0.085,
+        color: CinemaColors.amber,
+      ),
+      (
+        ticker: 'MSFT',
+        tagZh: '卖 Call 到期赚',
+        tagEn: 'Short Call Exp',
+        desc: 'MSFT 495C · Covered',
+        frac: 0.072,
+        color: CinemaColors.mintGlow,
+      ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          context.tr('年化被动收入（样例）', 'Annual income (demo)'),
+          context.tr('年化被动收入（样例 · 符合当前持仓）', 'Annual passive income (demo · holdings-matched)'),
           style: const TextStyle(color: CinemaColors.muted, fontSize: 12.5),
         ),
         const SizedBox(height: 3),
@@ -1928,36 +1984,88 @@ class _InvestmentPortfolioCinemaPageState
         const SizedBox(height: 10),
         CinemaFlatMetricRow(
           dotColor: CinemaColors.sky,
-          label: context.tr('月均被动现金流', 'Monthly'),
-          value: _fmtMoney(annualUsd / 12.0, currency, usdcny),
+          label: context.tr('股票与 CTA 分红（QQQ / DBMF / MSFT）', 'Equity & CTA Dividends'),
+          value: _fmtMoney(divShare, currency, usdcny),
+          badge: '36%',
+          badgeColor: CinemaColors.sky,
         ),
         CinemaFlatMetricRow(
           dotColor: CinemaColors.mintGlow,
-          label: context.tr('日均被动现金流', 'Daily'),
-          value: _fmtMoney(annualUsd / 365.0, currency, usdcny),
+          label: context.tr('卖 Call 备兑权利金（QQQ / NVDA / MSFT）', 'Covered Call Premiums'),
+          value: _fmtMoney(callShare, currency, usdcny),
+          badge: '37%',
+          badgeColor: CinemaColors.mintGlow,
         ),
         CinemaFlatMetricRow(
           dotColor: CinemaColors.amber,
-          label: context.tr('美债 TIPS 半年票息贡献', 'US TIPS Coupons'),
-          value: _fmtMoney(annualUsd * 0.24, currency, usdcny),
+          label: context.tr('卖 Put 现金担保权利金（QQQ / NVDA / GOOGL）', 'Cash-Secured Put Premiums'),
+          value: _fmtMoney(putShare, currency, usdcny),
+          badge: '19%',
+          badgeColor: CinemaColors.amber,
         ),
         CinemaFlatMetricRow(
           dotColor: CinemaColors.lilac,
-          label: context.tr('组合现金流收益率', 'Portfolio Yield'),
-          value: '0.74%',
+          label: context.tr('美债 TIPS 半年票息（2034 TIPS）', 'US TIPS Coupons (2034)'),
+          value: _fmtMoney(tipsShare, currency, usdcny),
+          badge: '2.35% 综合',
+          badgeColor: CinemaColors.mintGlow,
           showDivider: false,
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Text(
+              context.tr('月度确认现金流（12 个月全正 · 稳定持续）', 'Monthly Confirmed Cashflow (12/12 Positive)'),
+              style: const TextStyle(
+                color: CinemaColors.muted,
+                fontSize: 11.8,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Spacer(),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: CinemaColors.mintGlow,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              context.tr('卖 Call/Put', 'Call/Put'),
+              style: const TextStyle(color: CinemaColors.muted, fontSize: 10.5),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: CinemaColors.sky,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              context.tr('股息/债息', 'Div/TIPS'),
+              style: const TextStyle(color: CinemaColors.muted, fontSize: 10.5),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
         SizedBox(
-          height: 150,
+          height: 146,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: months.map((m) {
-              final amt = annualUsd * m.$2;
-              final barH = (m.$2 / maxFrac * 105.0).clamp(16.0, 105.0);
+              final totFrac = m.$2 + m.$3;
+              final amt = annualUsd * totFrac;
+              final totH = (totFrac / maxFrac * 102.0).clamp(24.0, 102.0);
+              final optH = (totH * (m.$3 / totFrac)).clamp(8.0, totH - 6.0);
+              final divH = math.max(6.0, totH - optH);
               return Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 2.5),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
@@ -1967,34 +2075,36 @@ class _InvestmentPortfolioCinemaPageState
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: CinemaColors.faint,
-                          fontSize: 9.5,
+                          fontSize: 9,
                           fontWeight: FontWeight.w700,
                           fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Container(
-                        height: barH,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              CinemaColors.sky.withValues(alpha: 0.85),
-                              CinemaColors.sky.withValues(alpha: 0.35),
-                            ],
-                          ),
-                          borderRadius: const BorderRadius.vertical(
-                            top: Radius.circular(6),
-                          ),
+                      ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(5),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              height: optH,
+                              color: CinemaColors.mintGlow.withValues(alpha: 0.85),
+                            ),
+                            Container(
+                              height: divH,
+                              color: CinemaColors.sky.withValues(alpha: 0.78),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 5),
                       Text(
                         m.$1,
                         style: const TextStyle(
                           color: CinemaColors.muted,
-                          fontSize: 10.5,
+                          fontSize: 10,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -2003,6 +2113,86 @@ class _InvestmentPortfolioCinemaPageState
                 ),
               );
             }).toList(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0C121B),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr('近期代表性持仓期权落袋（示例）', 'Sample Holdings-Backed Option Wins'),
+                style: const TextStyle(
+                  color: CinemaColors.muted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (int i = 0; i < sampleTrades.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 12,
+                    color: Colors.white.withValues(alpha: 0.05),
+                  ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: sampleTrades[i].color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        context.tr(
+                          sampleTrades[i].tagZh,
+                          sampleTrades[i].tagEn,
+                        ),
+                        style: TextStyle(
+                          color: sampleTrades[i].color,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        sampleTrades[i].desc,
+                        style: const TextStyle(
+                          color: CinemaColors.text,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      _fmtMoney(
+                        annualUsd * sampleTrades[i].frac,
+                        currency,
+                        usdcny,
+                        signed: true,
+                      ),
+                      style: const TextStyle(
+                        color: CinemaColors.mintGlow,
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(height: 16),
