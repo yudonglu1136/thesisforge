@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stat } from "node:fs/promises";
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { releaseRoot, dataReleaseId } from './dataReleaseContext.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -121,8 +122,89 @@ export function queryFactsBatch(requests) {
 
 const MAX_DAEMONS = 2;
 const DAEMON_IDLE_MS = 300_000;
+const STALE_TEMP_SWEEP_MS = 15 * 60_000;
+const STALE_LEGACY_TEMP_MS = 30 * 60_000;
+const PID_TEMP_DIR_RE = /^fact-query-p(\d+)-/;
 const daemons = new Map();
 let daemonReqSeq = 0;
+let staleSweepTimer = null;
+
+function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+function resolveTempRoot() {
+  if (process.env.FACT_OS_TEMP_ROOT) {
+    return path.resolve(process.env.FACT_OS_TEMP_ROOT);
+  }
+  if (dataReleaseId() || (process.env.NODE_ENV === "production" && existsSync("/var/app/data"))) {
+    const prodTemp = "/var/app/data/fact-os-tmp";
+    try {
+      mkdirSync(prodTemp, { recursive: true });
+      return prodTemp;
+    } catch {
+      // Fall through to os.tmpdir() if /var/app/data is not writable in a test/dev context.
+    }
+  }
+  return path.join(os.tmpdir(), "thesisforge-fact-os-tmp");
+}
+
+export function sweepStaleFactQueryTemps({ dirs, staleMs = STALE_LEGACY_TEMP_MS } = {}) {
+  const activePids = new Set();
+  for (const w of daemons.values()) {
+    if (!w.closed && Number.isInteger(w.child?.pid)) activePids.add(w.child.pid);
+  }
+  const targets = dirs
+    ? dirs.map((d) => path.resolve(d))
+    : [...new Set([resolveTempRoot(), path.resolve(os.tmpdir())])];
+  const now = Date.now();
+  let removed = 0;
+  for (const dir of targets) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || !entry.name.startsWith("fact-query-")) continue;
+      const fullPath = path.join(dir, entry.name);
+      const match = PID_TEMP_DIR_RE.exec(entry.name);
+      try {
+        if (match) {
+          const ownerPid = Number(match[1]);
+          if (activePids.has(ownerPid) || pidIsAlive(ownerPid)) continue;
+          rmSync(fullPath, { recursive: true, force: true });
+          removed += 1;
+        } else {
+          const info = statSync(fullPath);
+          if (now - info.mtimeMs >= staleMs) {
+            rmSync(fullPath, { recursive: true, force: true });
+            removed += 1;
+          }
+        }
+      } catch {
+        // Ignore concurrent removals or permission errors.
+      }
+    }
+  }
+  return removed;
+}
+
+function ensureStaleTempSweepScheduled() {
+  if (staleSweepTimer) return;
+  sweepStaleFactQueryTemps();
+  staleSweepTimer = setInterval(() => {
+    sweepStaleFactQueryTemps();
+  }, STALE_TEMP_SWEEP_MS);
+  staleSweepTimer.unref?.();
+}
 
 function resolvePythonAndEnv() {
   const root = path.resolve(releaseRoot('canonical', process.env.FACT_OS_ROOT || path.join(projectRoot, "data/fact_os")));
@@ -134,13 +216,15 @@ function resolvePythonAndEnv() {
     : dataReleaseId()
       ? '/var/app/data/fact-os-leases'
       : '';
+  const tempRoot = resolveTempRoot();
   const env = {
     PATH: process.env.PATH || "/usr/bin:/bin",
     PYTHONUNBUFFERED: "1",
     LANG: "en_US.UTF-8",
+    FACT_OS_TEMP_ROOT: tempRoot,
     ...(leaseRoot ? { FACT_OS_LEASE_ROOT: leaseRoot } : {}),
   };
-  return { root, python, leaseRoot, env };
+  return { root, python, leaseRoot, tempRoot, env };
 }
 
 function unrefDaemon(worker) {
@@ -155,13 +239,55 @@ function refDaemon(worker) {
   worker.child.stdout?.ref?.();
 }
 
+function clearTerminationTimers(worker) {
+  if (worker.termTimer) {
+    clearTimeout(worker.termTimer);
+    worker.termTimer = null;
+  }
+  if (worker.killTimer) {
+    clearTimeout(worker.killTimer);
+    worker.killTimer = null;
+  }
+}
+
+function terminateDaemonProcess(worker, { graceful = false } = {}) {
+  const child = worker.child;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  clearTerminationTimers(worker);
+  if (graceful) {
+    // Closing stdin lets `fact_os.rpc --daemon` exit its read loop and run
+    // `finally: repo.close()` so DuckDB's temp directory is always cleaned up.
+    try { child.stdin?.end(); } catch {}
+    worker.termTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill("SIGTERM"); } catch {}
+      }
+    }, 2_000);
+    worker.termTimer.unref?.();
+    worker.killTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill("SIGKILL"); } catch {}
+      }
+    }, 5_000);
+    worker.killTimer.unref?.();
+  } else {
+    try { child.kill("SIGTERM"); } catch {}
+    worker.killTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill("SIGKILL"); } catch {}
+      }
+    }, 2_500);
+    worker.killTimer.unref?.();
+  }
+}
+
 function destroyDaemon(key, worker, error) {
   if (daemons.get(key) === worker) daemons.delete(key);
   if (worker.idleTimer) {
     clearTimeout(worker.idleTimer);
     worker.idleTimer = null;
   }
-  try { worker.child.kill(); } catch {}
+  terminateDaemonProcess(worker, { graceful: !error });
   for (const pending of worker.pending.values()) {
     clearTimeout(pending.timer);
     pending.reject(error || new FactDataError("local_query_failed", "Local Fact OS worker closed before completing this read. No legacy data was substituted."));
@@ -181,7 +307,8 @@ function touchDaemonIdle(key, worker) {
 }
 
 function getOrCreateDaemon(info, generationKey) {
-  const key = `${generationKey || info.root}|${info.leaseRoot}|${info.python}`;
+  ensureStaleTempSweepScheduled();
+  const key = `${generationKey || info.root}|${info.leaseRoot}|${info.tempRoot}|${info.python}`;
   let worker = daemons.get(key);
   if (worker && !worker.closed) {
     daemons.delete(key);
@@ -208,6 +335,8 @@ function getOrCreateDaemon(info, generationKey) {
     closed: false,
     pending: new Map(),
     idleTimer: null,
+    termTimer: null,
+    killTimer: null,
   };
   child.stderr.resume();
   child.stdin.on("error", () => {});
@@ -254,6 +383,7 @@ function getOrCreateDaemon(info, generationKey) {
   });
   child.on("close", code => {
     worker.closed = true;
+    clearTerminationTimers(worker);
     destroyDaemon(key, worker, new FactDataError("local_query_failed", `Local Fact OS could not complete this read (${code ?? "interrupted"}). No legacy data was substituted.`));
   });
   daemons.set(key, worker);
@@ -329,3 +459,9 @@ function runRequestOnce(request, info = resolvePythonAndEnv()) {
     child.stdin.end(JSON.stringify(request));
   });
 }
+
+export const __factRepositoryTestInternals = {
+  resolveTempRoot,
+  resolvePythonAndEnv,
+  sweepStaleFactQueryTemps,
+};

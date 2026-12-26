@@ -51,6 +51,56 @@ class RepositoryTest(unittest.TestCase):
                 self.assertFalse(any(p.is_relative_to(self.store.root) for p in paths))
             self.assertTrue(all(not p.exists() for p in paths))
 
+    def test_stale_query_temp_reaper_removes_dead_pid_and_old_legacy_only(self):
+        import os, time
+        from .repository import cleanup_stale_query_temps
+        temporary = self.root / 'reaper-spill'
+        temporary.mkdir(parents=True, exist_ok=True)
+        dead_dir = temporary / 'fact-query-p99999999-dead'
+        live_dir = temporary / f'fact-query-p{os.getpid()}-live'
+        old_legacy = temporary / 'fact-query-oldlegacy'
+        fresh_legacy = temporary / 'fact-query-freshlegacy'
+        for d in (dead_dir, live_dir, old_legacy, fresh_legacy):
+            d.mkdir()
+            (d / 'duckdb_temp_storage_DEFAULT-0.tmp').write_bytes(b'x')
+        stale_ts = time.time() - 3600
+        os.utime(old_legacy, (stale_ts, stale_ts))
+        removed = cleanup_stale_query_temps(temporary, stale_seconds=1800, force=True)
+        self.assertEqual(removed, 2)
+        self.assertFalse(dead_dir.exists())
+        self.assertFalse(old_legacy.exists())
+        self.assertTrue(live_dir.exists())
+        self.assertTrue(fresh_legacy.exists())
+
+    def test_rpc_daemon_sigterm_cleans_up_query_temp_dir(self):
+        import os, signal, subprocess, sys
+        temporary = self.root / 'daemon-sigterm-spill'
+        temporary.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ, FACT_OS_TEMP_ROOT=str(temporary))
+        proc = subprocess.Popen(
+            [sys.executable, '-m', 'fact_os.rpc', '--root', str(self.store.root), '--daemon'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env,
+        )
+        try:
+            req = json.dumps({'id': 1, 'payload': {'method': 'get_coverage', 'allow_partial': True}}) + '\n'
+            proc.stdin.write(req)
+            proc.stdin.flush()
+            resp = json.loads(proc.stdout.readline())
+            self.assertTrue(resp['response']['ok'])
+            created = list(temporary.glob(f'fact-query-p{proc.pid}-*'))
+            self.assertEqual(len(created), 1)
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=10)
+            self.assertEqual(list(temporary.glob('fact-query-*')), [])
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()
+
     def put(self, table, rows, scope='archive_unverified'):
         self.serial += 1
         path = self.root / f'{self.serial}.csv'

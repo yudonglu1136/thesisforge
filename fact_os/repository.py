@@ -11,7 +11,9 @@ import fcntl
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
+import time
 from urllib.parse import parse_qs, urlparse
 
 import duckdb
@@ -64,6 +66,71 @@ def _cik(value):
         match = re.search(r'/data/(\d+)(?:/|$)', parsed.path, re.I)
         candidate = match[1] if match else None
     return str(int(candidate)) if candidate and candidate.isdigit() and int(candidate) > 0 else None
+
+
+_PID_TEMP_RE = re.compile(r'^fact-query-p(\d+)-')
+_LAST_TEMP_SWEEP_AT = 0.0
+_TEMP_SWEEP_INTERVAL_S = 60.0
+_STALE_LEGACY_TEMP_S = 1800.0
+
+
+def _pid_is_alive(pid):
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Process exists under another UID; never touch its workspace.
+        return True
+    except OSError:
+        return False
+
+
+def cleanup_stale_query_temps(temporary_root=None, *, stale_seconds=_STALE_LEGACY_TEMP_S, force=False):
+    """Best-effort reaper for orphaned DuckDB query spill directories.
+
+    Immediately reaps PID-stamped `fact-query-p<pid>-*` dirs whose owning PID
+    is dead (e.g. after SIGKILL / OOM), and reaps legacy `fact-query-*` dirs
+    older than `stale_seconds`. Never removes active live-PID directories.
+    """
+    global _LAST_TEMP_SWEEP_AT
+    now = time.time()
+    if not force and (now - _LAST_TEMP_SWEEP_AT) < _TEMP_SWEEP_INTERVAL_S:
+        return 0
+    _LAST_TEMP_SWEEP_AT = now
+    base = Path(temporary_root).resolve() if temporary_root else Path(tempfile.gettempdir())
+    if not base.is_dir():
+        return 0
+    removed = 0
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        name = entry.name
+        if not name.startswith('fact-query-'):
+            continue
+        try:
+            if not entry.is_dir() or entry.is_symlink():
+                continue
+            match = _PID_TEMP_RE.match(name)
+            if match:
+                owner_pid = int(match.group(1))
+                if owner_pid == os.getpid() or _pid_is_alive(owner_pid):
+                    continue
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+            else:
+                age = now - entry.stat().st_mtime
+                if age >= stale_seconds:
+                    shutil.rmtree(entry, ignore_errors=True)
+                    removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _default_duckdb_limits():
@@ -125,7 +192,8 @@ class FactRepository:
             # temporary workspace, outside canonical and installed artifacts.
             temporary_root=os.environ.get('FACT_OS_TEMP_ROOT')
             if temporary_root:Path(temporary_root).mkdir(parents=True,exist_ok=True)
-            self._query_temporary=tempfile.TemporaryDirectory(prefix='fact-query-',dir=temporary_root)
+            cleanup_stale_query_temps(temporary_root)
+            self._query_temporary=tempfile.TemporaryDirectory(prefix=f'fact-query-p{os.getpid()}-',dir=temporary_root)
             self.db = duckdb.connect(':memory:',config={'temp_directory':self._query_temporary.name})
             mem_limit, thread_count = _default_duckdb_limits()
             self.db.execute(f"SET memory_limit='{mem_limit}'")
@@ -208,13 +276,22 @@ class FactRepository:
                 self.db.close()
                 self.db = None
         finally:
-            if self._reader_lock is not None:
-                fcntl.flock(self._reader_lock, fcntl.LOCK_UN)
-                self._reader_lock.close()
-                self._reader_lock = None
-            if self._query_temporary is not None:
-                self._query_temporary.cleanup()
-                self._query_temporary=None
+            try:
+                if self._reader_lock is not None:
+                    try:
+                        fcntl.flock(self._reader_lock, fcntl.LOCK_UN)
+                    finally:
+                        self._reader_lock.close()
+                        self._reader_lock = None
+            finally:
+                if self._query_temporary is not None:
+                    temp_path = self._query_temporary.name
+                    try:
+                        self._query_temporary.cleanup()
+                    except OSError:
+                        shutil.rmtree(temp_path, ignore_errors=True)
+                    finally:
+                        self._query_temporary = None
 
     def _rows(self, sql, params=()):
         cur = self.db.execute(sql, params)

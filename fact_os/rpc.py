@@ -4,6 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 import json
 import math
+import signal
 import sys
 
 from .repository import FactRepository, MissingData, PITUnavailable
@@ -133,7 +134,20 @@ def _startup_error_payload(error):
     return {'ok': False, 'error': {'code': 'local_data_unavailable', 'message': 'Local Fact OS is not ready for this query. Run backfill or sync separately; provider fallback is disabled.'}}
 
 
+def _install_signal_handlers():
+    """Convert SIGTERM/SIGINT into SystemExit so `finally: repo.close()` cleans DuckDB temp dirs."""
+    def _handle_termination(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handle_termination)
+        except (ValueError, OSError):
+            pass
+
+
 def main():
+    _install_signal_handlers()
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True)
     parser.add_argument('--daemon', action='store_true')

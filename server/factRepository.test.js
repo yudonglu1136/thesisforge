@@ -11,7 +11,7 @@ process.env.FACT_OS_ROOT = path.join(sandbox, "missing-facts");
 process.env.FACT_OS_PYTHON = path.join(sandbox, "not-installed-python");
 globalThis.fetch = () => { throw new Error("Network must not be called by canonical readers"); };
 
-const { factOsEnabled, queryFacts, canonicalListingRequest } = await import("./factRepository.js");
+const { factOsEnabled, queryFacts, canonicalListingRequest, __factRepositoryTestInternals } = await import("./factRepository.js");
 const { loadPriceSeries } = await import("./marketData.js");
 const { mapFactHolding, mapFactChange, canCompareReportingEntities } = await import("./factGuruAdapter.js");
 const { loadDividendCalendarForTickers, refreshDividendCalendarForTickers } = await import("./dividendClient.js");
@@ -139,4 +139,34 @@ test("Guru dashboard and exposure do not reuse bundled SEC snapshots when canoni
   const exposure = await loadGuruExposureHistory("bill-ackman", { forceRefresh: true });
   assert.deepEqual(exposure.history, []);
   assert.equal(exposure.source.label, "Sharadar local Fact OS");
+});
+
+test("FACT_OS_TEMP_ROOT is forwarded and stale fact-query-* directories are reaped safely", async () => {
+  const spillRoot = await fs.mkdtemp(path.join(sandbox, "spill-sweep-"));
+  const previousTemp = process.env.FACT_OS_TEMP_ROOT;
+  try {
+    process.env.FACT_OS_TEMP_ROOT = spillRoot;
+    const { env, tempRoot } = __factRepositoryTestInternals.resolvePythonAndEnv();
+    assert.equal(tempRoot, spillRoot);
+    assert.equal(env.FACT_OS_TEMP_ROOT, spillRoot);
+
+    const deadDir = path.join(spillRoot, "fact-query-p99999999-dead");
+    const liveDir = path.join(spillRoot, `fact-query-p${process.pid}-live`);
+    const oldLegacy = path.join(spillRoot, "fact-query-legacyold");
+    const freshLegacy = path.join(spillRoot, "fact-query-legacyfresh");
+    for (const d of [deadDir, liveDir, oldLegacy, freshLegacy]) {
+      await fs.mkdir(d, { recursive: true });
+      await fs.writeFile(path.join(d, "duckdb_temp_storage_DEFAULT-0.tmp"), "spill");
+    }
+    const oldTime = new Date(Date.now() - 3600_000);
+    await fs.utimes(oldLegacy, oldTime, oldTime);
+
+    const removed = __factRepositoryTestInternals.sweepStaleFactQueryTemps({ dirs: [spillRoot], staleMs: 1800_000 });
+    assert.equal(removed, 2);
+    const remaining = (await fs.readdir(spillRoot)).sort();
+    assert.deepEqual(remaining, [path.basename(freshLegacy), path.basename(liveDir)].sort());
+  } finally {
+    if (previousTemp === undefined) delete process.env.FACT_OS_TEMP_ROOT;
+    else process.env.FACT_OS_TEMP_ROOT = previousTemp;
+  }
 });
