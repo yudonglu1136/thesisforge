@@ -108,8 +108,40 @@ test("Zero-PII retention telemetry computes DAU/WAU/MAU, D1/D7 retention, and PQ
 
 test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work cleanly", async () => {
   const { loadDbmfKmlmDaily } = await import("./dbmfKmlmDaily.js");
-  const { loadUsMarketQualityDashboard } = await import("./usMarketQuality.js");
+  const {
+    loadUsMarketQualityDashboard,
+    loadUsMarketQualityDashboardLive,
+    parseLatestFredCsvObservation,
+    resetUsMarketQualityCacheForTests
+  } = await import("./usMarketQuality.js");
   const { evaluateV5LifecyclePlan, loadFireMatrixData } = await import("./fireLifecycleService.js");
+
+  const parsedFred = parseLatestFredCsvObservation(
+    "observation_date,DFII10\n2026-12-23,2.41\n2026-12-24,2.15\n2026-12-25,.\n"
+  );
+  assert.deepEqual(parsedFred, { date: "2026-12-24", valuePct: 2.15 });
+
+  resetUsMarketQualityCacheForTests();
+  const liveMacro = await loadUsMarketQualityDashboardLive({
+    force: true,
+    fetchImpl: async (url) => ({
+      ok: true,
+      text: async () =>
+        url.includes("DFII30")
+          ? "observation_date,DFII30\n2026-12-24,2.58\n2026-12-25,.\n"
+          : "observation_date,DFII10\n2026-12-24,2.15\n2026-12-25,.\n"
+    })
+  });
+  assert.equal(liveMacro.dfii10.valuePct, 2.15);
+  assert.equal(liveMacro.dfii10.date, "2026-12-24");
+  assert.equal(liveMacro.dfii10.live, true);
+  assert.equal(liveMacro.dfii30.valuePct, 2.58);
+  const expectedErp = Number(
+    (liveMacro.scopes.nasdaq100.kpis.fcfYieldPct - 2.15).toFixed(2)
+  );
+  assert.equal(liveMacro.scopes.nasdaq100.kpis.dfii10Pct, 2.15);
+  assert.equal(liveMacro.scopes.nasdaq100.kpis.cashErpPct, expectedErp);
+  resetUsMarketQualityCacheForTests();
 
   const dbmf = await loadDbmfKmlmDaily({ allowLiveRefresh: false });
   assert.equal(dbmf.ok, true);

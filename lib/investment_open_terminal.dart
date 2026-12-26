@@ -413,6 +413,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     final vix = _sidebarPulse?['vix'];
     final tips = _sidebarPulse?['dfii10Pct'];
     final netBb = _sidebarPulse?['nasdaqNetBuybackPct'];
+    final qtrShort = text(_sidebarPulse?['netBuybackQuarterShort'], 'Q3');
 
     return Container(
       width: 220,
@@ -628,7 +629,7 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
                   ),
                   const SizedBox(height: 4),
                   _sidebarPulseLine(
-                    context.tr('NDX 净回购', 'NDX NetBB'),
+                    context.tr('NDX 净回购 ($qtrShort)', 'NDX NetBB ($qtrShort)'),
                     netBb != null ? '${number(netBb).toStringAsFixed(2)}%' : '—',
                     CinemaColors.mintGlow,
                   ),

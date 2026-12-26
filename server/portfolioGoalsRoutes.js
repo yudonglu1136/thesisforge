@@ -6,7 +6,10 @@ import {
 import { maybeGrantFoundingMember } from "./auth/entitlements.js";
 import { evaluateV5LifecyclePlan, loadFireMatrixData } from "./fireLifecycleService.js";
 import { loadCrisisObservatoryDashboardLive } from "./crisisObservatory.js";
-import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
+import {
+  loadUsMarketQualityDashboard,
+  loadUsMarketQualityDashboardLive
+} from "./usMarketQuality.js";
 import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
 import { enrichBondPosition, isBondAssetCategory } from "./tipsCatalog.js";
 import { portfolioPassiveIncome } from "./portfolioIncome.js";
@@ -742,14 +745,14 @@ export async function buildWealthCockpitPayload({ user, loadPortfolioDashboard =
   const goals = readUserWealthGoals(user);
   const cashflows = readUserManualCashflows(user);
 
-  const [portfolioRaw, crisis, dbmf] = await Promise.all([
+  const [portfolioRaw, crisis, dbmf, macro] = await Promise.all([
     typeof loadPortfolioDashboard === "function"
       ? Promise.resolve(loadPortfolioDashboard({ user, includeAnalytics: false })).catch(() => null)
       : Promise.resolve(null),
     loadCrisisObservatoryDashboardLive({ asOf }).catch(() => null),
-    loadDbmfKmlmDaily().catch(() => null)
+    loadDbmfKmlmDaily().catch(() => null),
+    loadUsMarketQualityDashboardLive().catch(() => loadUsMarketQualityDashboard())
   ]);
-  const macro = loadUsMarketQualityDashboard();
 
   // Extract real IBKR consolidated holdings & balance sheet (zero valuation models!)
   const analysisAccounts = Array.isArray(portfolioRaw?.analysisAccounts) ? portfolioRaw.analysisAccounts : [];

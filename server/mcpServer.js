@@ -1,6 +1,9 @@
 import { loadCrisisObservatoryDashboardLive } from "./crisisObservatory.js";
 import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
-import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
+import {
+  loadUsMarketQualityDashboard,
+  loadUsMarketQualityDashboardLive
+} from "./usMarketQuality.js";
 import { evaluateV5LifecyclePlan, loadFireMatrixData } from "./fireLifecycleService.js";
 import { buildFundamentalCompany } from "./fundamentalResearch.js";
 import { buildDividendResearch } from "./dividendResearch.js";
@@ -336,11 +339,11 @@ async function executeMcpToolUncached(
       const scope = ["nasdaq100", "sp500", "all_us", "mag7_vs_493"].includes(args?.scope)
         ? args.scope
         : "nasdaq100";
-      const [crisis, dbmf] = await Promise.all([
+      const [crisis, dbmf, macro] = await Promise.all([
         loadCrisisObservatoryDashboardLive({ asOf }).catch(() => null),
-        loadDbmfKmlmDaily().catch(() => null)
+        loadDbmfKmlmDaily().catch(() => null),
+        loadUsMarketQualityDashboardLive().catch(() => loadUsMarketQualityDashboard())
       ]);
-      const macro = loadUsMarketQualityDashboard();
       const scopeNode = macro?.scopes?.[scope] || macro?.scopes?.nasdaq100 || {};
       return {
         asOf,
@@ -593,7 +596,7 @@ async function executeMcpToolUncached(
     case "evaluate_deposit_plan": {
       const [crisis, macro] = await Promise.all([
         loadCrisisObservatoryDashboardLive({ asOf }).catch(() => null),
-        Promise.resolve(loadUsMarketQualityDashboard())
+        loadUsMarketQualityDashboardLive().catch(() => loadUsMarketQualityDashboard())
       ]);
       const liveMkt = crisis?.live_cockpit?.market || {};
       const ndxKpi = macro?.scopes?.nasdaq100?.kpis || {};

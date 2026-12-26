@@ -5,7 +5,10 @@ import {
 import { loadTailVolSurfaceLive } from "./tailVolSurface.js";
 import { loadCtaFlowRadarDashboardLive } from "./ctaFlowRadar.js";
 import { loadDbmfKmlmDaily } from "./dbmfKmlmDaily.js";
-import { loadUsMarketQualityDashboard } from "./usMarketQuality.js";
+import {
+  loadUsMarketQualityDashboard,
+  loadUsMarketQualityDashboardLive
+} from "./usMarketQuality.js";
 import { evaluateV5LifecyclePlan, loadFireMatrixData } from "./fireLifecycleService.js";
 import {
   loadGuruCopycatPlaybookDashboardLive,
@@ -78,12 +81,12 @@ const tickerSnapshotInFlight = new Map();
 
 async function computePublicVerdictPayload() {
   const asOf = safeAsOf();
-  const [crisis, cta, dbmf] = await Promise.all([
+  const [crisis, cta, dbmf, macro] = await Promise.all([
     loadCrisisObservatoryDashboardLive({ asOf }).catch(() => null),
     loadCtaFlowRadarDashboardLive({ asOf, asset: "SPY", horizon: "10D" }).catch(() => null),
-    loadDbmfKmlmDaily().catch(() => null)
+    loadDbmfKmlmDaily().catch(() => null),
+    loadUsMarketQualityDashboardLive().catch(() => loadUsMarketQualityDashboard())
   ]);
-  const macro = loadUsMarketQualityDashboard();
   const verdict = buildThreeSecondVerdict({ crisis, cta, dbmf, macro });
   const claimed = countFoundingMembers();
   return {
@@ -140,6 +143,7 @@ async function loadPublicVerdictCached() {
 export function startPublicTerminalWarmup({ getInvestmentService = () => null } = {}) {
   const timer = setTimeout(async () => {
     try {
+      await loadUsMarketQualityDashboardLive().catch(() => {});
       await loadPublicVerdictCached().catch(() => {});
       await Promise.resolve(loadFireMatrixData()).catch(() => {});
       const svc = getInvestmentService();
@@ -241,10 +245,22 @@ export function buildThreeSecondVerdict({ crisis, cta, dbmf, macro }) {
       ctaScore: Number(ctaScore.toFixed(2)),
       nasdaqCashErpPct: erp,
       nasdaqNetBuybackPct: netBb,
+      netBuybackQuarter: macro?.latestQuarter || null,
+      netBuybackQuarterShort: (() => {
+        const q = String(macro?.latestQuarter || "");
+        const m = Number(q.slice(5, 7));
+        if (m >= 1 && m <= 3) return "Q1";
+        if (m >= 4 && m <= 6) return "Q2";
+        if (m >= 7 && m <= 9) return "Q3";
+        if (m >= 10 && m <= 12) return "Q4";
+        return "Q3";
+      })(),
       dfii10Pct:
         macro?.dfii10?.valuePct != null
           ? Number(Number(macro.dfii10.valuePct).toFixed(2))
-          : null
+          : null,
+      dfii10Date: macro?.dfii10?.date || null,
+      dfii10Live: Boolean(macro?.dfii10?.live)
     }
   };
 }
@@ -395,8 +411,10 @@ export function mountPublicTerminalRoutes(
   });
 
   // 5. Tab 1 Lower Section — US Macro Quality, Net Buyback & Return Attribution Gauge
-  app.get("/api/public/us-market-quality", (request, response) => {
-    const payload = loadUsMarketQualityDashboard({ scope: request.query.scope ?? null });
+  app.get("/api/public/us-market-quality", async (request, response) => {
+    const payload = await loadUsMarketQualityDashboardLive({
+      scope: request.query.scope ?? null
+    }).catch(() => loadUsMarketQualityDashboard({ scope: request.query.scope ?? null }));
     if (!payload?.ok) {
       response.setHeader("Cache-Control", "no-store");
       response.status(503).json(payload);
@@ -423,7 +441,7 @@ export function mountPublicTerminalRoutes(
     try {
       const [crisis, macro] = await Promise.all([
         loadCrisisObservatoryDashboardLive({ asOf: safeAsOf() }).catch(() => null),
-        Promise.resolve(loadUsMarketQualityDashboard())
+        loadUsMarketQualityDashboardLive().catch(() => loadUsMarketQualityDashboard())
       ]);
       const liveMkt = crisis?.live_cockpit?.market || {};
       const ndxKpi = macro?.scopes?.nasdaq100?.kpis || {};
