@@ -2482,13 +2482,26 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
         navTotal += number(acc['reportedNav']);
         for (final rawPos in asList(acc['positions'])) {
           final p = asMap(rawPos);
+          final cat = text(p['assetCategory']).toUpperCase();
+          if (cat == 'CASH' || cat == 'ACCRUAL') continue;
           final tk = text(p['ticker'], text(p['symbol'])).toUpperCase();
-          if (tk.isEmpty || tk.startsWith('CASH')) continue;
-          final mv = number(
-            p['marketValueBase'] ?? p['marketValue'] ?? p['value'],
-          );
+          if (tk.isEmpty || tk.startsWith('CASH') || tk.endsWith('.ACCRUAL')) {
+            continue;
+          }
+          final fx = nullableNumber(p['fxRateToBase']) ?? 1.0;
+          final safeFx = fx > 0 ? fx : 1.0;
+          final rawMv = p['marketValueBase'] ??
+              p['marketValue'] ??
+              p['positionValue'] ??
+              p['value'];
+          final mv = rawMv != null
+              ? number(rawMv)
+              : number(p['localValue']) * safeFx;
           if (mv <= 0) continue;
-          final cost = number(p['costBasisBase'] ?? p['costBasis']);
+          final rawCost = p['costBasisBase'] ?? p['costBasis'];
+          final cost = rawCost != null
+              ? number(rawCost)
+              : number(p['costBasisMoney']) * safeFx;
           final cur = merged.putIfAbsent(
             tk,
             () => {'ticker': tk, 'marketValueUsd': 0.0, 'costBasisUsd': 0.0},
@@ -2496,6 +2509,31 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
           cur['marketValueUsd'] = number(cur['marketValueUsd']) + mv;
           cur['costBasisUsd'] = number(cur['costBasisUsd']) + cost;
         }
+      }
+    }
+    if (merged.isEmpty) {
+      for (final rawH in asList(portfolio['holdings'])) {
+        final h = asMap(rawH);
+        final cat = text(h['assetCategory'], text(h['sector'])).toUpperCase();
+        if (cat == 'CASH' || cat == 'ACCRUAL') continue;
+        final tk = text(h['ticker'], text(h['symbol'])).toUpperCase();
+        if (tk.isEmpty || tk.startsWith('CASH') || tk.endsWith('.ACCRUAL')) {
+          continue;
+        }
+        final fx = nullableNumber(h['fxRateToBase']) ?? 1.0;
+        final safeFx = fx > 0 ? fx : 1.0;
+        final rawMv = h['marketValueUsd'] ?? h['marketValue'] ?? h['value'];
+        final mv = rawMv != null
+            ? number(rawMv)
+            : number(h['localValue']) * safeFx;
+        if (mv <= 0) continue;
+        final cost = number(h['costBasis'] ?? h['costBasisBase']);
+        final cur = merged.putIfAbsent(
+          tk,
+          () => {'ticker': tk, 'marketValueUsd': 0.0, 'costBasisUsd': 0.0},
+        );
+        cur['marketValueUsd'] = number(cur['marketValueUsd']) + mv;
+        cur['costBasisUsd'] = number(cur['costBasisUsd']) + cost;
       }
     }
     if (merged.isEmpty) {

@@ -80,9 +80,10 @@ test("Admin growth console links UUID telemetry to user portfolios, computes ret
         reportDate: todayStr,
         reportedNav: 620000,
         positions: [
-          { ticker: "QQQ", marketValueBase: 450000 },
-          { ticker: "DBMF", marketValueBase: 120000 },
-          { ticker: "NVDA", marketValueBase: 110000 }
+          { ticker: "QQQ", assetCategory: "STK", localValue: 450000, fxRateToBase: 1 },
+          { ticker: "DBMF", assetCategory: "STK", localValue: 120000, fxRateToBase: 1 },
+          { ticker: "NVDA", assetCategory: "STK", marketValueBase: 110000 },
+          { ticker: "DIV.ACCRUAL", assetCategory: "ACCRUAL", localValue: 500, fxRateToBase: 1 }
         ]
       }
     ]

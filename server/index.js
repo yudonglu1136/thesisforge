@@ -804,7 +804,13 @@ app.get("/api/admin/portfolio-users/:hash", requireAdmin, async (request, respon
       return;
     }
     const forceRefresh = request.query.refresh === "1" || request.query.refresh === "true";
-    const portfolio = await loadPortfolioDashboard({ forceRefresh, user: target.user });
+    // Admin detail only needs saved holdings/accounts/summary; skipping heavy FactOS analytics avoids 15-30s spinner stalls.
+    const portfolio = await loadPortfolioDashboard({
+      forceRefresh,
+      preferSaved: !forceRefresh,
+      includeAnalytics: false,
+      user: target.user
+    });
     const goals = readUserWealthGoals(target.user);
     response.setHeader("Cache-Control", "no-store");
     response.json({

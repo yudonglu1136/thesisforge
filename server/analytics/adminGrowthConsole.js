@@ -41,9 +41,13 @@ function extractPortfolioSnapshotForHash(userHash) {
         totalNav += num(acc.reportedNav);
         const pos = Array.isArray(acc.positions) ? acc.positions : [];
         for (const p of pos) {
+          const cat = String(p.assetCategory || "").trim().toUpperCase();
+          if (cat === "CASH" || cat === "ACCRUAL") continue;
           const tk = String(p.ticker || p.symbol || "").trim().toUpperCase();
-          if (!tk || tk.startsWith("CASH")) continue;
-          const mv = num(p.marketValueBase ?? p.marketValue ?? p.value);
+          if (!tk || tk.startsWith("CASH") || tk.endsWith(".ACCRUAL")) continue;
+          const rawMv = p.marketValueBase ?? p.marketValue ?? p.positionValue ?? p.value;
+          const fx = num(p.fxRateToBase, 1) || 1;
+          const mv = rawMv != null ? num(rawMv) : num(p.localValue) * fx;
           if (mv <= 0) continue;
           totalGross += mv;
           const isCta = ["DBMF", "KMLM", "CTA", "DBMF.PA", "WTMF"].includes(tk);
@@ -53,12 +57,19 @@ function extractPortfolioSnapshotForHash(userHash) {
           positionsMap.set(tk, cur);
         }
       }
-    } else if (Array.isArray(payload.holdings)) {
-      totalNav = num(payload.summary?.nav ?? payload.summary?.totalNav ?? payload.nav);
+    }
+    if (positionsMap.size === 0 && Array.isArray(payload.holdings)) {
+      if (totalNav <= 0) {
+        totalNav = num(payload.summary?.nav ?? payload.summary?.totalNav ?? payload.nav);
+      }
       for (const h of payload.holdings) {
+        const cat = String(h.assetCategory || h.sector || "").trim().toUpperCase();
+        if (cat === "CASH" || cat === "ACCRUAL") continue;
         const tk = String(h.ticker || h.symbol || "").trim().toUpperCase();
-        if (!tk || tk.startsWith("CASH")) continue;
-        const mv = num(h.marketValueUsd ?? h.marketValue ?? h.value);
+        if (!tk || tk.startsWith("CASH") || tk.endsWith(".ACCRUAL")) continue;
+        const rawMv = h.marketValueUsd ?? h.marketValue ?? h.value;
+        const fx = num(h.fxRateToBase, 1) || 1;
+        const mv = rawMv != null ? num(rawMv) : num(h.localValue) * fx;
         if (mv <= 0) continue;
         totalGross += mv;
         const isCta = ["DBMF", "KMLM", "CTA", "DBMF.PA", "WTMF"].includes(tk);
