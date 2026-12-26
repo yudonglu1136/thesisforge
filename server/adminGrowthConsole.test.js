@@ -100,29 +100,39 @@ test("Admin growth console links UUID telemetry to user portfolios, computes ret
   const dMinus2 = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
 
   // Alice visits across 3 days (sending raw Supabase UUID — must auto-hash to match userA!)
-  recordTelemetryEvent({ visitorId: "v-alice", userHash: userA.id, event: "page_view", tab: "wealth", source: "x", device: "mobile", locale: "zh", day: dMinus2 });
+  recordTelemetryEvent({ visitorId: "v-alice", userHash: userA.id, event: "page_view", tab: "wealth", source: "x", campaign: "x_cn_bio", device: "mobile", locale: "zh", day: dMinus2 });
   recordTelemetryEvent({ visitorId: "v-alice", userHash: userA.id, event: "ticker_lookup", tab: "smart_money", detail: "NVDA", source: "x", device: "mobile", locale: "zh", day: dMinus1 });
   recordTelemetryEvent({ visitorId: "v-alice", userHash: userA.id, event: "multiyear_schedule_open", tab: "plan", source: "x", device: "desktop", locale: "zh", day: today });
   recordTelemetryEvent({ visitorId: "v-alice", userHash: userA.id, event: "goal_saved", tab: "plan", source: "x", device: "desktop", locale: "zh", day: today });
 
-  // Anonymous one-day bounce visitor
+  // Anonymous one-day bounce visitor from Search
   recordTelemetryEvent({ visitorId: "v-anon-1", event: "page_view", tab: "pulse", source: "search", device: "mobile", locale: "en", day: today });
   recordTelemetryEvent({ visitorId: "v-anon-1", event: "ticker_lookup", tab: "smart_money", detail: "NVDA", source: "search", device: "mobile", locale: "en", day: today });
 
+  // Anonymous YouTube visitor with UTM campaign tag
+  recordTelemetryEvent({ visitorId: "v-yt-1", event: "page_view", tab: "plan", source: "youtube", campaign: "yt_en_v1", device: "desktop", locale: "en", day: today });
+
   assert.equal(classifyTrafficSource("", "https://t.co/abc123"), "x");
+  assert.equal(classifyTrafficSource("", "https://youtu.be/ctiolUhMP5s"), "youtube");
+  assert.equal(classifyTrafficSource("", "https://www.youtube.com/watch?v=buH70oyjHlI"), "youtube");
+  assert.equal(classifyTrafficSource("youtube", ""), "youtube");
   assert.equal(classifyTrafficSource("", "https://www.google.com/search?q=thesisforge"), "search");
   assert.equal(classifyDeviceType("", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)"), "mobile");
 
   const beh = summarizeBehaviorAnalytics({ days: 7 });
-  assert.equal(beh.returningSummary.totalActors, 2);
+  assert.equal(beh.returningSummary.totalActors, 3);
   assert.equal(beh.returningSummary.returningActors, 1);
-  assert.equal(beh.returningSummary.returningRatePct, 50);
+  assert.equal(beh.returningSummary.returningRatePct, 33.3);
   assert.equal(beh.topTickers[0].symbol, "NVDA");
   assert.equal(beh.topTickers[0].uniqueUsers, 2);
+  assert.ok(beh.channels.some((c) => c.key === "youtube" && c.visitors === 1));
+  assert.ok(beh.campaigns.some((c) => c.key === "x_cn_bio" && c.visitors === 1));
+  assert.ok(beh.campaigns.some((c) => c.key === "yt_en_v1" && c.visitors === 1));
 
   const aliceHash = brokerOwnerHash(userA);
   assert.equal(beh.perUserSummary[aliceHash].activeDays, 3);
   assert.equal(beh.perUserSummary[aliceHash].isReturning, true);
+  assert.equal(beh.perUserSummary[aliceHash].campaign, "x_cn_bio");
 
   const consoleData = buildAdminGrowthConsole({ days: 30 });
   assert.equal(consoleData.ok, true);
@@ -131,10 +141,13 @@ test("Admin growth console links UUID telemetry to user portfolios, computes ret
   assert.equal(consoleData.digest.active, 1);
   assert.ok(consoleData.insights.length >= 2);
   assert.ok(consoleData.aggregateHoldings.some((h) => h.ticker === "QQQ"));
+  assert.ok(consoleData.acquisition.campaigns.some((c) => c.key === "x_cn_bio"));
+  assert.ok(consoleData.acquisition.campaigns.some((c) => c.key === "yt_en_v1"));
 
   const aliceRow = consoleData.users.find((u) => u.email === "alice@example.com");
   assert.ok(aliceRow);
   assert.equal(aliceRow.behavior.activeDays, 3);
+  assert.equal(aliceRow.behavior.campaign, "x_cn_bio");
   assert.equal(aliceRow.navUsd, 620000);
   assert.equal(aliceRow.goals.targetRetirementNavUsd, 4000000);
   assert.ok(aliceRow.topHoldings.some((h) => h.ticker === "DBMF"));

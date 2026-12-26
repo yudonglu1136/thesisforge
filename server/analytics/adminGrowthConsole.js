@@ -320,6 +320,7 @@ export function buildAdminGrowthConsole({ days = 30 } = {}) {
         usedCrash: Boolean(beh?.usedCrash),
         usedMcp: Boolean(beh?.usedMcp),
         source: beh?.source || "direct",
+        campaign: beh?.campaign || "",
         device: beh?.device || "unknown",
         locale: beh?.locale || ""
       }
@@ -465,6 +466,7 @@ export function buildAdminGrowthConsole({ days = 30 } = {}) {
     funnel: funnelSteps,
     acquisition: {
       channels: behavior.channels,
+      campaigns: behavior.campaigns,
       devices: behavior.devices,
       locales: behavior.locales
     },

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
@@ -114,43 +115,96 @@ bool writeAppCurrencyPreference(String code) {
 String readOrCreateVisitorId() {
   const storageKey = 'thesisforge.visitor.v1';
   try {
-    final existing = web.window.localStorage.getItem(storageKey);
-    if (existing != null && existing.trim().length >= 12) {
-      return existing.trim();
+    final existing = web.window.localStorage.getItem(storageKey)?.trim();
+    if (existing != null && existing.length >= 8) {
+      return existing;
     }
-    final generated =
-        'v${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final rand = math.Random()
+        .nextInt(0x7fffffff)
+        .toRadixString(36)
+        .padLeft(6, '0');
+    final generated = 'v$ts$rand';
     web.window.localStorage.setItem(storageKey, generated);
     return generated;
   } catch (_) {
-    return 'v-ephemeral';
+    try {
+      final sessionExisting = web.window.sessionStorage
+          .getItem(storageKey)
+          ?.trim();
+      if (sessionExisting != null && sessionExisting.length >= 8) {
+        return sessionExisting;
+      }
+      final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+      final rand = math.Random()
+          .nextInt(0x7fffffff)
+          .toRadixString(36)
+          .padLeft(6, '0');
+      final generated = 'v$ts$rand';
+      web.window.sessionStorage.setItem(storageKey, generated);
+      return generated;
+    } catch (_) {
+      return 'v-ephemeral';
+    }
   }
 }
 
 String readTrafficSource() {
   const sessionKey = 'thesisforge.traffic.source.v1';
-  try {
-    final cached = web.window.sessionStorage.getItem(sessionKey);
-    if (cached != null && cached.isNotEmpty) return cached;
-  } catch (_) {}
-  String resolved = 'direct';
+  String resolved = '';
   try {
     final q = Uri.base.queryParameters;
-    final utm = (q['utm_source'] ?? q['ref'] ?? q['source'] ?? '').trim().toLowerCase();
+    final utm = (q['utm_source'] ?? q['ref'] ?? q['source'] ?? '')
+        .trim()
+        .toLowerCase();
     final ref = web.document.referrer.trim().toLowerCase();
     final hay = '$utm $ref';
     if (RegExp(r'x\.com|twitter\.com|t\.co|\bx\b|twitter').hasMatch(hay)) {
       resolved = 'x';
+    } else if (RegExp(r'youtube\.com|youtu\.be|\byoutube\b|\byt\b').hasMatch(hay)) {
+      resolved = 'youtube';
     } else if (RegExp(r'google\.|bing\.|duckduckgo\.|baidu\.|chatgpt\.|perplexity\.|claude\.ai').hasMatch(hay)) {
       resolved = 'search';
     } else if (RegExp(r'mcp|smithery|glama|pulsemcp|cursor').hasMatch(hay)) {
       resolved = 'mcp';
-    } else if (ref.startsWith('http') && !ref.contains('thesisforge.tech') && !ref.contains('127.0.0.1') && !ref.contains('localhost')) {
+    } else if (ref.startsWith('http') &&
+        !ref.contains('thesisforge.tech') &&
+        !ref.contains('127.0.0.1') &&
+        !ref.contains('localhost')) {
       resolved = 'referral';
     }
-    web.window.sessionStorage.setItem(sessionKey, resolved);
-  } catch (_) {}
-  return resolved;
+    final cached = web.window.sessionStorage.getItem(sessionKey)?.trim() ?? '';
+    // Honor an explicit new UTM / external referrer; otherwise keep cached session source.
+    if (resolved.isNotEmpty) {
+      web.window.sessionStorage.setItem(sessionKey, resolved);
+      return resolved;
+    }
+    if (cached.isNotEmpty) return cached;
+    web.window.sessionStorage.setItem(sessionKey, 'direct');
+    return 'direct';
+  } catch (_) {
+    return resolved.isNotEmpty ? resolved : 'direct';
+  }
+}
+
+String readTrafficCampaign() {
+  const sessionKey = 'thesisforge.traffic.campaign.v1';
+  try {
+    final q = Uri.base.queryParameters;
+    final raw = (q['utm_campaign'] ?? q['campaign'] ?? q['utm_content'] ?? '')
+        .trim()
+        .toLowerCase();
+    final cleaned = raw.replaceAll(RegExp(r'[^a-z0-9_.-]'), '');
+    final normalized = cleaned.length > 48 ? cleaned.substring(0, 48) : cleaned;
+    if (normalized.isNotEmpty) {
+      web.window.sessionStorage.setItem(sessionKey, normalized);
+      return normalized;
+    }
+    final cached = web.window.sessionStorage.getItem(sessionKey)?.trim() ?? '';
+    return cached;
+  } catch (_) {
+    return '';
+  }
 }
 
 String readDeviceFormFactor() {

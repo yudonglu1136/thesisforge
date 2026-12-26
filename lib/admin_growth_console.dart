@@ -160,10 +160,21 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
   String _channelLabel(BuildContext context, String key) {
     return switch (key) {
       'x' => 'X / Twitter',
+      'youtube' => 'YouTube',
       'search' => context.tr('搜索 (Google / Bing / AI)', 'Search / AI'),
       'mcp' => 'Claude / MCP',
       'referral' => context.tr('外部引荐', 'Referral'),
       _ => context.tr('直接访问', 'Direct'),
+    };
+  }
+
+  String _campaignLabel(BuildContext context, String key) {
+    return switch (key) {
+      'x_cn_bio' => context.tr('X 中文主页 (x_cn_bio)', 'X CN Bio (x_cn_bio)'),
+      'x_en_bio' => context.tr('X 英文主页 (x_en_bio)', 'X EN Bio (x_en_bio)'),
+      'yt_cn_v1' => context.tr('YouTube 中文 (yt_cn_v1)', 'YouTube CN (yt_cn_v1)'),
+      'yt_en_v1' => context.tr('YouTube 英文 (yt_en_v1)', 'YouTube EN (yt_en_v1)'),
+      _ => key,
     };
   }
 
@@ -862,6 +873,7 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
     Map<String, dynamic> acq,
   ) {
     final channels = asList(acq['channels']);
+    final campaigns = asList(acq['campaigns']);
     final devices = asList(acq['devices']);
     final locales = asList(acq['locales']);
 
@@ -869,8 +881,10 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
       String title,
       List<dynamic> items,
       String Function(String) labelFn,
-      Color accent,
-    ) {
+      Color accent, {
+      String? emptyHint,
+      int maxItems = 5,
+    }) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -885,11 +899,12 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
           const SizedBox(height: 8),
           if (items.isEmpty)
             Text(
-              context.tr('暂无新采集数据（部署后自动开始统计）', 'Collecting after deploy...'),
+              emptyHint ??
+                  context.tr('暂无新采集数据（部署后自动开始统计）', 'Collecting after deploy...'),
               style: const TextStyle(color: CinemaColors.faint, fontSize: 11.5),
             )
           else
-            for (final raw in items.take(5)) ...[
+            for (final raw in items.take(maxItems)) ...[
               Builder(
                 builder: (_) {
                   final m = asMap(raw);
@@ -976,8 +991,8 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
           const SizedBox(height: 4),
           Text(
             context.tr(
-              '一眼看清 X / 搜索哪个渠道带来的真回头客多，以及手机端占比',
-              'Compare which channel brings returning users + mobile vs desktop split',
+              '一眼看清 X / YouTube / 搜索及各账号 UTM 标签带来的真回头客与设备占比',
+              'Compare X, YouTube, Search, per-account UTM campaigns & device split',
             ),
             style: const TextStyle(color: CinemaColors.muted, fontSize: 11.8),
           ),
@@ -987,6 +1002,19 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
             channels,
             (k) => _channelLabel(context, k),
             CinemaColors.mintGlow,
+            maxItems: 6,
+          ),
+          const Divider(color: CinemaColors.border, height: 18),
+          section(
+            context.tr('细分账号 / 活动标签 (utm_campaign)', 'Account / Campaign Tags (UTM)'),
+            campaigns,
+            (k) => _campaignLabel(context, k),
+            CinemaColors.lilac,
+            maxItems: 8,
+            emptyHint: context.tr(
+              '给各账号主页链接带上 ?utm_source=x&utm_campaign=x_cn_bio 即可自动区分中英账号与单条视频引流',
+              'Tag links with ?utm_source=x&utm_campaign=x_cn_bio to split accounts & videos',
+            ),
           ),
           const Divider(color: CinemaColors.border, height: 18),
           section(
@@ -2192,7 +2220,9 @@ class _AdminGrowthConsoleScreenState extends State<AdminGrowthConsoleScreen> {
                     ),
                     _miniStat(
                       context.tr('来源 / 设备', 'Source / Device'),
-                      '${_channelLabel(context, text(beh['source'], 'direct'))} · ${_deviceLabel(context, text(beh['device']))}',
+                      text(beh['campaign']).isNotEmpty
+                          ? '${_channelLabel(context, text(beh['source'], 'direct'))} · ${text(beh['campaign'])} · ${_deviceLabel(context, text(beh['device']))}'
+                          : '${_channelLabel(context, text(beh['source'], 'direct'))} · ${_deviceLabel(context, text(beh['device']))}',
                     ),
                     _miniStat(
                       context.tr('最近来访', 'Last Seen'),

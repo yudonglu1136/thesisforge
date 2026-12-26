@@ -869,7 +869,8 @@ export function mountMcpRoutes(
             userHash: mcpAuth?.userHash || null,
             event: "mcp_tool_call",
             tab: "mcp",
-            detail: toolName
+            detail: toolName,
+            source: "mcp"
           });
         } catch {}
         const resultData = await executeMcpTool(toolName, toolArgs, {

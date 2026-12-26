@@ -69,7 +69,7 @@ const ALLOWED_TABS = new Set([
   "unknown"
 ]);
 
-const ALLOWED_SOURCES = new Set(["x", "search", "direct", "mcp", "referral", "other"]);
+const ALLOWED_SOURCES = new Set(["x", "youtube", "search", "direct", "mcp", "referral", "other"]);
 const ALLOWED_DEVICES = new Set(["mobile", "desktop", "unknown"]);
 const RATE_WINDOW_MS = 60_000;
 const MAX_EVENTS_PER_MIN = 100;
@@ -109,6 +109,7 @@ function openTelemetryDb() {
       locale TEXT,
       currency TEXT,
       source TEXT DEFAULT '',
+      campaign TEXT DEFAULT '',
       device TEXT DEFAULT '',
       created_at TEXT NOT NULL
     );
@@ -123,6 +124,9 @@ function openTelemetryDb() {
   );
   if (!cols.has("source")) {
     try { db.exec("ALTER TABLE telemetry_events ADD COLUMN source TEXT DEFAULT ''"); } catch {}
+  }
+  if (!cols.has("campaign")) {
+    try { db.exec("ALTER TABLE telemetry_events ADD COLUMN campaign TEXT DEFAULT ''"); } catch {}
   }
   if (!cols.has("device")) {
     try { db.exec("ALTER TABLE telemetry_events ADD COLUMN device TEXT DEFAULT ''"); } catch {}
@@ -183,11 +187,20 @@ export function normalizeTelemetryUserHash(raw) {
   }
 }
 
+export function sanitizeTrafficCampaign(rawCampaign = "") {
+  return String(rawCampaign || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, "")
+    .slice(0, 48);
+}
+
 export function classifyTrafficSource(rawSource = "", refererHeader = "") {
   const s = String(rawSource || "").trim().toLowerCase();
   if (ALLOWED_SOURCES.has(s)) return s;
   const hay = `${s} ${String(refererHeader || "").toLowerCase()}`;
   if (/(x\.com|twitter\.com|t\.co|utm_source=x|source=x)/.test(hay)) return "x";
+  if (/(youtube\.com|youtu\.be|utm_source=youtube|source=youtube|\byoutube\b|\byt\b)/.test(hay)) return "youtube";
   if (/(google\.|bing\.|duckduckgo\.|baidu\.|chatgpt\.|perplexity\.|claude\.ai)/.test(hay)) return "search";
   if (/(mcp|smithery|glama|pulsemcp|cursor)/.test(hay)) return "mcp";
   if (/https?:\/\//.test(hay) && !hay.includes("thesisforge.tech") && !hay.includes("127.0.0.1") && !hay.includes("localhost")) {
@@ -223,6 +236,7 @@ export function recordTelemetryEvent({
   locale = "",
   currency = "",
   source = "",
+  campaign = "",
   device = "",
   day = utcDay(),
   createdAt = new Date().toISOString()
@@ -245,14 +259,15 @@ export function recordTelemetryEvent({
   const cleanSource = ALLOWED_SOURCES.has(String(source || "").toLowerCase())
     ? String(source).toLowerCase()
     : "";
+  const cleanCampaign = sanitizeTrafficCampaign(campaign);
   const cleanDevice = ALLOWED_DEVICES.has(String(device || "").toLowerCase())
     ? String(device).toLowerCase()
     : "";
 
   const db = openTelemetryDb();
   db.prepare(`
-    INSERT INTO telemetry_events (day, visitor_id, user_hash, event, tab, detail, locale, currency, source, device, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO telemetry_events (day, visitor_id, user_hash, event, tab, detail, locale, currency, source, campaign, device, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     day,
     String(visitorId || "anon").slice(0, 32),
@@ -263,6 +278,7 @@ export function recordTelemetryEvent({
     cleanLocale,
     cleanCurrency,
     cleanSource,
+    cleanCampaign,
     cleanDevice,
     createdAt
   );
@@ -487,7 +503,8 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
 
   const rows = db.prepare(`
     SELECT day, visitor_id, user_hash, event, tab, detail, locale, currency,
-           COALESCE(source, '') AS source, COALESCE(device, '') AS device, created_at
+           COALESCE(source, '') AS source, COALESCE(campaign, '') AS campaign,
+           COALESCE(device, '') AS device, created_at
     FROM telemetry_events
     WHERE day >= ? AND day <= ? AND tab != 'admin'
     ORDER BY id ASC
@@ -509,6 +526,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
   const setupActors = new Set();
 
   const channelActors = new Map();
+  const campaignActors = new Map();
   const deviceActors = new Map();
   const localeActors = new Map();
   const tickerCounts = new Map();
@@ -544,12 +562,14 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
     if (!actorMeta.has(actor)) {
       actorMeta.set(actor, {
         source: r.source || "direct",
+        campaign: r.campaign || "",
         device: r.device || "unknown",
         locale: r.locale || ""
       });
     } else {
       const m = actorMeta.get(actor);
       if ((!m.source || m.source === "direct") && r.source) m.source = r.source;
+      if (!m.campaign && r.campaign) m.campaign = r.campaign;
       if ((!m.device || m.device === "unknown") && r.device) m.device = r.device;
       if (!m.locale && r.locale) m.locale = r.locale;
     }
@@ -601,6 +621,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
           usedMcp: false,
           savedGoal: false,
           source: r.source || "direct",
+          campaign: r.campaign || "",
           device: r.device || "unknown",
           locale: r.locale || ""
         };
@@ -624,6 +645,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
       if (["mcp_modal_open", "mcp_tool_call", "copy_for_claude"].includes(r.event)) u.usedMcp = true;
       if (["goal_saved", "portfolio_quickstart", "plan_sync_goal"].includes(r.event)) u.savedGoal = true;
       if ((!u.source || u.source === "direct") && r.source) u.source = r.source;
+      if (!u.campaign && r.campaign) u.campaign = r.campaign;
       if ((!u.device || u.device === "unknown") && r.device) u.device = r.device;
       if (!u.locale && r.locale) u.locale = r.locale;
     }
@@ -640,7 +662,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
     if (isReturning) returningActorSet.add(actor);
     if (dset.size >= 3) powerActorSet.add(actor);
 
-    const meta = actorMeta.get(actor) || { source: "direct", device: "unknown", locale: "" };
+    const meta = actorMeta.get(actor) || { source: "direct", campaign: "", device: "unknown", locale: "" };
     const srcKey = meta.source || "direct";
     const devKey = meta.device || "unknown";
     const locKey = meta.locale || "zh";
@@ -650,6 +672,14 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
       const e = mapObj.get(key);
       e.actors += 1;
       if (isReturning) e.returning += 1;
+    }
+    if (meta.campaign) {
+      if (!campaignActors.has(meta.campaign)) {
+        campaignActors.set(meta.campaign, { key: meta.campaign, actors: 0, returning: 0 });
+      }
+      const ce = campaignActors.get(meta.campaign);
+      ce.actors += 1;
+      if (isReturning) ce.returning += 1;
     }
   }
 
@@ -722,6 +752,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
       usedMcp: u.usedMcp,
       savedGoal: u.savedGoal,
       source: u.source,
+      campaign: u.campaign || "",
       device: u.device,
       locale: u.locale
     };
@@ -749,6 +780,7 @@ export function summarizeBehaviorAnalytics({ asOfDay = utcDay(), days = 30 } = {
     },
     dailySeries,
     channels: fmtBreakdown(channelActors),
+    campaigns: fmtBreakdown(campaignActors),
     devices: fmtBreakdown(deviceActors),
     locales: fmtBreakdown(localeActors),
     featureHeat,
@@ -781,6 +813,7 @@ export function mountPublicTelemetryRoutes(app) {
       day
     });
     const source = classifyTrafficSource(request.body?.source, request.headers?.referer || request.headers?.referrer || "");
+    const campaign = sanitizeTrafficCampaign(request.body?.campaign || "");
     const device = classifyDeviceType(request.body?.device, userAgent);
     const result = recordTelemetryEvent({
       visitorId,
@@ -791,6 +824,7 @@ export function mountPublicTelemetryRoutes(app) {
       locale: request.body?.locale,
       currency: request.body?.currency,
       source,
+      campaign,
       device,
       day
     });

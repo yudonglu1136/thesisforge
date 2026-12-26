@@ -89,6 +89,14 @@ class _OpenTerminalShellState extends State<OpenTerminalShell> {
     super.initState();
     _syncFromUri(widget.routeUri, initial: true);
     _mountedTabs.add(_tab);
+    if (_tab != 'admin') {
+      fireTelemetryEvent(
+        'page_view',
+        tab: _tab,
+        language: widget.language,
+        currency: widget.currency,
+      );
+    }
     unawaited(_loadSidebarPulse());
     // Quietly pre-warm Plan & Pulse public JSONs after initial paint so first tab taps are instant
     _prefetchTimer = Timer(const Duration(milliseconds: 1600), () {
