@@ -112,6 +112,7 @@ test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work
     loadUsMarketQualityDashboard,
     loadUsMarketQualityDashboardLive,
     parseLatestFredCsvObservation,
+    parseLatestTreasuryRealYieldCsv,
     resetUsMarketQualityCacheForTests
   } = await import("./usMarketQuality.js");
   const { evaluateV5LifecyclePlan, loadFireMatrixData } = await import("./fireLifecycleService.js");
@@ -121,15 +122,23 @@ test("DBMF x KMLM, US Macro Quality, FIRE 45Y matrix, and V5 Lifecycle math work
   );
   assert.deepEqual(parsedFred, { date: "2026-12-24", valuePct: 2.15 });
 
+  const parsedTreasury = parseLatestTreasuryRealYieldCsv(
+    'Date,"5 YR","7 YR","10 YR","20 YR","30 YR"\n12/24/2026,2.70,2.77,2.87,3.13,3.27\n12/23/2026,2.68,2.75,2.85,3.11,3.25\n'
+  );
+  assert.deepEqual(parsedTreasury, {
+    dfii10: { date: "2026-12-24", valuePct: 2.87 },
+    dfii30: { date: "2026-12-24", valuePct: 3.27 }
+  });
+
   resetUsMarketQualityCacheForTests();
   const liveMacro = await loadUsMarketQualityDashboardLive({
     force: true,
     fetchImpl: async (url) => ({
       ok: true,
       text: async () =>
-        url.includes("DFII30")
-          ? "observation_date,DFII30\n2026-12-24,2.58\n2026-12-25,.\n"
-          : "observation_date,DFII10\n2026-12-24,2.15\n2026-12-25,.\n"
+        url.includes("home.treasury.gov")
+          ? 'Date,"5 YR","7 YR","10 YR","20 YR","30 YR"\n12/24/2026,2.02,2.08,2.15,2.44,2.58\n'
+          : "observation_date,DFII10\n2026-12-24,2.15\n"
     })
   });
   assert.equal(liveMacro.dfii10.valuePct, 2.15);
